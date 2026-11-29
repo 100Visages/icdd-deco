@@ -126,11 +126,25 @@ export interface ClientMessage {
   createdAt?: any;
 }
 
+export interface DirectOrder {
+  id: string;
+  userId?: string;
+  itemId: string;
+  title: string;
+  category: string;
+  imageUrl: string;
+  clientName: string;
+  clientPhone: string;
+  commune: string;
+  notes?: string;
+  estimatedPrice?: number;
+  status: 'pending' | 'in_review' | 'contacted' | 'completed';
+  createdAt?: any;
+}
+
 export interface FilterState {
   category: string;
   style: string;
   budget: string;
   searchQuery: string;
 }
-
-

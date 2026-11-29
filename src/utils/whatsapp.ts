@@ -39,20 +39,53 @@ export function openWhatsAppChat(message: string): void {
  */
 export function buildRealisationPhotoWhatsAppMessage(photo: RealisationPhotoItem): string {
   const photoUrl = getAbsoluteImageUrl(photo.image);
-  const servicesList = photo.services && photo.services.length > 0 
-    ? photo.services.join(', ') 
-    : 'Finitions intérieures d’excellence';
 
   const lines = [
     `Bonjour ICDD,`,
-    `Je suis très intéressé(e) par cette réalisation et je souhaite obtenir plus d'informations et un devis :`,
+    `Je suis intéressé(e) par cette réalisation et souhaite commander ou obtenir un devis :`,
     ``,
-    `• Décor / Thème : ${photo.mainCategory}`,
+    `• Modèle : ${photo.title}`,
+    `• Catégorie : ${photo.mainCategory}`,
     `• Lieu : ${photo.location}`,
-    `• Prestations : ${servicesList}`,
-    photoUrl ? `• 📸 Photo du décor qui m'intéresse :\n${photoUrl}` : null,
+    photo.startingPrice ? `• Tarif indicatif : Dès ${photo.startingPrice} $` : null,
+    photoUrl ? `• 📸 Photo :\n${photoUrl}` : null,
     ``,
-    `Pouvez-vous me contacter pour me donner des précisions et convenir d’une visite ou d’une estimation pour mon espace ? Merci !`
+    `Merci de me recontacter rapidement !`
+  ];
+
+  return lines.filter(line => line !== null).join('\n');
+}
+
+/**
+ * WhatsApp confirmation message for a Direct Order
+ */
+export function buildDirectOrderWhatsAppMessage(params: {
+  orderRef: string;
+  title: string;
+  category: string;
+  imageUrl?: string;
+  clientName: string;
+  clientPhone: string;
+  commune: string;
+  notes?: string;
+  estimatedPrice?: number;
+}): string {
+  const photoUrl = getAbsoluteImageUrl(params.imageUrl);
+
+  const lines = [
+    `Bonjour ICDD,`,
+    `Je viens de passer une commande directe [Réf : ${params.orderRef}] :`,
+    ``,
+    `• Réalisation : ${params.title}`,
+    `• Catégorie : ${params.category}`,
+    params.estimatedPrice ? `• Tarif indicatif : Dès ${params.estimatedPrice} $` : null,
+    `• Nom : ${params.clientName}`,
+    `• Téléphone : ${params.clientPhone}`,
+    `• Commune / Lieu : ${params.commune}`,
+    params.notes ? `• Précisions : ${params.notes}` : null,
+    photoUrl ? `\n📸 Photo sélectionnée :\n${photoUrl}` : null,
+    ``,
+    `Merci de confirmer la disponibilité et la prise de rendez-vous !`
   ];
 
   return lines.filter(line => line !== null).join('\n');

@@ -80,6 +80,63 @@ service cloud.firestore {
       );
     }
 
+    // Validation for Realisation Likes (Atomic +/-1 counters)
+    function isValidRealisationLikeCreate(data, itemId) {
+      return (
+        data.keys().hasOnly(['itemId', 'count', 'updatedAt']) &&
+        data.keys().hasAll(['itemId', 'count', 'updatedAt']) &&
+        data.itemId == itemId &&
+        data.count is int &&
+        data.count == 1 &&
+        data.updatedAt == request.time
+      );
+    }
+
+    function isValidRealisationLikeUpdate(data, itemId) {
+      return (
+        data.keys().hasOnly(['itemId', 'count', 'updatedAt']) &&
+        data.keys().hasAll(['itemId', 'count', 'updatedAt']) &&
+        data.itemId == itemId &&
+        data.count is int &&
+        data.count >= 0 &&
+        (data.count == existing().count + 1 || data.count == existing().count - 1) &&
+        data.updatedAt == request.time
+      );
+    }
+
+    // Validation for Guest / Visitor Liked IDs (No account required, no PII)
+    function isValidVisitorLikes(data, visitorId) {
+      return (
+        data.keys().hasOnly(['visitorId', 'likedIds', 'updatedAt']) &&
+        data.keys().hasAll(['visitorId', 'likedIds', 'updatedAt']) &&
+        data.visitorId == visitorId &&
+        data.visitorId is string && data.visitorId.size() >= 8 && data.visitorId.size() <= 128 &&
+        data.likedIds is list && data.likedIds.size() <= 300 &&
+        (data.likedIds.size() == 0 || (data.likedIds[0] is string && data.likedIds[0].size() <= 128)) &&
+        data.updatedAt == request.time
+      );
+    }
+
+    // Validation for Direct Orders placed from realisations
+    function isValidDirectOrder(data) {
+      return (
+        data.keys().hasAll(['userId', 'itemId', 'title', 'category', 'imageUrl', 'clientName', 'clientPhone', 'commune', 'status', 'createdAt']) &&
+        data.userId is string && data.userId.size() <= 128 &&
+        (!isSignedIn() ? data.userId == 'guest' : (data.userId == request.auth.uid || data.userId == 'guest')) &&
+        data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 128 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 100 &&
+        data.imageUrl is string && data.imageUrl.size() <= 500 &&
+        data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 100 &&
+        data.clientPhone is string && data.clientPhone.size() >= 5 && data.clientPhone.size() <= 50 &&
+        data.commune is string && data.commune.size() >= 2 && data.commune.size() <= 100 &&
+        data.status in ['pending', 'in_review', 'contacted', 'completed'] &&
+        data.createdAt == request.time &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        (!('estimatedPrice' in data) || (data.estimatedPrice is number && data.estimatedPrice >= 0))
+      );
+    }
+
     // Collection: /quotes/{quoteId}
     match /quotes/{quoteId} {
       allow get, list: if true;
@@ -105,6 +162,30 @@ service cloud.firestore {
       allow create: if isOwner(userId) && isValidId(projectId) && isValidFavorite(incoming(), projectId);
       allow delete: if isOwner(userId) && isValidId(projectId);
       allow update: if false;
+    }
+
+    // Collection: /realisation_likes/{itemId} (Real-time Like Counters)
+    match /realisation_likes/{itemId} {
+      allow get, list: if true;
+      allow create: if isValidId(itemId) && isValidRealisationLikeCreate(incoming(), itemId);
+      allow update: if isValidId(itemId) && isValidRealisationLikeUpdate(incoming(), itemId);
+      allow delete: if false;
+    }
+
+    // Collection: /visitor_likes/{visitorId} (Guest Visitor Liked IDs without account)
+    match /visitor_likes/{visitorId} {
+      allow get: if isValidId(visitorId);
+      allow list: if false;
+      allow create, update: if isValidId(visitorId) && isValidVisitorLikes(incoming(), visitorId);
+      allow delete: if false;
+    }
+
+    // Collection: /direct_orders/{orderId} (Direct Orders from Realisations)
+    match /direct_orders/{orderId} {
+      allow get, list: if true;
+      allow create: if isValidId(orderId) && isValidDirectOrder(incoming());
+      allow update: if isValidId(orderId) && incoming().status in ['pending', 'in_review', 'contacted', 'completed'];
+      allow delete: if true;
     }
 
     // Collection: /shop_products/{productId} (Admin Shop Management)

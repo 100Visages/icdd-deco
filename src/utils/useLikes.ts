@@ -1,90 +1,260 @@
 import { useState, useEffect, useCallback } from 'react';
+import {
+  collection,
+  doc,
+  onSnapshot,
+  runTransaction,
+  setDoc,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { auth, db, OperationType } from '../lib/firebase';
 
-// Generates a deterministic baseline number of likes (between 21 and 94) based on string ID
-function getBaselineLikes(id: string): number {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) {
-    hash = (hash << 5) - hash + id.charCodeAt(i);
-    hash |= 0;
-  }
-  const abs = Math.abs(hash);
-  return 22 + (abs % 73); // yields likes between 22 and 94
+const STORAGE_LIKED_IDS = 'icdd_liked_realisation_ids_v2';
+const STORAGE_VISITOR_ID = 'icdd_visitor_id_v1';
+
+interface LikesStoreState {
+  likedIds: Set<string>;
+  counts: Record<string, number>;
 }
 
-const STORAGE_LIKED_IDS = 'icdd_liked_realisation_ids_v1';
-const STORAGE_LIKES_DELTAS = 'icdd_likes_count_deltas_v1';
+const listeners = new Set<() => void>();
+const pendingOps = new Set<string>();
+let listenersInitialized = false;
+let cachedVisitorId: string | null = null;
+
+function readInitialLikedIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set<string>();
+  try {
+    const saved = window.localStorage.getItem(STORAGE_LIKED_IDS);
+    if (!saved) return new Set<string>();
+    const parsed = JSON.parse(saved);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((v): v is string => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(v)));
+    }
+    return new Set<string>();
+  } catch {
+    return new Set<string>();
+  }
+}
+
+function getOrCreateVisitorId(): string {
+  if (cachedVisitorId) return cachedVisitorId;
+  if (typeof window === 'undefined') {
+    cachedVisitorId = 'vis_ssr_default';
+    return cachedVisitorId;
+  }
+  try {
+    const existing = window.localStorage.getItem(STORAGE_VISITOR_ID);
+    if (existing && /^[a-zA-Z0-9_-]{8,128}$/.test(existing)) {
+      cachedVisitorId = existing;
+      return existing;
+    }
+    const generated = `vis_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    window.localStorage.setItem(STORAGE_VISITOR_ID, generated);
+    cachedVisitorId = generated;
+    return generated;
+  } catch {
+    cachedVisitorId = `vis_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    return cachedVisitorId;
+  }
+}
+
+const storeState: LikesStoreState = {
+  likedIds: readInitialLikedIds(),
+  counts: {},
+};
+
+function persistLikedIdsLocally(likedIds: Set<string>) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_LIKED_IDS, JSON.stringify(Array.from(likedIds).slice(0, 300)));
+  } catch (e) {
+    console.error('Error saving liked IDs locally:', e);
+  }
+}
+
+function emitStoreChange() {
+  listeners.forEach((listener) => listener());
+}
+
+function logFirestoreIssue(error: unknown, operationType: OperationType, path: string) {
+  console.error(
+    'Firestore Likes Error:',
+    JSON.stringify({
+      error: error instanceof Error ? error.message : String(error),
+      operationType,
+      path,
+      userId: auth.currentUser?.uid || 'guest',
+    })
+  );
+}
+
+async function syncVisitorLikesToFirestore(visitorId: string, likedIds: Set<string>) {
+  const visitorRef = doc(db, 'visitor_likes', visitorId);
+  const sanitized = Array.from(likedIds)
+    .filter((v) => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(v))
+    .slice(0, 300);
+
+  await setDoc(visitorRef, {
+    visitorId,
+    likedIds: sanitized,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+function ensureListenersInitialized() {
+  if (listenersInitialized || typeof window === 'undefined') return;
+  listenersInitialized = true;
+
+  const visitorId = getOrCreateVisitorId();
+
+  // 1. Real-time public like counts for all realisations (works with or without account)
+  const likesColRef = collection(db, 'realisation_likes');
+  onSnapshot(
+    likesColRef,
+    (snapshot) => {
+      const nextCounts: Record<string, number> = {};
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        if (typeof data.count === 'number' && data.count >= 0) {
+          nextCounts[docSnap.id] = Math.round(data.count);
+        }
+      });
+      storeState.counts = nextCounts;
+      emitStoreChange();
+    },
+    (error) => {
+      logFirestoreIssue(error, OperationType.GET, 'realisation_likes');
+    }
+  );
+
+  // 2. Real-time visitor liked IDs stored in Firestore without requiring an account
+  const visitorDocRef = doc(db, 'visitor_likes', visitorId);
+  onSnapshot(
+    visitorDocRef,
+    (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        if (Array.isArray(data.likedIds)) {
+          const remoteSet = new Set(
+            data.likedIds.filter(
+              (v): v is string => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(v)
+            )
+          );
+          storeState.likedIds = remoteSet;
+          persistLikedIdsLocally(remoteSet);
+          emitStoreChange();
+        }
+      } else if (storeState.likedIds.size > 0) {
+        // Seed remote visitor_likes doc if visitor already liked items in localStorage
+        syncVisitorLikesToFirestore(visitorId, storeState.likedIds).catch((err) => {
+          logFirestoreIssue(err, OperationType.WRITE, `visitor_likes/${visitorId}`);
+        });
+      }
+    },
+    (error) => {
+      logFirestoreIssue(error, OperationType.GET, `visitor_likes/${visitorId}`);
+    }
+  );
+}
 
 export function useLikes() {
-  const [likedIds, setLikedIds] = useState<Set<string>>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_LIKED_IDS);
-      return saved ? new Set(JSON.parse(saved)) : new Set<string>();
-    } catch {
-      return new Set<string>();
-    }
-  });
-
-  const [deltas, setDeltas] = useState<Record<string, number>>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_LIKES_DELTAS);
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
-
-  // Sync to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_LIKED_IDS, JSON.stringify(Array.from(likedIds)));
-    } catch (e) {
-      console.error('Error saving liked IDs:', e);
-    }
-  }, [likedIds]);
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_LIKES_DELTAS, JSON.stringify(deltas));
-    } catch (e) {
-      console.error('Error saving like deltas:', e);
-    }
-  }, [deltas]);
+    ensureListenersInitialized();
+    const handleUpdate = () => setTick((t) => t + 1);
+    listeners.add(handleUpdate);
+    return () => {
+      listeners.delete(handleUpdate);
+    };
+  }, []);
 
-  const isLiked = useCallback((id: string): boolean => {
-    return likedIds.has(id);
-  }, [likedIds]);
+  const isLiked = useCallback(
+    (id: string): boolean => {
+      void tick;
+      return storeState.likedIds.has(id);
+    },
+    [tick]
+  );
 
-  const getLikesCount = useCallback((id: string): number => {
-    const base = getBaselineLikes(id);
-    const delta = deltas[id] || 0;
-    return Math.max(0, base + delta);
-  }, [deltas]);
-
-  const toggleLike = useCallback((id: string) => {
-    setLikedIds((prev) => {
-      const next = new Set(prev);
-      const currentlyLiked = next.has(id);
-      if (currentlyLiked) {
-        next.delete(id);
-      } else {
-        next.add(id);
+  const getLikesCount = useCallback(
+    (id: string): number => {
+      void tick;
+      const remoteCount = storeState.counts[id] ?? 0;
+      if (remoteCount === 0 && storeState.likedIds.has(id)) {
+        return 1;
       }
+      return Math.max(0, remoteCount);
+    },
+    [tick]
+  );
 
-      setDeltas((prevDeltas) => {
-        const currentDelta = prevDeltas[id] || 0;
-        return {
-          ...prevDeltas,
-          [id]: currentlyLiked ? currentDelta - 1 : currentDelta + 1
-        };
+  const toggleLike = useCallback(async (id: string) => {
+    if (!id || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return;
+    if (pendingOps.has(id)) return;
+
+    const visitorId = getOrCreateVisitorId();
+    const currentlyLiked = storeState.likedIds.has(id);
+    pendingOps.add(id);
+
+    // Optimistic shared state update (syncs cards & modal immediately)
+    const nextLiked = new Set(storeState.likedIds);
+    if (currentlyLiked) {
+      nextLiked.delete(id);
+    } else {
+      nextLiked.add(id);
+    }
+    storeState.likedIds = nextLiked;
+    persistLikedIdsLocally(nextLiked);
+
+    const curLocalCount = storeState.counts[id] ?? (currentlyLiked ? 1 : 0);
+    storeState.counts = {
+      ...storeState.counts,
+      [id]: currentlyLiked ? Math.max(0, curLocalCount - 1) : curLocalCount + 1,
+    };
+    emitStoreChange();
+
+    try {
+      // 1. Atomic global counter in Firestore /realisation_likes/{id}
+      const docRef = doc(db, 'realisation_likes', id);
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(docRef);
+        if (!snap.exists()) {
+          if (!currentlyLiked) {
+            tx.set(docRef, {
+              itemId: id,
+              count: 1,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } else {
+          const rawCount = snap.data().count;
+          const cur = typeof rawCount === 'number' && rawCount >= 0 ? Math.round(rawCount) : 0;
+          if (currentlyLiked && cur <= 0) {
+            return;
+          }
+          const nextCount = currentlyLiked ? cur - 1 : cur + 1;
+          tx.update(docRef, {
+            itemId: id,
+            count: nextCount,
+            updatedAt: serverTimestamp(),
+          });
+        }
       });
 
-      return next;
-    });
+      // 2. Persist visitor's liked list in Firestore /visitor_likes/{visitorId} (even without account)
+      await syncVisitorLikesToFirestore(visitorId, nextLiked);
+    } catch (error) {
+      logFirestoreIssue(error, OperationType.WRITE, `realisation_likes/${id}`);
+    } finally {
+      pendingOps.delete(id);
+    }
   }, []);
 
   return {
     isLiked,
     getLikesCount,
-    toggleLike
+    toggleLike,
   };
 }

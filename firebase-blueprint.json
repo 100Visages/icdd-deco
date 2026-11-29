@@ -174,6 +174,110 @@
         "projectTitle",
         "savedAt"
       ]
+    },
+    "RealisationLike": {
+      "title": "RealisationLike",
+      "description": "Real-time like counter for an ICDD realisation photo or project",
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "count": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["itemId", "count", "updatedAt"]
+    },
+    "DirectOrder": {
+      "title": "DirectOrder",
+      "description": "Direct order submitted by a client from a realisation showcase",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "itemId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "clientName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "clientPhone": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "commune": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "estimatedPrice": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "in_review", "contacted", "completed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "itemId",
+        "title",
+        "category",
+        "imageUrl",
+        "clientName",
+        "clientPhone",
+        "commune",
+        "status",
+        "createdAt"
+      ]
+    },
+    "VisitorLike": {
+      "title": "VisitorLike",
+      "description": "Liked realisation IDs stored for a visitor or guest without requiring an account",
+      "type": "object",
+      "properties": {
+        "visitorId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "likedIds": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["visitorId", "likedIds", "updatedAt"]
     }
   },
   "firestore": {
@@ -188,6 +292,18 @@
     "/users/{userId}/favorites/{projectId}": {
       "schema": "FavoriteProject",
       "description": "User subcollection for bookmarked architecture projects"
+    },
+    "/realisation_likes/{itemId}": {
+      "schema": "RealisationLike",
+      "description": "Real-time like counters per realisation"
+    },
+    "/direct_orders/{orderId}": {
+      "schema": "DirectOrder",
+      "description": "Direct orders placed from realisations"
+    },
+    "/visitor_likes/{visitorId}": {
+      "schema": "VisitorLike",
+      "description": "Anonymous visitor liked realisation IDs persisted without account"
     }
   }
 }

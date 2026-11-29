@@ -48,7 +48,6 @@ import icddRealisation5 from '../assets/realisations/icdd_realisation_5.jpg';
 import icddRealisation6 from '../assets/realisations/icdd_realisation_6.jpg';
 import icddRealisation7 from '../assets/realisations/icdd_realisation_7.jpg';
 import icddRealisation8 from '../assets/realisations/icdd_realisation_8.jpg';
-import icddRealisation9 from '../assets/realisations/icdd_realisation_9.jpg';
 import icddRealisation10 from '../assets/realisations/icdd_realisation_10.jpg';
 import icddRealisation11 from '../assets/realisations/icdd_realisation_11.jpg';
 import icddRealisation12 from '../assets/realisations/icdd_realisation_12.jpg';
@@ -62,7 +61,6 @@ import icddRealisation19 from '../assets/realisations/icdd_realisation_19.jpg';
 import icddRealisation20 from '../assets/realisations/icdd_realisation_20.jpg';
 import icddRealisation21 from '../assets/realisations/icdd_realisation_21.jpg';
 import icddRealisation22 from '../assets/realisations/icdd_realisation_22.jpg';
-import icddRealisation23 from '../assets/realisations/icdd_realisation_23.jpg';
 import icddRealisation24 from '../assets/realisations/icdd_realisation_24.jpg';
 import icddRealisation25 from '../assets/realisations/icdd_realisation_25.jpg';
 import icddRealisation26 from '../assets/realisations/icdd_realisation_26.jpg';
@@ -118,7 +116,6 @@ export const ICDD_REALISATIONS = [
   icddRealisation6,
   icddRealisation7,
   icddRealisation8,
-  icddRealisation9,
   icddRealisation10,
   icddRealisation11,
   icddRealisation12,
@@ -132,7 +129,6 @@ export const ICDD_REALISATIONS = [
   icddRealisation20,
   icddRealisation21,
   icddRealisation22,
-  icddRealisation23,
   icddRealisation24,
   icddRealisation25,
   icddRealisation26,
@@ -165,7 +161,6 @@ export const ICDD_ASSETS = {
   r6: icddRealisation6,
   r7: icddRealisation7,
   r8: icddRealisation8,
-  r9: icddRealisation9,
   r10: icddRealisation10,
   r11: icddRealisation11,
   r12: icddRealisation12,
@@ -179,7 +174,6 @@ export const ICDD_ASSETS = {
   r20: icddRealisation20,
   r21: icddRealisation21,
   r22: icddRealisation22,
-  r23: icddRealisation23,
   r24: icddRealisation24,
   r25: icddRealisation25,
   r26: icddRealisation26,
@@ -372,7 +366,6 @@ export const ICDD_PROJECTS: Project[] = [
     galleryImages: [
       icddRealisation10,
       icddRealisation8,
-      icddRealisation9,
       icddRealisation5
     ],
     services: [
@@ -595,40 +588,40 @@ export const ICDD_PROJECTS: Project[] = [
     featured: false
   },
   {
-    id: 'portes-acoustiques-prestige-gombe',
-    title: 'Blocs-Portes Isophoniques & Huisseries Affleurantes',
-    subtitle: 'Isolation phonique renforcée pour suites et bureaux de direction',
+    id: 'dressing-sur-mesure-bronze',
+    title: 'Dressing d’Angle Sur Mesure – Portes Vitrées Bronze & Blanc',
+    subtitle: 'Menuiserie d’agencement toute hauteur avec vitres fumées et niches ouvertes',
     location: 'Kinshasa, Gombe',
-    area: 30,
+    area: 18,
     year: 2026,
-    mainCategory: 'Portes',
+    mainCategory: 'Chambres',
     category: 'Décoration Gold',
     style: 'Gold Prestige',
     budgetRange: '500 $ - 700 $',
-    startingPrice: 490,
-    description: 'Pose technique de portes à âme pleine acoustique avec joint périphérique compressif et paumelles invisibles 3D.',
-    fullDescription: 'Solution recommandée pour les chambres de repos et cabinets de consultation. Offre un affaiblissement acoustique certifié tout en conservant une esthétique moderne et épurée parfaitement alignée avec le staff et les plinthes.',
+    startingPrice: 650,
+    description: 'Fabrication et pose d’un dressing en L toute hauteur combinant portes vitrées bronze, façades blanches et étagères hautes.',
+    fullDescription: 'Dressing sur mesure conçu pour optimiser le rangement de la suite parentale avec vitrages teintés bronze, poignées fines et retombée de staff.',
     coverImage: porteModerne3,
     galleryImages: [
       porteModerne3
     ],
     services: [
-      'Étanchéité phonique certifiée',
-      'Huisseries invisibles intégrées au plâtre',
-      'Serrures magnétiques haute fluidité',
-      'Finitions laquées d’usine'
+      'Conception dressing sur mesure',
+      'Portes vitrées fumées bronze',
+      'Étagères et penderies intégrées',
+      'Pose ajustée du sol au plafond'
     ],
     specs: {
-      duration: '5 à 7 Jours',
-      wallSurface: 'Sur mesure selon trémie',
-      finishType: 'Laquage au four anti-rayures',
-      materials: ['Âme acoustique multicouche', 'Aluminium anodisé', 'Joints silicone haute résilience'],
-      lighting: 'Bandeau LED de plinthe assorti'
+      duration: '7 à 10 Jours',
+      wallSurface: 'Sur mesure selon chambre',
+      finishType: 'Verre teinté bronze & mélaminé blanc',
+      materials: ['Panneaux haute densité', 'Verre trempé teinté bronze', 'Charnières amorties'],
+      lighting: 'Spots LED plafond assortis'
     },
     features: [
-      'Atténuation phonique jusqu’à 38 dB',
-      'Fermeture douce sans bruit de gâche',
-      'Pose au laser pour un affleurement parfait avec le mur'
+      'Rangement toute hauteur sans perte d’espace',
+      'Fermeture amortie et silencieuse',
+      'Pose soignée par les équipes ICDD'
     ],
     featured: true
   },
@@ -814,7 +807,6 @@ export const ICDD_PROJECTS: Project[] = [
     coverImage: chambreDeco5,
     galleryImages: [
       chambreDeco5,
-      chambreDeco4,
       chambreDeco6
     ],
     services: [
@@ -890,9 +882,8 @@ export const ICDD_PROJECTS: Project[] = [
     startingPrice: 420,
     description: 'Décoration sobre et élégante d’une chambre d’appartement avec niches murales décoratives et teintes apaisantes.',
     fullDescription: 'Réalisation sur mesure pour une chambre contemporaine à Mont-Fleury. Préparation minutieuse des supports, application d’enduits extra-fins et peinture veloutée anti-reflets créant un cocon de tranquillité.',
-    coverImage: chambreDeco8,
+    coverImage: chambreDeco12,
     galleryImages: [
-      chambreDeco8,
       chambreDeco12
     ],
     services: [
@@ -1012,8 +1003,7 @@ export const ICDD_PROJECTS: Project[] = [
     fullDescription: 'La Décoration Luxueuse met en scène un enduit décoratif minéral texturé, apportant de la profondeur et du relief aux murs. Les lignes modernes structurent le salon tout en conservant une grande douceur visuelle.',
     coverImage: icddRealisation26,
     galleryImages: [
-      icddRealisation26,
-      icddRealisation23
+      icddRealisation26
     ],
     services: [
       'Stuc minéral vénitien',
@@ -1120,8 +1110,8 @@ export const ICDD_PROJECTS: Project[] = [
   },
   {
     id: 'studio-simple',
-    title: 'Décoration Moderne & Fraîcheur – Espace Contemporain',
-    subtitle: 'Fraîcheur, netteté et pureté des couleurs',
+    title: 'Mur TV Moderne & Tasseaux Chêne – Kinshasa',
+    subtitle: 'Habillage mural TV, tasseaux bois et colonnes LED',
     location: 'Kinshasa, Bandalungwa',
     area: 35,
     year: 2025,
@@ -1216,7 +1206,9 @@ export const ICDD_PROJECTS: Project[] = [
     coverImage: icddRealisation16,
     galleryImages: [
       icddRealisation16,
-      icddRealisation17
+      icddRealisation17,
+      staffPlafond7,
+      staffPlafond9
     ],
     services: [
       'Habillage mural sur mesure',
@@ -1252,9 +1244,8 @@ export const ICDD_PROJECTS: Project[] = [
     startingPrice: 850,
     description: 'Pose experte de corniches travaillées, coffrages suspendus et rosaces artisanales pour villas de standing.',
     fullDescription: 'Chantier illustrant le savoir-faire de nos maîtres staffeurs à Kinshasa. Du coffrage des poutres à la sculpture des détails, chaque courbe est exécutée selon les règles de l’art pour sublimer la hauteur sous plafond.',
-    coverImage: staffPlafond7,
+    coverImage: staffPlafond3,
     galleryImages: [
-      staffPlafond7,
       staffPlafond3,
       staffPlafond4
     ],
@@ -1295,7 +1286,6 @@ export const ICDD_PROJECTS: Project[] = [
     coverImage: staffPlafond2,
     galleryImages: [
       staffPlafond2,
-      staffPlafond9,
       staffPlafond13
     ],
     services: [
@@ -1385,6 +1375,7 @@ export const TEAM_MEMBERS = [
 
 export interface RealisationPhotoItem {
   id: string;
+  title: string;
   image: string;
   mainCategory: RealisationCategory;
   location: string;
@@ -1395,6 +1386,72 @@ export interface RealisationPhotoItem {
   services?: string[];
 }
 
+const PHOTO_METADATA_BY_SRC = new Map<string, { id: string; title: string }>([
+  [realProject1, { id: 'real_project_1', title: 'Salon Contemporain & Mur TV Bois' }],
+  [realProject2, { id: 'real_project_2', title: 'Salon Moderne & Table Marbre' }],
+  [realProject3, { id: 'real_project_3', title: 'Salon & Finition Murale Chaleureuse' }],
+  [realProject7, { id: 'real_project_7', title: 'Salon Royal Plafond Circulaire & Lustre' }],
+
+  [cuisineModerne1, { id: 'cuisine_moderne_1', title: 'Cuisine Beige & Plan Noir Marbré' }],
+  [cuisineModerne2, { id: 'cuisine_moderne_2', title: 'Cuisine Intégrée Beige & Rangements' }],
+  [cuisineModerne3, { id: 'cuisine_moderne_3', title: 'Cuisine Moderne & Plafond LED Géométrique' }],
+
+  [porteModerne1, { id: 'porte_moderne_1', title: 'Collection 4 Portes Intérieures Modernes' }],
+  [porteModerne2, { id: 'porte_moderne_2', title: 'Porte Chêne Clair & Filets Noirs' }],
+  [porteModerne3, { id: 'dressing_bronze_1', title: 'Dressing d’Angle Vitré Bronze & Blanc' }],
+
+  [bureauDeco1, { id: 'bureau_deco_1', title: 'Bureau Moderne & Suspensions Design' }],
+  [bureauDeco2, { id: 'bureau_deco_2', title: 'Bureau Direction Bois & Mur Marbre' }],
+  [bureauDeco3, { id: 'bureau_deco_3', title: 'Bureau Direction Fauteuil Émeraude' }],
+  [bureauDeco4, { id: 'bureau_deco_4', title: 'Bureau Exécutif & Bibliothèque LED' }],
+  [bureauDeco5, { id: 'bureau_deco_5', title: 'Bureau Moderne & Tasseaux Bois' }],
+  [bureauDeco6, { id: 'bureau_deco_6', title: 'Bureau CEO Boiseries & Bibliothèques' }],
+
+  [chambreDeco1, { id: 'chambre_deco_1', title: 'Suite Tête de Lit Capitonnée & Appliques' }],
+  [chambreDeco2, { id: 'chambre_deco_2', title: 'Chambre Mur Courbe Rétroéclairé' }],
+  [chambreDeco3, { id: 'chambre_deco_3', title: 'Chambre Tasseaux Ondulés & Suspension' }],
+  [chambreDeco5, { id: 'chambre_deco_5', title: 'Suite Mur Ondulé LED & Lit Flottant' }],
+  [chambreDeco6, { id: 'chambre_deco_6', title: 'Chambre Boiseries Ondulées Beiges' }],
+  [chambreDeco7, { id: 'chambre_deco_7', title: 'Chambre Tasseaux Terracotta & Lustre LED' }],
+  [chambreDeco9, { id: 'chambre_deco_9', title: 'Chambre Épurée Beige & Coiffeuse Bois' }],
+  [chambreDeco12, { id: 'chambre_deco_12', title: 'Suite Capitonnée & Tasseaux Rétroéclairés' }],
+
+  [icddRealisation1, { id: 'icdd_realisation_1', title: 'Mur TV Blanc & Tasseaux Verticaux' }],
+  [icddRealisation2, { id: 'icdd_realisation_2', title: 'Mur TV Tasseaux Chêne & Panneau Blanc' }],
+  [icddRealisation3, { id: 'icdd_realisation_3', title: 'Mur TV Marbre Blanc & Colonnes LED' }],
+  [icddRealisation4, { id: 'icdd_realisation_4', title: 'Mur TV Marbre Blanc, Tasseaux Gris & Plafond' }],
+  [icddRealisation5, { id: 'icdd_realisation_5', title: 'Mur TV Marbre & Tasseaux Gris Appliques' }],
+  [icddRealisation7, { id: 'icdd_realisation_7', title: 'Mur TV Marbre Rétroéclairé & Tasseaux' }],
+  [icddRealisation8, { id: 'icdd_realisation_8', title: 'Mur TV Marbre & Tasseaux Asymétriques' }],
+  [icddRealisation10, { id: 'icdd_realisation_10', title: 'Salon Beige & Mur TV Marbre Tasseaux' }],
+  [icddRealisation11, { id: 'icdd_realisation_11', title: 'Habillage Mural Tasseaux Chêne & Appliques' }],
+  [icddRealisation12, { id: 'icdd_realisation_12', title: 'Mur TV Marbre & Bois Rétroéclairé LED' }],
+  [icddRealisation14, { id: 'icdd_realisation_14', title: 'Mur TV Marbre & Tasseaux Noyer Gradins' }],
+  [icddRealisation15, { id: 'icdd_realisation_15', title: 'Mur TV Marbre, Niche Vitrée & Lustre' }],
+  [icddRealisation16, { id: 'icdd_realisation_16', title: 'Mur TV Marbre Noir & Tasseaux Chêne' }],
+  [icddRealisation17, { id: 'icdd_realisation_17', title: 'Mur TV Laqué Blanc, Tasseaux & Étagères' }],
+  [icddRealisation18, { id: 'icdd_realisation_18', title: 'Salon Gris & Mur TV Marbre Tasseaux' }],
+  [icddRealisation21, { id: 'icdd_realisation_21', title: 'Habillage Bois Clair & Colonne LED' }],
+  [icddRealisation26, { id: 'icdd_realisation_26', title: 'Mur TV Marbre Blanc, Tasseaux & Appliques' }],
+  [icddRealisation30, { id: 'icdd_realisation_30', title: 'Mur TV Tasseaux Chêne & Meuble Suspendu' }],
+  [icddRealisation31, { id: 'icdd_realisation_31', title: 'Mur TV Laqué Blanc & Colonne LED' }],
+
+  [staffPlafond1, { id: 'staff_plafond_1', title: 'Couloir Faux-Plafond Staff & Gorges LED' }],
+  [staffPlafond2, { id: 'staff_plafond_2', title: 'Plafond Staff Caissons & LED Bleues' }],
+  [staffPlafond3, { id: 'staff_plafond_3', title: 'Plafond Staff Double Rectangle LED Chaudes' }],
+  [staffPlafond4, { id: 'staff_plafond_4', title: 'Plafond Staff Motif Courbe Rétroéclairé' }],
+  [staffPlafond5, { id: 'staff_plafond_5', title: 'Salon Plafond Staff Moderne & Gorges LED' }],
+  [staffPlafond6, { id: 'staff_plafond_6', title: 'Plafond Staff Spirale LED & Ventilateur' }],
+  [staffPlafond7, { id: 'staff_plafond_7', title: 'Mur TV Marbre Blanc, Tasseaux Noyer & Staff' }],
+  [staffPlafond8, { id: 'staff_plafond_8', title: 'Hall Escalier Doré & Plafond LED Bleue' }],
+  [staffPlafond9, { id: 'staff_plafond_9', title: 'Mur TV Marbre Gris, Tasseaux & Plafond LED' }],
+  [staffPlafond10, { id: 'staff_plafond_10', title: 'Plafond Staff Géométrique Lignes LED' }],
+  [staffPlafond11, { id: 'staff_plafond_11', title: 'Plafond Staff Gorge Courbe LED & Spots' }],
+  [staffPlafond12, { id: 'staff_plafond_12', title: 'Plafond Staff Bleu Nuit & Lustre Cristal' }],
+  [staffPlafond13, { id: 'staff_plafond_13', title: 'Plafond Staff Profilés LED Noirs Encastrés' }],
+  [staffPlafond14, { id: 'staff_plafond_14', title: 'Plafond Staff Géométrique LED Chaudes' }],
+]);
+
 export function getUniqueRealisationPhotos(): RealisationPhotoItem[] {
   const photos: RealisationPhotoItem[] = [];
   const seenImages = new Set<string>();
@@ -1404,8 +1461,11 @@ export function getUniqueRealisationPhotos(): RealisationPhotoItem[] {
     candidateImages.forEach((img, idx) => {
       if (img && !seenImages.has(img)) {
         seenImages.add(img);
+        const meta = PHOTO_METADATA_BY_SRC.get(img);
+        const fallbackTitle = project.title.split('–')[0].trim();
         photos.push({
-          id: `${project.id}-photo-${idx}`,
+          id: meta?.id || `${project.id}-photo-${idx}`,
+          title: meta?.title || fallbackTitle,
           image: img,
           mainCategory: project.mainCategory,
           location: project.location,

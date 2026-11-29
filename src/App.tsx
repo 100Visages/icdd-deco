@@ -65,8 +65,11 @@ export default function App() {
 
   // Featured project (e.g. Villa Riviera by default)
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [isRealisationModalOpen, setIsRealisationModalOpen] = useState(false);
   const [isQuoteModalOpen, setIsQuoteModalOpen] = useState(false);
   const [preselectedProjectForQuote, setPreselectedProjectForQuote] = useState<Project | null>(null);
+
+  const isDetailModalVisible = Boolean(selectedProject) || isRealisationModalOpen;
 
   const featuredProject = ICDD_PROJECTS[0];
 
@@ -122,19 +125,22 @@ export default function App() {
           <div className="absolute inset-0 bg-black/35" />
         </div>
 
-        {/* Sidebar Navigation (Left Vertical Pill on Desktop, Floating Bottom Dock on Mobile) */}
-        <SidebarNav
-          activeTab={activeTab}
-          setActiveTab={setActiveTab}
-          isScrolledDown={isScrolledDown}
-        />
+        {/* Sidebar Navigation & Top Header Bar (masqués sur ProjectDetailModal) */}
+        {!isDetailModalVisible && (
+          <>
+            <SidebarNav
+              activeTab={activeTab}
+              setActiveTab={setActiveTab}
+              isScrolledDown={isScrolledDown}
+            />
 
-        {/* Top Header Bar inside Pill Container (5 Tabs: Accueil, Réalisations, Services, Shop, Contact) */}
-        <TopBar
-          activeTab={activeTab}
-          setActiveTab={setActiveTab}
-          openQuoteModal={() => handleOpenQuoteModal()}
-        />
+            <TopBar
+              activeTab={activeTab}
+              setActiveTab={setActiveTab}
+              openQuoteModal={() => handleOpenQuoteModal()}
+            />
+          </>
+        )}
 
         {/* Main Dynamic View Content */}
         <div className="relative z-20 flex-1 min-h-0 w-full overflow-hidden flex flex-col">
@@ -157,6 +163,7 @@ export default function App() {
               onSelectCategory={setSelectedRealisationCategory}
               onOpenProject={handleOpenProject}
               openQuoteModal={() => handleOpenQuoteModal()}
+              onModalOpenChange={setIsRealisationModalOpen}
             />
           )}
 

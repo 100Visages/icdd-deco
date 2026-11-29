@@ -11,7 +11,7 @@ import {
   orderBy
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { ShopProduct, StaffMember, ClientQuote, ClientMessage } from '../types';
+import { ShopProduct, StaffMember, ClientQuote, ClientMessage, DirectOrder } from '../types';
 import { ICDD_SHOP_PRODUCTS } from '../data/shop';
 import { INITIAL_STAFF_MEMBERS } from '../data/staff';
 
@@ -222,3 +222,105 @@ export function useContactMessages() {
 
   return { messages, loading, updateMessageStatus, deleteMessage };
 }
+
+export async function createDirectOrder(params: {
+  userId?: string;
+  itemId: string;
+  title: string;
+  category: string;
+  imageUrl: string;
+  clientName: string;
+  clientPhone: string;
+  commune: string;
+  notes?: string;
+  estimatedPrice?: number;
+}): Promise<string> {
+  const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const docRef = doc(db, 'direct_orders', orderId);
+
+  const payload: Record<string, unknown> = {
+    userId: params.userId || 'guest',
+    itemId: params.itemId.slice(0, 128),
+    title: params.title.trim().slice(0, 200),
+    category: params.category.trim().slice(0, 100),
+    imageUrl: (params.imageUrl || '').slice(0, 500),
+    clientName: params.clientName.trim().slice(0, 100),
+    clientPhone: params.clientPhone.trim().slice(0, 50),
+    commune: params.commune.trim().slice(0, 100),
+    status: 'pending',
+    createdAt: serverTimestamp(),
+  };
+
+  if (params.notes && params.notes.trim()) {
+    payload.notes = params.notes.trim().slice(0, 1000);
+  }
+  if (typeof params.estimatedPrice === 'number' && params.estimatedPrice >= 0) {
+    payload.estimatedPrice = params.estimatedPrice;
+  }
+
+  try {
+    await setDoc(docRef, payload);
+    return orderId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `direct_orders/${orderId}`);
+    throw error;
+  }
+}
+
+export function useDirectOrders() {
+  const [orders, setOrders] = useState<DirectOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const colRef = collection(db, 'direct_orders');
+    const q = query(colRef, orderBy('createdAt', 'desc'));
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const list: DirectOrder[] = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<DirectOrder, 'id'>),
+        }));
+        setOrders(list);
+        setLoading(false);
+      },
+      () => {
+        const fallbackUnsubscribe = onSnapshot(
+          colRef,
+          (fallbackSnapshot) => {
+            const list: DirectOrder[] = fallbackSnapshot.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<DirectOrder, 'id'>),
+            }));
+            setOrders(list);
+            setLoading(false);
+          },
+          (fallbackError) => {
+            handleFirestoreError(fallbackError, OperationType.GET, 'direct_orders');
+            setLoading(false);
+          }
+        );
+        return () => fallbackUnsubscribe();
+      }
+    );
+
+    return () => unsubscribe();
+  }, []);
+
+  const updateOrderStatus = async (
+    orderId: string,
+    status: 'pending' | 'in_review' | 'contacted' | 'completed'
+  ) => {
+    const docRef = doc(db, 'direct_orders', orderId);
+    await updateDoc(docRef, { status });
+  };
+
+  const deleteOrder = async (orderId: string) => {
+    const docRef = doc(db, 'direct_orders', orderId);
+    await deleteDoc(docRef);
+  };
+
+  return { orders, loading, updateOrderStatus, deleteOrder };
+}
+

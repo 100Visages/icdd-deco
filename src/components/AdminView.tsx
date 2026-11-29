@@ -38,9 +38,9 @@ import {
   SlidersHorizontal
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { useShopProducts, useStaffMembers, useQuotes, useContactMessages } from '../utils/useAppData';
+import { useShopProducts, useStaffMembers, useQuotes, useContactMessages, useDirectOrders } from '../utils/useAppData';
 import { uploadFileToSupabase, checkSupabaseStorageConnection, SUPABASE_URL } from '../lib/supabase';
-import { ShopProduct, StaffMember, ClientQuote, ClientMessage, NavTab, ShopCategory } from '../types';
+import { ShopProduct, StaffMember, ClientQuote, ClientMessage, DirectOrder, NavTab, ShopCategory } from '../types';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
 
 interface AdminViewProps {
@@ -53,6 +53,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
   const { staff, saveStaffMember, deleteStaffMember, loading: staffLoading } = useStaffMembers();
   const { quotes, updateQuoteStatus, deleteQuote, loading: quotesLoading } = useQuotes();
   const { messages, updateMessageStatus, deleteMessage, loading: messagesLoading } = useContactMessages();
+  const { orders, updateOrderStatus, deleteOrder, loading: ordersLoading } = useDirectOrders();
 
   // Admin access validation: either user is the owner email or enters master PIN
   const [isAdminUnlocked, setIsAdminUnlocked] = useState(
@@ -62,11 +63,13 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
   const [pinError, setPinError] = useState(false);
 
   // Active primary tab in Admin
-  const [adminTab, setAdminTab] = useState<'shop' | 'staff' | 'quotes' | 'messages' | 'storage'>('shop');
+  const [adminTab, setAdminTab] = useState<'shop' | 'orders' | 'staff' | 'quotes' | 'messages' | 'storage'>('shop');
 
   // Search & Filter States
   const [productSearch, setProductSearch] = useState('');
   const [productCategoryFilter, setProductCategoryFilter] = useState<string>('Tous');
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
   const [staffSearch, setStaffSearch] = useState('');
   const [quoteSearch, setQuoteSearch] = useState('');
   const [quoteStatusFilter, setQuoteStatusFilter] = useState<string>('all');
@@ -351,6 +354,40 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
   };
 
   // ---------------------------------------------------------------------------
+  // DIRECT ORDERS ACTIONS
+  // ---------------------------------------------------------------------------
+  const handleUpdateOrderStatus = async (
+    orderId: string,
+    status: 'pending' | 'in_review' | 'contacted' | 'completed'
+  ) => {
+    try {
+      await updateOrderStatus(orderId, status);
+      const label =
+        status === 'completed'
+          ? 'Terminée'
+          : status === 'contacted'
+          ? 'Contactée'
+          : status === 'in_review'
+          ? 'En cours'
+          : 'En attente';
+      showNotification(`Statut de commande mis à jour : ${label}`);
+    } catch {
+      showNotification('Erreur de mise à jour de la commande.', true);
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string, clientName: string) => {
+    if (confirm(`Supprimer la commande directe de "${clientName}" ?`)) {
+      try {
+        await deleteOrder(orderId);
+        showNotification('Commande supprimée.');
+      } catch {
+        showNotification('Erreur de suppression de la commande.', true);
+      }
+    }
+  };
+
+  // ---------------------------------------------------------------------------
   // SUPABASE TEST UPLOADER
   // ---------------------------------------------------------------------------
   const handleTestUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -415,7 +452,19 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     );
   });
 
+  const filteredOrders = orders.filter((o) => {
+    const q = orderSearch.toLowerCase();
+    const matchesSearch =
+      o.title.toLowerCase().includes(q) ||
+      o.clientName.toLowerCase().includes(q) ||
+      o.clientPhone.toLowerCase().includes(q) ||
+      o.commune.toLowerCase().includes(q);
+    const matchesStatus = orderStatusFilter === 'all' || o.status === orderStatusFilter;
+    return matchesSearch && matchesStatus;
+  });
+
   // Calculate stats
+  const pendingOrdersCount = orders.filter((o) => o.status === 'pending').length;
   const pendingQuotesCount = quotes.filter(q => q.status === 'pending').length;
   const unreadMessagesCount = messages.filter(m => m.status === 'unread').length;
 
@@ -556,7 +605,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
       </div>
 
       {/* 2. KPI STATS CARDS BAR */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {/* Products KPI */}
         <div 
           onClick={() => setAdminTab('shop')}
@@ -572,6 +621,30 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
           </div>
           <div className="text-xl sm:text-2xl font-black text-white">{products.length}</div>
           <div className="text-[10px] text-slate-400 mt-0.5">Produits en ligne</div>
+        </div>
+
+        {/* Direct Orders KPI */}
+        <div 
+          onClick={() => setAdminTab('orders')}
+          className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
+            adminTab === 'orders'
+              ? 'bg-sky-950/60 border-sky-400/50 shadow-md shadow-sky-500/10'
+              : 'bg-slate-900/80 border-white/10 hover:border-white/20'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
+            <span>Commandes</span>
+            <Sparkles className="w-4 h-4 text-rose-400" />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xl sm:text-2xl font-black text-white">{orders.length}</span>
+            {pendingOrdersCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md bg-rose-500/20 text-rose-300 text-[10px] font-black border border-rose-500/30">
+                {pendingOrdersCount} nouvelles
+              </span>
+            )}
+          </div>
+          <div className="text-[10px] text-slate-400 mt-0.5">Réalisations commandées</div>
         </div>
 
         {/* Staff KPI */}
@@ -618,7 +691,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
         {/* Messages KPI */}
         <div 
           onClick={() => setAdminTab('messages')}
-          className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
+          className={`p-3.5 rounded-2xl border transition-all cursor-pointer col-span-2 md:col-span-1 ${
             adminTab === 'messages'
               ? 'bg-sky-950/60 border-sky-400/50 shadow-md shadow-sky-500/10'
               : 'bg-slate-900/80 border-white/10 hover:border-white/20'
@@ -668,6 +741,21 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
         >
           <ShoppingBag className="w-4 h-4" />
           <span>Boutique ({products.length})</span>
+        </button>
+
+        <button
+          onClick={() => setAdminTab('orders')}
+          className={`px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
+            adminTab === 'orders'
+              ? 'bg-[#005EA6] text-white shadow-lg shadow-[#005EA6]/30 border border-sky-400/40'
+              : 'bg-slate-900/70 text-slate-400 hover:text-white border border-white/10'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>Commandes ({orders.length})</span>
+          {pendingOrdersCount > 0 && (
+            <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse" />
+          )}
         </button>
 
         <button
@@ -887,6 +975,152 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
                         onClick={() => handleDeleteProduct(p.id, p.name)}
                         className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/60 text-rose-300 hover:text-rose-200 border border-white/10 text-xs cursor-pointer transition-colors"
                         title="Supprimer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* SECTION 1B: COMMANDES DIRECTES (RÉALISATIONS)                         */}
+      {/* ===================================================================== */}
+      {adminTab === 'orders' && (
+        <div className="space-y-4">
+          <div className="bg-slate-900/90 border border-white/15 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-md">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Rechercher une commande (modèle, client, commune)..."
+                value={orderSearch}
+                onChange={(e) => setOrderSearch(e.target.value)}
+                className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-800 text-white placeholder-slate-500 text-xs border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <select
+                value={orderStatusFilter}
+                onChange={(e) => setOrderStatusFilter(e.target.value)}
+                className="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400"
+              >
+                <option value="all">Tous les statuts ({orders.length})</option>
+                <option value="pending">En attente ({pendingOrdersCount})</option>
+                <option value="in_review">En cours</option>
+                <option value="contacted">Contactées</option>
+                <option value="completed">Terminées</option>
+              </select>
+            </div>
+          </div>
+
+          {ordersLoading ? (
+            <div className="p-12 text-center text-slate-400">
+              <Loader2 className="w-8 h-8 animate-spin mx-auto mb-2 text-sky-400" />
+              <span>Chargement des commandes directes...</span>
+            </div>
+          ) : filteredOrders.length === 0 ? (
+            <div className="p-12 text-center bg-slate-900/60 border border-white/10 rounded-2xl">
+              <ShoppingBag className="w-8 h-8 mx-auto text-slate-500 mb-2" />
+              <p className="text-sm font-bold text-slate-300">Aucune commande directe trouvée.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredOrders.map((ord) => (
+                <div
+                  key={ord.id}
+                  className="bg-slate-900/90 border border-white/15 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-md hover:border-sky-400/40 transition-colors"
+                >
+                  <div className="flex items-start gap-3.5 flex-1 min-w-0">
+                    {ord.imageUrl && (
+                      <img
+                        src={ord.imageUrl}
+                        alt={ord.title}
+                        className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-white/15 shrink-0 bg-slate-950"
+                        referrerPolicy="no-referrer"
+                      />
+                    )}
+                    <div className="space-y-1.5 min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-extrabold text-sm sm:text-base text-white">{ord.title}</span>
+                        <span className="text-[11px] text-[#00D7FF] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30">
+                          {ord.category}
+                        </span>
+                        {typeof ord.estimatedPrice === 'number' && ord.estimatedPrice > 0 && (
+                          <span className="text-xs font-black text-emerald-300 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30">
+                            Dès {ord.estimatedPrice} $
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-4 text-xs text-slate-300 flex-wrap">
+                        <span className="font-semibold text-white">{ord.clientName}</span>
+                        <div className="flex items-center gap-1">
+                          <Phone className="w-3.5 h-3.5 text-sky-400" />
+                          <span>{ord.clientPhone}</span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <MapPin className="w-3.5 h-3.5 text-sky-400" />
+                          <span>{ord.commune}</span>
+                        </div>
+                      </div>
+
+                      {ord.notes && (
+                        <div className="text-xs text-slate-300 bg-slate-950/60 p-2 rounded-xl border border-white/5 whitespace-pre-line">
+                          {ord.notes}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap lg:flex-col lg:items-end shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-slate-400 font-bold uppercase">Statut:</span>
+                      <select
+                        value={ord.status}
+                        onChange={(e) =>
+                          handleUpdateOrderStatus(
+                            ord.id,
+                            e.target.value as DirectOrder['status']
+                          )
+                        }
+                        className={`text-xs font-bold px-2.5 py-1 rounded-xl border focus:outline-none cursor-pointer ${
+                          ord.status === 'completed'
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : ord.status === 'contacted'
+                            ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                            : ord.status === 'in_review'
+                            ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40'
+                            : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                        }`}
+                      >
+                        <option value="pending">En attente</option>
+                        <option value="in_review">En cours</option>
+                        <option value="contacted">Contactée</option>
+                        <option value="completed">Terminée</option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-2 mt-1">
+                      <a
+                        href={`https://wa.me/${ord.clientPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Bonjour ${ord.clientName}, nous avons bien reçu votre commande directe ICDD pour "${ord.title}" (${ord.commune}).`)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>Répondre WhatsApp</span>
+                      </a>
+
+                      <button
+                        onClick={() => handleDeleteOrder(ord.id, ord.clientName)}
+                        className="p-1.5 rounded-xl bg-slate-800 hover:bg-rose-950/60 text-rose-300 text-xs cursor-pointer transition-colors"
+                        title="Supprimer la commande"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

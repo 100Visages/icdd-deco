@@ -247,7 +247,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
       category: 'Déco Bureau',
       location: 'Kinshasa, Gombe',
       image: ICDD_ASSETS.bureau1,
-      targetProject: projects.find((p) => p.id === 'bureau-direction-prestige') || projects[0],
+      targetProject: projects.find((p) => p.id === 'bureau-direction-moderne-kinshasa') || projects[0],
     },
     {
       id: 'hero-icdd-cuisine-1',
@@ -256,7 +256,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
       category: 'Déco Cuisine',
       location: 'Kinshasa, Gombe',
       image: ICDD_ASSETS.cuisine1,
-      targetProject: projects.find((p) => p.id === 'cuisine-moderne-luxe') || projects[0],
+      targetProject: projects.find((p) => p.id === 'cuisine-moderne-sur-mesure-kinshasa') || projects[0],
     },
     {
       id: 'hero-icdd-real-22',
@@ -274,7 +274,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
       category: 'Déco Maison • Chambre',
       location: 'Kinshasa, Mont-Fleury',
       image: ICDD_ASSETS.chambre2,
-      targetProject: projects.find((p) => p.id === 'realisation-suite-moderne-kinshasa') || projects[0],
+      targetProject: projects.find((p) => p.id === 'chambre-suite-royale-gombe') || projects[0],
     },
     {
       id: 'hero-real-project-3',
@@ -1544,8 +1544,8 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               {/* Photo Showcase */}
               <div className="relative h-64 sm:h-72 w-full overflow-hidden bg-slate-950">
                 <img
-                  src={ICDD_ASSETS.porte3}
-                  alt="Porte intérieure contemporaine réalisée par ICDD"
+                  src={ICDD_ASSETS.porte1}
+                  alt="Portes intérieures contemporaines réalisées par ICDD"
                   className="w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
                   referrerPolicy="no-referrer"
                 />
