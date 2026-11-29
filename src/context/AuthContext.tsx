@@ -102,7 +102,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Note P1.1: userProfile reste strictement null tant que firestore.rules n'autorise pas /users/{uid} (prévu en P1.2).
   // Aucun rôle n'est jamais déduit du localStorage, de l'email ou d'un état client.
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [profileLoading] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [legacySessionNotice, setLegacySessionNotice] = useState<string | null>(null);
@@ -140,6 +140,59 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubscribeFirebase();
     };
   }, []);
+
+  // Sync user profile in real-time from /users/{uid}
+  useEffect(() => {
+    if (!user) {
+      setUserProfile(null);
+      setProfileLoading(false);
+      return;
+    }
+
+    setProfileLoading(true);
+    const userDocRef = doc(db, 'users', user.uid);
+    const unsubscribeProfile = onSnapshot(
+      userDocRef,
+      async (docSnap) => {
+        if (docSnap.exists()) {
+          setUserProfile(docSnap.data() as UserProfile);
+          setProfileLoading(false);
+        } else {
+          try {
+            const defaultProfile: UserProfile = {
+              uid: user.uid,
+              email: user.email || '',
+              displayName: user.displayName || user.email?.split('@')[0] || 'Client ICDD',
+              role: 'client',
+              status: 'active',
+              workerId: null,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            };
+            await setDoc(userDocRef, defaultProfile);
+            setUserProfile(defaultProfile);
+          } catch (err) {
+            console.error('Failed to auto-create user profile:', err);
+            setUserProfile({
+              uid: user.uid,
+              email: user.email || '',
+              displayName: user.displayName || 'Client',
+              role: 'client',
+              status: 'active',
+              workerId: null,
+            });
+          }
+          setProfileLoading(false);
+        }
+      },
+      (error) => {
+        console.error('Profile snapshot error:', error);
+        setProfileLoading(false);
+      }
+    );
+
+    return () => unsubscribeProfile();
+  }, [user]);
 
   // Sync favorites in real-time when user is authenticated in Firebase Auth
   useEffect(() => {
