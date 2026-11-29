@@ -222,7 +222,8 @@ service cloud.firestore {
           )
           || (
             isAdmin()
-            && (incoming().role != 'admin' || incoming().role == existing().role || isActiveAdminUid(uid))
+            && !isActiveAdminUid(uid)
+            && incoming().role != 'admin'
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'workerId', 'updatedAt'])
           )
         );

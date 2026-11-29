@@ -313,7 +313,7 @@
           "description": "Account operational status"
         },
         "workerId": {
-          "type": "string",
+          "type": ["string", "null"],
           "description": "Linked worker/staff identifier, or null when unassigned",
           "maxLength": 128
         },
