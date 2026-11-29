@@ -14,7 +14,8 @@ import {
   ShoppingBag, 
   Phone,
   ArrowRight,
-  MapPin
+  MapPin,
+  Briefcase
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AuthModal } from './AuthModal';
@@ -40,6 +41,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     { id: 'realisations', label: 'Réalisations', icon: Sparkles, desc: 'Cuisines, Portes, Appartements' },
     { id: 'services', label: 'Services', icon: Compass, desc: 'Nos expertises sur mesure' },
     { id: 'shop', label: 'Shop', icon: ShoppingBag, desc: 'Matériaux, Cuisines & Portes' },
+    { id: 'musala', label: 'Musala', icon: Briefcase, desc: 'Gestion de chantiers & projets' },
     { id: 'contact', label: 'Contact', icon: Phone, desc: 'Kinshasa & Devis gratuit' },
     { id: 'connexion', label: 'Connexion / Mon Compte', icon: UserIcon, desc: 'Email, mot de passe & favoris' },
   ];

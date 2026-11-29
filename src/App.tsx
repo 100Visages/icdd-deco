@@ -10,6 +10,7 @@ import { ShopView } from './components/ShopView';
 import { ContactView } from './components/ContactView';
 import { LoginView } from './components/LoginView';
 import { AdminView } from './components/AdminView';
+import { MusalaDashboard } from './components/MusalaDashboard';
 import { ProjectDetailModal } from './components/ProjectDetailModal';
 import { QuoteEstimatorModal } from './components/QuoteEstimatorModal';
 import icddDecoBg from './assets/realisations/icdd_realisation_19.jpg';
@@ -26,6 +27,7 @@ const TAB_BACKGROUNDS: Record<NavTab, string> = {
   contact: icddDecoContact,
   connexion: icddDecoBg,
   admin: icddDecoBg,
+  musala: icddDecoBg,
 };
 
 export default function App() {
@@ -197,6 +199,12 @@ export default function App() {
 
           {activeTab === 'admin' && (
             <AdminView
+              onNavigate={(tab) => setActiveTab(tab)}
+            />
+          )}
+
+          {activeTab === 'musala' && (
+            <MusalaDashboard
               onNavigate={(tab) => setActiveTab(tab)}
             />
           )}

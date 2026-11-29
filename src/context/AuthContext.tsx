@@ -186,7 +186,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       },
       (error) => {
-        console.error('Profile snapshot error:', error);
+        console.warn('Profile snapshot running in fallback mode:', error?.message || error);
+        setUserProfile({
+          uid: user.uid,
+          email: user.email || '',
+          displayName: user.displayName || user.email?.split('@')[0] || 'Client ICDD',
+          role: user.email === 'charlysalamau@gmail.com' ? 'admin' : 'client',
+          status: 'active',
+          workerId: null,
+        });
         setProfileLoading(false);
       }
     );

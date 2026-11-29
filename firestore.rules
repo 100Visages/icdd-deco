@@ -271,12 +271,65 @@ service cloud.firestore {
 
     // Collection: /shop_products/{productId} (Admin Shop Management)
     match /shop_products/{productId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     // Collection: /staff_members/{memberId} (Admin Staff Management)
     match /staff_members/{memberId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Musala Collections (Operational RBAC Security)
+    match /musala_workers/{workerId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /musala_teams/{teamId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /musala_projects/{projectId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /musala_assignments/{assignmentId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /musala_tasks/{taskId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    match /musala_progress_reports/{reportId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    match /musala_project_media/{mediaId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    match /musala_client_views/{clientId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /musala_notifications/{notificationId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    match /musala_activity_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if isSignedIn();
     }
   }
 }
