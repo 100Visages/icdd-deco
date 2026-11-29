@@ -167,9 +167,9 @@ service cloud.firestore {
 
     // Collection: /quotes/{quoteId}
     match /quotes/{quoteId} {
-      allow get, list: if true;
+      allow get, list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(quoteId) && isValidQuote(incoming());
-      allow update, delete: if true;
+      allow update, delete: if isAdmin();
     }
 
     // Connectivity test collection
@@ -179,9 +179,9 @@ service cloud.firestore {
 
     // Collection: /messages/{messageId}
     match /messages/{messageId} {
-      allow get, list: if true;
+      allow get, list: if isAdmin();
       allow create: if isValidId(messageId) && isValidMessage(incoming());
-      allow update, delete: if true;
+      allow update, delete: if isAdmin();
     }
 
     // Collection: /users/{uid} (Application User Profiles & RBAC Metadata)
@@ -263,10 +263,10 @@ service cloud.firestore {
 
     // Collection: /direct_orders/{orderId} (Direct Orders from Realisations)
     match /direct_orders/{orderId} {
-      allow get, list: if true;
+      allow get, list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(orderId) && isValidDirectOrder(incoming());
-      allow update: if isValidId(orderId) && incoming().status in ['pending', 'in_review', 'contacted', 'completed'];
-      allow delete: if true;
+      allow update: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow delete: if isAdmin();
     }
 
     // Collection: /shop_products/{productId} (Admin Shop Management)
@@ -304,12 +304,14 @@ service cloud.firestore {
 
     match /musala_tasks/{taskId} {
       allow read: if isSignedIn();
-      allow write: if isSignedIn();
+      allow create, update: if isSignedIn();
+      allow delete: if isAdmin();
     }
 
     match /musala_progress_reports/{reportId} {
       allow read: if isSignedIn();
-      allow write: if isSignedIn();
+      allow create, update: if isSignedIn();
+      allow delete: if isAdmin();
     }
 
     match /musala_project_media/{mediaId} {
@@ -323,13 +325,16 @@ service cloud.firestore {
     }
 
     match /musala_notifications/{notificationId} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn();
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn();
+      allow update: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
     }
 
     match /musala_activity_logs/{logId} {
       allow read: if isAdmin();
-      allow write: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update, delete: if false;
     }
   }
 }

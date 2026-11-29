@@ -11,7 +11,7 @@ import {
   orderBy
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { MusalaProject, MusalaWorker, MusalaTeam, MusalaTask, MusalaProgressReport, MusalaClientView } from '../types/musala';
+import { MusalaProject, MusalaWorker, MusalaTeam, MusalaTask, MusalaProgressReport, MusalaNotification } from '../types/musala';
 
 export function useMusalaProjects() {
   const [projects, setProjects] = useState<MusalaProject[]>([]);
@@ -31,7 +31,6 @@ export function useMusalaProjects() {
         setLoading(false);
       },
       (error) => {
-        // Fallback without orderBy
         onSnapshot(colRef, (snap) => {
           const list: MusalaProject[] = snap.docs.map(d => ({
             id: d.id,
@@ -110,6 +109,44 @@ export function useMusalaWorkers() {
   return { workers, loading, saveWorker, deleteWorker };
 }
 
+export function useMusalaTeams() {
+  const [teams, setTeams] = useState<MusalaTeam[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const colRef = collection(db, 'musala_teams');
+    const unsubscribe = onSnapshot(
+      colRef,
+      (snapshot) => {
+        const list: MusalaTeam[] = snapshot.docs.map(d => ({
+          id: d.id,
+          ...(d.data() as Omit<MusalaTeam, 'id'>)
+        }));
+        setTeams(list);
+        setLoading(false);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'musala_teams');
+        setLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  const saveTeam = async (team: MusalaTeam) => {
+    const docId = team.id || 'team_' + Date.now();
+    const docRef = doc(db, 'musala_teams', docId);
+    await setDoc(docRef, {
+      ...team,
+      id: docId,
+      createdAt: team.createdAt || serverTimestamp()
+    }, { merge: true });
+    return docId;
+  };
+
+  return { teams, loading, saveTeam };
+}
+
 export function useMusalaTasks() {
   const [tasks, setTasks] = useState<MusalaTask[]>([]);
   const [loading, setLoading] = useState(true);
@@ -152,4 +189,52 @@ export function useMusalaTasks() {
   };
 
   return { tasks, loading, saveTask, updateTaskStatus };
+}
+
+export function useMusalaReports() {
+  const [reports, setReports] = useState<MusalaProgressReport[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const colRef = collection(db, 'musala_progress_reports');
+    const unsubscribe = onSnapshot(
+      colRef,
+      (snapshot) => {
+        const list: MusalaProgressReport[] = snapshot.docs.map(d => ({
+          id: d.id,
+          ...(d.data() as Omit<MusalaProgressReport, 'id'>)
+        }));
+        setReports(list);
+        setLoading(false);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'musala_progress_reports');
+        setLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  const saveReport = async (report: MusalaProgressReport) => {
+    const docId = report.id || 'rep_' + Date.now();
+    const docRef = doc(db, 'musala_progress_reports', docId);
+    await setDoc(docRef, {
+      ...report,
+      id: docId,
+      submittedAt: report.submittedAt || serverTimestamp()
+    }, { merge: true });
+    return docId;
+  };
+
+  const updateReportStatus = async (reportId: string, status: 'approved' | 'rejected', validatorId: string, notes?: string) => {
+    const docRef = doc(db, 'musala_progress_reports', reportId);
+    await updateDoc(docRef, {
+      status,
+      validatorId,
+      validationNotes: notes || '',
+      validatedAt: serverTimestamp()
+    });
+  };
+
+  return { reports, loading, saveReport, updateReportStatus };
 }
