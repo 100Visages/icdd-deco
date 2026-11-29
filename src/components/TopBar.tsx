@@ -88,18 +88,37 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
           </div>
 
-          {/* Right: Circular Frosted Glass Button (Devis Modal Trigger) */}
+          {/* Right: Circular Frosted Glass Button (Profil / Connexion) */}
           <button
-            id="mobile-btn-devis"
+            id="mobile-btn-profil"
             onClick={() => {
-              openQuoteModal();
+              setActiveTab('connexion');
               setIsMobileMenuOpen(false);
             }}
-            className="w-11 h-11 rounded-full bg-slate-950/70 hover:bg-slate-900/90 active:scale-95 backdrop-blur-xl border border-white/25 text-white flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.5)] transition-all cursor-pointer"
-            title="Demander un devis"
-            aria-label="Demander un devis"
+            className={`w-11 h-11 rounded-full backdrop-blur-xl border text-white flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.5)] transition-all active:scale-95 cursor-pointer overflow-hidden ${
+              activeTab === 'connexion'
+                ? 'bg-[#005EA6] border-sky-300'
+                : 'bg-slate-950/70 hover:bg-slate-900/90 border-white/25'
+            }`}
+            title={user ? 'Mon profil' : 'Connexion / Profil'}
+            aria-label={user ? 'Accéder à mon profil' : 'Connexion / Profil'}
           >
-            <PhoneCall className="w-4 h-4 text-sky-200" />
+            {user?.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName || 'Profil'}
+                className="w-full h-full object-cover"
+                referrerPolicy="no-referrer"
+              />
+            ) : user ? (
+              <span className="text-sm font-bold text-sky-200">
+                {user.displayName
+                  ? user.displayName.charAt(0).toUpperCase()
+                  : user.email?.charAt(0).toUpperCase() || <UserIcon className="w-4 h-4 text-sky-200" />}
+              </span>
+            ) : (
+              <UserIcon className="w-4 h-4 text-sky-200" />
+            )}
           </button>
         </div>
 

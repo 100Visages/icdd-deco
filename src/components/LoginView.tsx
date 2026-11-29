@@ -6,7 +6,6 @@ import {
   Eye, 
   EyeOff, 
   ArrowRight, 
-  Sparkles, 
   ShieldCheck, 
   CheckCircle2, 
   AlertCircle, 
@@ -14,16 +13,13 @@ import {
   LogOut, 
   Bookmark, 
   PhoneCall, 
-  Compass, 
   ArrowLeft,
-  KeyRound,
-  Check
+  KeyRound
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getFirebaseAuthErrorMessage } from '../lib/firebase';
 import { ICDD_PROJECTS } from '../data/projects';
 import { Project, NavTab } from '../types';
-import icddOfficialLogo from '../assets/images/icdd.jpeg';
 
 interface LoginViewProps {
   onOpenQuoteModal?: () => void;
@@ -191,55 +187,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
   return (
     <div 
       id="connexion-view-container"
-      className="relative z-10 flex-1 w-full h-full min-h-0 overflow-y-auto custom-scrollbar px-3 sm:px-6 md:px-10 py-6 sm:py-10 flex flex-col justify-start items-center"
+      className="w-full h-full min-h-0 overflow-y-auto pt-20 sm:pt-24 md:pt-28 px-3.5 sm:px-6 md:px-8 lg:px-10 pb-6 custom-scrollbar bg-transparent"
     >
-      {/* Decorative Glows */}
-      <div className="absolute top-10 left-1/2 -translate-x-1/2 w-96 h-96 bg-[#005EA6]/20 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-10 right-10 w-80 h-80 bg-[#00D7FF]/15 rounded-full blur-3xl pointer-events-none" />
+      <div className="w-full max-w-3xl mx-auto pb-28 sm:pb-20 text-white space-y-8 animate-in fade-in duration-200">
 
-      {/* Main Card Container */}
-      <div className="relative w-full max-w-xl my-auto bg-slate-900/90 backdrop-blur-2xl border border-white/20 rounded-[28px] sm:rounded-[36px] p-5 sm:p-8 md:p-10 shadow-[0_30px_80px_rgba(0,0,0,0.85)] text-white overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-        
-        {/* Top Header with official logo */}
-        <div className="flex items-center justify-between border-b border-white/10 pb-5 mb-6">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-md flex-shrink-0 relative">
-              <img 
-                src={icddOfficialLogo} 
-                alt="Logo officiel ICDD" 
-                className="absolute inset-0 w-full h-full object-cover scale-[1.32]" 
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = '/icdd.jpeg';
-                }}
-              />
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-black uppercase tracking-wider text-[#00D7FF]">ICDD</span>
-                <span className="text-slate-400">•</span>
-                <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Espace Client</span>
-              </div>
-              <h1 className="text-lg sm:text-2xl font-black text-white tracking-tight leading-tight">
-                {user 
-                  ? 'Votre Espace Personnel' 
-                  : mode === 'register' 
-                  ? 'Créer un Compte ICDD' 
-                  : mode === 'forgot'
-                  ? 'Mot de Passe Oublié'
-                  : 'Connexion Client'
-                }
-              </h1>
-            </div>
-          </div>
+        {/* En-tête épuré intégré au flux */}
+        <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-5">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-tight">
+            {user 
+              ? 'Votre Espace Personnel' 
+              : mode === 'register' 
+              ? 'Créer un Compte ICDD' 
+              : mode === 'forgot'
+              ? 'Mot de Passe Oublié'
+              : 'Connexion Client'
+            }
+          </h1>
 
           {onNavigate && (
             <button
+              type="button"
               onClick={() => onNavigate('accueil')}
-              className="p-2 sm:px-3 sm:py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="py-1.5 px-2.5 text-slate-300 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Accueil</span>
+              <span>Retour</span>
             </button>
           )}
         </div>
@@ -248,89 +220,76 @@ export const LoginView: React.FC<LoginViewProps> = ({
         {/* STATE A: UTILISATEUR CONNECTÉ (Mon Compte & Favoris)       */}
         {/* ========================================================= */}
         {user ? (
-          <div className="space-y-6">
-            
-            {/* User Profile Card */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-slate-800/90 to-slate-850/90 border border-white/15 flex items-center gap-4 shadow-inner">
+          <div className="space-y-7">
+
+            {/* Profil épuré sans boîte épaisse */}
+            <div className="pb-6 border-b border-white/10 flex items-center gap-4">
               {user.photoURL ? (
                 <img
                   src={user.photoURL}
                   alt={user.displayName || 'Utilisateur'}
-                  className="w-14 h-14 rounded-2xl object-cover border-2 border-sky-400 shadow-md flex-shrink-0"
+                  className="w-14 h-14 rounded-full object-cover border border-white/25 flex-shrink-0"
                   referrerPolicy="no-referrer"
                 />
               ) : (
-                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#005EA6] to-[#00D7FF] text-white flex items-center justify-center text-xl font-black shadow-md flex-shrink-0">
-                  {user.displayName ? user.displayName.charAt(0).toUpperCase() : user.email?.charAt(0).toUpperCase() || <UserIcon className="w-7 h-7" />}
+                <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#005EA6] to-[#00D7FF] text-white flex items-center justify-center text-xl font-bold flex-shrink-0">
+                  {user.displayName ? user.displayName.charAt(0).toUpperCase() : user.email?.charAt(0).toUpperCase() || <UserIcon className="w-6 h-6" />}
                 </div>
               )}
 
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-extrabold text-base sm:text-lg text-white truncate">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="font-bold text-lg sm:text-xl text-white truncate">
                     {user.displayName || 'Client ICDD'}
                   </span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                  <span className="text-xs font-medium text-emerald-400 inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                     <span>Connecté</span>
                   </span>
                 </div>
 
-                <div className="text-xs text-slate-300 truncate flex items-center gap-1.5 mt-1">
-                  <Mail className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                  <span className="truncate">{user.email}</span>
-                </div>
+                {user.email && (
+                  <p className="text-xs sm:text-sm text-slate-300 truncate">
+                    {user.email}
+                  </p>
+                )}
               </div>
             </div>
 
-            {/* Quick Stats Grid */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="bg-slate-800/80 border border-white/10 rounded-2xl p-3.5 flex flex-col">
-                <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-                  <span>Projets sauvegardés</span>
-                  <Bookmark className="w-4 h-4 text-sky-400" />
-                </div>
-                <span className="text-2xl font-black text-white">
-                  {favorites.length}
-                </span>
-                <span className="text-[10px] text-slate-400 mt-0.5">
-                  Synchronisés dans votre cloud
-                </span>
-              </div>
-
-              <div className="bg-slate-800/80 border border-white/10 rounded-2xl p-3.5 flex flex-col">
-                <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-                  <span>Devis en ligne</span>
-                  <PhoneCall className="w-4 h-4 text-emerald-400" />
-                </div>
-                <span className="text-2xl font-black text-emerald-400">
-                  Actif
-                </span>
-                <span className="text-[10px] text-slate-400 mt-0.5">
-                  Assistance WhatsApp 6j/7
-                </span>
-              </div>
+            {/* Ligne compacte d'informations essentielles */}
+            <div className="pb-6 border-b border-white/10 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs sm:text-sm text-slate-300">
+              <span className="tabular-nums">
+                <strong className="font-bold text-white">{favorites.length}</strong>{' '}
+                {favorites.length > 1 ? 'projets sauvegardés' : 'projet sauvegardé'}
+              </span>
+              <span aria-hidden="true" className="text-white/25">·</span>
+              <span>
+                Devis en ligne : <strong className="font-semibold text-emerald-400">Actif</strong>
+              </span>
+              <span aria-hidden="true" className="text-white/25">·</span>
+              <span className="text-slate-400">Assistance WhatsApp 6j/7</span>
             </div>
 
-            {/* Favoris list */}
+            {/* Réalisations favorites dans le flux */}
             {favoriteProjects.length > 0 ? (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                    <Bookmark className="w-3.5 h-3.5 text-sky-400 fill-sky-400" />
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Bookmark className="w-4 h-4 text-sky-400 fill-sky-400" />
                     <span>Vos réalisations favorites ({favoriteProjects.length})</span>
-                  </span>
+                  </h2>
                   {onNavigate && (
                     <button
+                      type="button"
                       onClick={() => onNavigate('realisations')}
-                      className="text-[11px] text-sky-300 hover:text-white font-medium"
+                      className="text-xs text-sky-300 hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
                     >
                       Voir la galerie →
                     </button>
                   )}
                 </div>
 
-                <div className="max-h-48 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
+                <div className="space-y-2.5">
                   {favoriteProjects.map((p) => (
                     <div
                       key={p.id}
@@ -338,76 +297,81 @@ export const LoginView: React.FC<LoginViewProps> = ({
                         if (onSelectProject) onSelectProject(p);
                         else if (onNavigate) onNavigate('realisations');
                       }}
-                      className="flex items-center gap-3 p-2.5 rounded-2xl bg-slate-800/60 hover:bg-slate-800 border border-white/10 transition-all cursor-pointer group"
+                      className="flex items-center gap-4 p-3 rounded-2xl bg-slate-950/45 hover:bg-slate-900/70 backdrop-blur-md border border-white/10 hover:border-sky-400/40 transition-all cursor-pointer group"
                     >
                       <img
                         src={p.coverImage}
                         alt={p.title}
-                        className="w-12 h-12 rounded-xl object-cover flex-shrink-0"
+                        className="w-14 h-14 rounded-xl object-cover flex-shrink-0"
                         referrerPolicy="no-referrer"
                       />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold text-white truncate group-hover:text-sky-300 transition-colors">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="text-sm font-bold text-white truncate group-hover:text-sky-300 transition-colors">
                           {p.title}
                         </div>
-                        <div className="text-[10px] text-slate-400 truncate">
-                          {p.category} • {p.location} ({p.area} m²)
+                        <div className="text-xs text-slate-300 truncate">
+                          {p.category} · {p.location} ({p.area} m²)
                         </div>
                       </div>
-                      <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-sky-300 transition-colors flex-shrink-0" />
+                      <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-sky-300 transition-colors flex-shrink-0" />
                     </div>
                   ))}
                 </div>
               </div>
             ) : (
-              <div className="p-4 rounded-2xl bg-slate-800/40 border border-white/5 text-center space-y-1">
-                <Sparkles className="w-5 h-5 text-sky-400 mx-auto" />
-                <p className="text-xs text-slate-200 font-semibold">
+              <div className="py-4 space-y-2">
+                <p className="text-sm text-slate-200 font-medium">
                   Aucun projet sauvegardé pour l'instant
                 </p>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-xs text-slate-400 leading-relaxed">
                   Parcourez la section Réalisations et cliquez sur l'icône marque-page pour retrouver vos décors préférés ici.
                 </p>
                 {onNavigate && (
                   <button
+                    type="button"
                     onClick={() => onNavigate('realisations')}
-                    className="mt-2 text-xs font-bold text-sky-300 hover:text-white underline cursor-pointer"
+                    className="pt-1 text-xs font-semibold text-sky-300 hover:text-white transition-colors cursor-pointer inline-flex items-center gap-1"
                   >
-                    Explorer les réalisations ICDD
+                    <span>Explorer les réalisations ICDD →</span>
                   </button>
                 )}
               </div>
             )}
 
-            {/* Action Buttons */}
-            <div className="pt-2 flex flex-col gap-2.5">
+            {/* Boutons d'action simplifiés en bas de page */}
+            <div className="pt-4 border-t border-white/10 space-y-4">
               {onOpenQuoteModal && (
                 <button
+                  type="button"
                   onClick={onOpenQuoteModal}
-                  className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-[#005EA6] to-[#0077c8] hover:from-[#006ec4] text-white font-extrabold text-xs uppercase tracking-wider shadow-lg shadow-[#005EA6]/30 flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-98 border border-sky-400/40"
+                  className="w-full sm:w-auto sm:min-w-[320px] py-3 px-6 rounded-2xl bg-gradient-to-r from-[#005EA6] to-[#0077c8] hover:from-[#006ec4] text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-[#005EA6]/25 flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-98 border border-sky-400/35"
                 >
                   <PhoneCall className="w-4 h-4 text-sky-200" />
                   <span>Calculer un devis avec mes coordonnées</span>
                 </button>
               )}
 
-              {onNavigate && (
-                <button
-                  onClick={() => onNavigate('admin')}
-                  className="w-full py-2.5 px-4 rounded-2xl bg-slate-800 hover:bg-slate-750 text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                >
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  <span>Accéder à l'Espace Administrateur ICDD</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1">
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('admin')}
+                    className="py-1.5 text-xs font-medium text-emerald-400/90 hover:text-emerald-300 flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Accéder à l'Espace Administrateur ICDD</span>
+                  </button>
+                )}
 
-              <button
-                onClick={handleSignOut}
-                className="w-full py-2.5 px-4 rounded-2xl bg-slate-800 hover:bg-rose-950/50 text-slate-300 hover:text-rose-200 border border-white/10 hover:border-rose-500/40 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>Se déconnecter</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="py-1.5 text-xs font-medium text-slate-400 hover:text-rose-300 flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Se déconnecter</span>
+                </button>
+              </div>
             </div>
 
           </div>
@@ -415,18 +379,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
           /* ========================================================= */
           /* STATE B: UTILISATEUR DÉCONNECTÉ (Formulaire Email / Pass)  */
           /* ========================================================= */
-          <div className="space-y-5">
+          <div className="max-w-md space-y-5">
             
             {/* Mode Switch Tabs: Se connecter vs Créer un compte */}
             {mode !== 'forgot' && (
-              <div className="grid grid-cols-2 p-1 rounded-2xl bg-slate-850 border border-white/10">
+              <div className="grid grid-cols-2 p-1 rounded-2xl bg-slate-950/60 backdrop-blur-md border border-white/10">
                 <button
                   type="button"
                   onClick={() => handleModeChange('login')}
                   className={`py-2 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer text-center ${
                     mode === 'login'
                       ? 'bg-[#005EA6] text-white shadow-md'
-                      : 'text-slate-400 hover:text-white'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   Se connecter
@@ -437,7 +401,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   className={`py-2 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer text-center ${
                     mode === 'register'
                       ? 'bg-[#005EA6] text-white shadow-md'
-                      : 'text-slate-400 hover:text-white'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   Créer un compte
@@ -447,14 +411,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             {/* Feedback Banners */}
             {(errorMessage || legacySessionNotice) && (
-              <div className="p-3.5 rounded-2xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs flex items-center gap-2.5 animate-in fade-in duration-150">
+              <div className="p-3.5 rounded-2xl bg-rose-950/75 backdrop-blur-md border border-rose-500/50 text-rose-200 text-xs flex items-center gap-2.5 animate-in fade-in duration-150">
                 <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
                 <span className="leading-snug">{errorMessage || legacySessionNotice}</span>
               </div>
             )}
 
             {successMessage && (
-              <div className="p-3.5 rounded-2xl bg-emerald-950/70 border border-emerald-500/50 text-emerald-200 text-xs flex items-center gap-2.5 animate-in fade-in duration-150">
+              <div className="p-3.5 rounded-2xl bg-emerald-950/75 backdrop-blur-md border border-emerald-500/50 text-emerald-200 text-xs flex items-center gap-2.5 animate-in fade-in duration-150">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span className="leading-snug">{successMessage}</span>
               </div>
@@ -465,9 +429,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
             {/* ------------------------------------------------------------- */}
             {mode === 'login' && (
               <form onSubmit={handleEmailLogin} className="space-y-4">
-                {/* Email field */}
                 <div>
-                  <label className="text-xs font-bold text-slate-300 block mb-1.5 flex items-center gap-1.5">
+                  <label className="text-xs font-bold text-slate-200 block mb-1.5 flex items-center gap-1.5">
                     <Mail className="w-3.5 h-3.5 text-sky-400" />
                     <span>Adresse Email</span>
                   </label>
@@ -477,14 +440,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     placeholder="votre.email@domaine.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full px-4 py-3 rounded-2xl bg-slate-800/90 text-white placeholder-slate-500 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
+                    className="w-full px-4 py-3 rounded-2xl bg-slate-950/65 backdrop-blur-md text-white placeholder-slate-400 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
                   />
                 </div>
 
-                {/* Password field */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                    <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
                       <Lock className="w-3.5 h-3.5 text-sky-400" />
                       <span>Mot de passe</span>
                     </label>
@@ -503,7 +465,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       placeholder="••••••••••••"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      className="w-full px-4 py-3 pr-11 rounded-2xl bg-slate-800/90 text-white placeholder-slate-500 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
+                      className="w-full px-4 py-3 pr-11 rounded-2xl bg-slate-950/65 backdrop-blur-md text-white placeholder-slate-400 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
                     />
                     <button
                       type="button"
@@ -516,7 +478,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </div>
                 </div>
 
-                {/* Remember me checkbox */}
                 <div className="flex items-center justify-between pt-1">
                   <label className="flex items-center gap-2 cursor-pointer select-none text-xs text-slate-300">
                     <input
@@ -529,7 +490,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </label>
                 </div>
 
-                {/* Submit button */}
                 <button
                   type="submit"
                   disabled={isSubmitting || authLoading}
@@ -555,9 +515,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
             {/* ------------------------------------------------------------- */}
             {mode === 'register' && (
               <form onSubmit={handleRegister} className="space-y-4">
-                {/* Full name */}
                 <div>
-                  <label className="text-xs font-bold text-slate-300 block mb-1.5 flex items-center gap-1.5">
+                  <label className="text-xs font-bold text-slate-200 block mb-1.5 flex items-center gap-1.5">
                     <UserIcon className="w-3.5 h-3.5 text-sky-400" />
                     <span>Nom et prénom</span>
                   </label>
@@ -567,13 +526,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     placeholder="M. / Mme Prénom et Nom"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full px-4 py-3 rounded-2xl bg-slate-800/90 text-white placeholder-slate-500 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
+                    className="w-full px-4 py-3 rounded-2xl bg-slate-950/65 backdrop-blur-md text-white placeholder-slate-400 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
                   />
                 </div>
 
-                {/* Email field */}
                 <div>
-                  <label className="text-xs font-bold text-slate-300 block mb-1.5 flex items-center gap-1.5">
+                  <label className="text-xs font-bold text-slate-200 block mb-1.5 flex items-center gap-1.5">
                     <Mail className="w-3.5 h-3.5 text-sky-400" />
                     <span>Adresse Email</span>
                   </label>
@@ -583,13 +541,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     placeholder="votre.email@domaine.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full px-4 py-3 rounded-2xl bg-slate-800/90 text-white placeholder-slate-500 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
+                    className="w-full px-4 py-3 rounded-2xl bg-slate-950/65 backdrop-blur-md text-white placeholder-slate-400 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
                   />
                 </div>
 
-                {/* Password field */}
                 <div>
-                  <label className="text-xs font-bold text-slate-300 block mb-1.5 flex items-center gap-1.5">
+                  <label className="text-xs font-bold text-slate-200 block mb-1.5 flex items-center gap-1.5">
                     <Lock className="w-3.5 h-3.5 text-sky-400" />
                     <span>Créer un mot de passe (min. 6 caractères)</span>
                   </label>
@@ -600,7 +557,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       placeholder="Au moins 6 caractères"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      className="w-full px-4 py-3 pr-11 rounded-2xl bg-slate-800/90 text-white placeholder-slate-500 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
+                      className="w-full px-4 py-3 pr-11 rounded-2xl bg-slate-950/65 backdrop-blur-md text-white placeholder-slate-400 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
                     />
                     <button
                       type="button"
@@ -613,9 +570,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </div>
                 </div>
 
-                {/* Confirm password */}
                 <div>
-                  <label className="text-xs font-bold text-slate-300 block mb-1.5 flex items-center gap-1.5">
+                  <label className="text-xs font-bold text-slate-200 block mb-1.5 flex items-center gap-1.5">
                     <KeyRound className="w-3.5 h-3.5 text-sky-400" />
                     <span>Confirmer le mot de passe</span>
                   </label>
@@ -625,11 +581,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     placeholder="Répétez le mot de passe"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full px-4 py-3 rounded-2xl bg-slate-800/90 text-white placeholder-slate-500 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
+                    className="w-full px-4 py-3 rounded-2xl bg-slate-950/65 backdrop-blur-md text-white placeholder-slate-400 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
                   />
                 </div>
 
-                {/* Submit Register button */}
                 <button
                   type="submit"
                   disabled={isSubmitting || authLoading}
@@ -655,12 +610,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
             {/* ------------------------------------------------------------- */}
             {mode === 'forgot' && (
               <form onSubmit={handleForgotPassword} className="space-y-4">
-                <div className="p-3.5 rounded-2xl bg-sky-950/40 border border-sky-500/30 text-sky-200 text-xs leading-relaxed">
+                <p className="text-xs text-slate-200 leading-relaxed">
                   Entrez l'adresse email liée à votre compte. Nous vous enverrons immédiatement un lien sécurisé pour redéfinir votre mot de passe.
-                </div>
+                </p>
 
                 <div>
-                  <label className="text-xs font-bold text-slate-300 block mb-1.5 flex items-center gap-1.5">
+                  <label className="text-xs font-bold text-slate-200 block mb-1.5 flex items-center gap-1.5">
                     <Mail className="w-3.5 h-3.5 text-sky-400" />
                     <span>Votre Adresse Email</span>
                   </label>
@@ -670,7 +625,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     placeholder="votre.email@domaine.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full px-4 py-3 rounded-2xl bg-slate-800/90 text-white placeholder-slate-500 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
+                    className="w-full px-4 py-3 rounded-2xl bg-slate-950/65 backdrop-blur-md text-white placeholder-slate-400 text-xs font-medium border border-white/15 focus:outline-none focus:ring-2 focus:ring-sky-400/40 focus:border-sky-400 transition-all"
                   />
                 </div>
 
@@ -678,7 +633,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleModeChange('login')}
-                    className="px-4 py-3 rounded-2xl bg-slate-800 text-slate-300 hover:text-white text-xs font-bold cursor-pointer transition-colors"
+                    className="px-4 py-3 rounded-2xl bg-white/10 hover:bg-white/15 text-slate-200 hover:text-white text-xs font-bold cursor-pointer transition-colors"
                   >
                     Retour
                   </button>
@@ -703,19 +658,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             {/* Separator OR */}
             {mode !== 'forgot' && (
-              <div className="relative my-4 text-center">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-white/10" />
-                </div>
-                <span className="relative px-3 bg-slate-900 text-[11px] font-bold uppercase tracking-widest text-slate-400">
+              <div className="relative my-4 flex items-center gap-3">
+                <div className="flex-1 border-t border-white/15" />
+                <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
                   ou
                 </span>
+                <div className="flex-1 border-t border-white/15" />
               </div>
             )}
 
-            {/* Google Authentication Options */}
+            {/* Google Authentication Option */}
             {mode !== 'forgot' && (
-              <div className="space-y-2">
+              <div>
                 <button
                   type="button"
                   onClick={handleGoogleAuth}
@@ -729,7 +683,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     </>
                   ) : (
                     <>
-                      {/* Google SVG Logo */}
                       <svg className="w-4 h-4" viewBox="0 0 24 24">
                         <path
                           fill="#4285F4"
@@ -757,9 +710,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             )}
 
-            {/* Security Guarantee Box */}
-            <div className="pt-2 text-[11px] text-slate-400 flex items-center justify-between text-center">
-              <div className="flex items-center gap-1.5 mx-auto">
+            {/* Security Guarantee Footer */}
+            <div className="pt-2 text-[11px] text-slate-400 flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
                 <span>Vos données sont protégées et cryptées selon les normes ICDD.</span>
               </div>
@@ -767,7 +720,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigate('admin')}
-                  className="text-slate-500 hover:text-slate-300 transition-colors p-1 cursor-pointer"
+                  className="text-slate-400 hover:text-white transition-colors p-1 cursor-pointer"
                   title="Accès Administrateur"
                 >
                   <Lock className="w-3.5 h-3.5" />
