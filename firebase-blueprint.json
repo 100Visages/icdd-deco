@@ -278,6 +278,106 @@
         }
       },
       "required": ["visitorId", "likedIds", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Application user profile and RBAC metadata linked to Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address synchronized with Firebase Auth when available",
+          "maxLength": 150
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name (may temporarily be empty right after Auth signup)",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["client", "worker", "team_lead", "project_manager", "admin"],
+          "description": "Application RBAC role (never sufficient alone for admin authorization)"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "inactive", "suspended"],
+          "description": "Account operational status"
+        },
+        "workerId": {
+          "type": "string",
+          "description": "Linked worker/staff identifier, or null when unassigned",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "role",
+        "status",
+        "workerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authoritative active administrator registry (sole proof of admin authorization)",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Administrator email address",
+          "maxLength": 150
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether administrative privileges are currently active"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when admin privileges were granted"
+        },
+        "grantedBy": {
+          "type": "string",
+          "description": "Identifier of the authority or operator who granted access",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "active",
+        "grantedAt",
+        "grantedBy"
+      ]
     }
   },
   "firestore": {
@@ -289,9 +389,17 @@
       "schema": "ContactMessage",
       "description": "Collection storing contact inquiries and showroom appointments"
     },
+    "/users/{uid}": {
+      "schema": "UserProfile",
+      "description": "Application user profiles and RBAC metadata"
+    },
     "/users/{userId}/favorites/{projectId}": {
       "schema": "FavoriteProject",
       "description": "User subcollection for bookmarked architecture projects"
+    },
+    "/admins/{uid}": {
+      "schema": "AdminRecord",
+      "description": "Authoritative active administrator documents managed outside client SDKs"
     },
     "/realisation_likes/{itemId}": {
       "schema": "RealisationLike",
