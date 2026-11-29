@@ -148,3 +148,18 @@ export interface FilterState {
   budget: string;
   searchQuery: string;
 }
+
+export type UserRole = 'admin' | 'project_manager' | 'team_lead' | 'worker' | 'client';
+
+export type UserProfileStatus = 'active' | 'inactive' | 'suspended';
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  status: UserProfileStatus;
+  workerId: string | null;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

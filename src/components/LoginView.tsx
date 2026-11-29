@@ -43,8 +43,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
     signInWithEmail, 
     signUpWithEmail, 
     resetPassword, 
-    signInWithGoogle, 
-    signInWithSupabase,
+    signInWithGoogle,
+    legacySessionNotice,
+    clearLegacySessionNotice,
     signOut 
   } = useAuth();
 
@@ -68,6 +69,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const resetFormFeedback = () => {
     setErrorMessage(null);
     setSuccessMessage(null);
+    clearLegacySessionNotice();
   };
 
   const handleModeChange = (newMode: 'login' | 'register' | 'forgot') => {
@@ -169,19 +171,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
     } catch (err) {
       console.error('Google auth failed:', err);
       setErrorMessage(getFirebaseAuthErrorMessage(err));
-    } finally {
-      setIsGoogleLoading(false);
-    }
-  };
-
-  const handleSupabaseGoogleAuth = async () => {
-    resetFormFeedback();
-    setIsGoogleLoading(true);
-    try {
-      await signInWithSupabase();
-    } catch (err: any) {
-      console.error('Supabase Google auth failed:', err);
-      setErrorMessage(err?.message || "Erreur lors de la redirection Google via Supabase.");
     } finally {
       setIsGoogleLoading(false);
     }
@@ -457,10 +446,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
             )}
 
             {/* Feedback Banners */}
-            {errorMessage && (
+            {(errorMessage || legacySessionNotice) && (
               <div className="p-3.5 rounded-2xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs flex items-center gap-2.5 animate-in fade-in duration-150">
                 <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-                <span className="leading-snug">{errorMessage}</span>
+                <span className="leading-snug">{errorMessage || legacySessionNotice}</span>
               </div>
             )}
 
@@ -764,17 +753,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       </span>
                     </>
                   )}
-                </button>
-
-                {/* Bouton direct Supabase OAuth */}
-                <button
-                  type="button"
-                  onClick={handleSupabaseGoogleAuth}
-                  disabled={isGoogleLoading || authLoading}
-                  className="w-full py-2.5 px-3.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 active:scale-98 text-slate-300 hover:text-emerald-300 text-[11px] font-semibold border border-white/10 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                  <span>Connexion Google directe via Supabase</span>
                 </button>
               </div>
             )}

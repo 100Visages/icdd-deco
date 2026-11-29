@@ -4,13 +4,20 @@ import { createClient } from '@supabase/supabase-js';
 export const SUPABASE_URL = 'https://pjlwrlgldidpjpoffbuk.supabase.co';
 export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_LIgGGNCovv5qH_cYaVnM1A_RQpygbAR';
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+  auth: {
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
+  },
+});
 
 /**
  * Upload a file directly to Supabase Storage.
  * Attempts to upload to the standard buckets (e.g. 'icdd-storage', 'shop', 'images', 'public').
  * If a bucket does not yet exist or has restrictive RLS, it provides a safe fallback base64
- * so that admin operations never fail or block the UI.
+ * so that existing admin operations remain compatible.
+ * NOTE (Musala): Never use the Base64 fallback for future private Musala files.
  */
 export async function uploadFileToSupabase(
   file: File, 
@@ -57,7 +64,7 @@ export async function uploadFileToSupabase(
     }
   }
 
-  // Graceful fallback to client-side data URL so admin creation is NEVER blocked
+  // Graceful fallback to client-side data URL so existing admin creation is not blocked
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onloadend = () => {
@@ -78,50 +85,4 @@ export async function checkSupabaseStorageConnection(): Promise<{ connected: boo
   } catch (err: any) {
     return { connected: false, buckets: [], message: err?.message || 'Erreur de connexion' };
   }
-}
-
-/**
- * Domaine officiel du site web ICDD pour les redirections
- */
-export const OFFICIAL_SITE_URL = 'https://www.icdd.company';
-
-/**
- * Obtient l'URL de redirection pour Google OAuth
- * Priorité au domaine officiel www.icdd.company configuré par l'administrateur
- */
-export function getGoogleOAuthRedirectUrl(): string {
-  if (typeof window !== 'undefined') {
-    // Si l'utilisateur navigue déjà sur le domaine officiel
-    if (window.location.hostname.includes('icdd.company')) {
-      return 'https://www.icdd.company';
-    }
-  }
-  return 'https://www.icdd.company';
-}
-
-/**
- * Connexion Google via Supabase OAuth avec redirection vers www.icdd.company
- */
-export async function signInWithSupabaseGoogle(overrideRedirectUrl?: string) {
-  const redirectTarget = overrideRedirectUrl || getGoogleOAuthRedirectUrl();
-  const { data, error } = await supabase.auth.signInWithOAuth({
-    provider: 'google',
-    options: {
-      redirectTo: redirectTarget,
-      queryParams: {
-        access_type: 'offline',
-        prompt: 'select_account',
-      },
-    },
-  });
-  if (error) throw error;
-  return data;
-}
-
-/**
- * Déconnexion Supabase
- */
-export async function signOutSupabase() {
-  const { error } = await supabase.auth.signOut();
-  if (error) console.error('Erreur déconnexion Supabase:', error);
 }

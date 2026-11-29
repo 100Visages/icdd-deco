@@ -12,7 +12,6 @@ import {
   AlertCircle, 
   Loader2, 
   Database, 
-  ExternalLink,
   Eye, 
   ArrowLeft, 
   Sparkles, 
@@ -1525,35 +1524,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
                   <Check className="w-4 h-4 text-emerald-400" />
                   <span>Publishable Key active (Prêt à l'emploi)</span>
                 </p>
-              </div>
-            </div>
-
-            {/* Google OAuth & Redirection Domain Card */}
-            <div className="p-5 rounded-2xl bg-slate-800/80 border border-sky-500/30 space-y-3 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-extrabold text-white text-sm flex items-center gap-2">
-                  <ExternalLink className="w-4 h-4 text-[#00D7FF]" />
-                  <span>Redirection Connexion Google (Domaine Officiel)</span>
-                </span>
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-[10px] border border-emerald-500/30">
-                  Configuré sur www.icdd.company
-                </span>
-              </div>
-
-              <p className="text-slate-300 leading-relaxed">
-                Lorsque vos utilisateurs cliquent sur <strong>« Continuer avec Google »</strong>, la redirection OAuth renvoie directement vers votre domaine officiel.
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <div className="p-3 rounded-xl bg-slate-900 border border-white/10 space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400">Lien de redirection configuré :</span>
-                  <p className="font-mono text-sky-300 text-xs break-all">https://www.icdd.company</p>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-900 border border-white/10 space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400">URI de callback Supabase OAuth :</span>
-                  <p className="font-mono text-emerald-400 text-xs break-all">https://pjlwrlgldidpjpoffbuk.supabase.co/auth/v1/callback</p>
-                </div>
               </div>
             </div>
 

@@ -19,16 +19,58 @@ import {
   handleFirestoreError, 
   OperationType 
 } from '../lib/firebase';
-import { supabase, signInWithSupabaseGoogle, signOutSupabase } from '../lib/supabase';
-import { Project } from '../types';
+import { Project, UserProfile } from '../types';
+
+export const LEGACY_SUPABASE_SESSION_MESSAGE =
+  "Votre ancienne session Supabase n'est plus une session de connexion valide. Veuillez vous reconnecter avec votre compte Google ou votre adresse email via Firebase Auth.";
+
+function detectAndPurgeLegacySupabaseSession(): boolean {
+  if (typeof window === 'undefined') return false;
+
+  let detected = false;
+
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key && ((key.startsWith('sb-') && key.endsWith('-auth-token')) || key === 'supabase.auth.token')) {
+        keysToRemove.push(key);
+      }
+    }
+    if (keysToRemove.length > 0) {
+      detected = true;
+      keysToRemove.forEach((key) => window.localStorage.removeItem(key));
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
+
+  try {
+    const hash = window.location.hash || '';
+    const search = window.location.search || '';
+    const hasLegacyHashToken =
+      hash.includes('access_token=') && (hash.includes('provider_token=') || hash.includes('token_type=bearer'));
+    const hasLegacyOAuthCode = search.includes('code=') && search.includes('state=');
+    if (hasLegacyHashToken || hasLegacyOAuthCode) {
+      detected = true;
+    }
+  } catch {
+    // Ignore location inspection issues
+  }
+
+  return detected;
+}
 
 interface AuthContextType {
   user: User | null;
+  userProfile: UserProfile | null;
+  profileLoading: boolean;
   loading: boolean;
   favorites: string[];
+  legacySessionNotice: string | null;
+  clearLegacySessionNotice: () => void;
   signIn: () => Promise<void>;
   signInWithGoogle: () => Promise<void>;
-  signInWithSupabase: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (email: string, password: string, displayName?: string) => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
@@ -39,11 +81,14 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
+  userProfile: null,
+  profileLoading: false,
   loading: true,
   favorites: [],
+  legacySessionNotice: null,
+  clearLegacySessionNotice: () => {},
   signIn: async () => {},
   signInWithGoogle: async () => {},
-  signInWithSupabase: async () => {},
   signInWithEmail: async () => {},
   signUpWithEmail: async () => {},
   resetPassword: async () => {},
@@ -54,59 +99,49 @@ const AuthContext = createContext<AuthContextType>({
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
+  // Note P1.1: userProfile reste strictement null tant que firestore.rules n'autorise pas /users/{uid} (prévu en P1.2).
+  // Aucun rôle n'est jamais déduit du localStorage, de l'email ou d'un état client.
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [profileLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [favorites, setFavorites] = useState<string[]>([]);
+  const [legacySessionNotice, setLegacySessionNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    // 1. Écoute de l'authentification Firebase
-    const unsubscribeFirebase = onAuthStateChanged(auth, (currentUser) => {
-      if (currentUser) {
-        setUser(currentUser);
-        setLoading(false);
-      } else {
-        // Vérifie si une session Supabase active existe
-        supabase.auth.getSession().then(({ data: { session } }) => {
-          if (session?.user) {
-            const adaptedUser = {
-              uid: session.user.id,
-              email: session.user.email,
-              displayName: session.user.user_metadata?.full_name || session.user.user_metadata?.name || session.user.email?.split('@')[0],
-              photoURL: session.user.user_metadata?.avatar_url || session.user.user_metadata?.picture || null,
-              emailVerified: !!session.user.email_confirmed_at,
-            } as unknown as User;
-            setUser(adaptedUser);
-          } else {
-            setUser(null);
-          }
-          setLoading(false);
-        });
-      }
-    });
+    const foundLegacySupabase = detectAndPurgeLegacySupabaseSession();
 
-    // 2. Écoute de l'authentification Supabase (OAuth Google)
-    const { data: { subscription: unsubscribeSupabase } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user && !auth.currentUser) {
-        const adaptedUser = {
-          uid: session.user.id,
-          email: session.user.email,
-          displayName: session.user.user_metadata?.full_name || session.user.user_metadata?.name || session.user.email?.split('@')[0],
-          photoURL: session.user.user_metadata?.avatar_url || session.user.user_metadata?.picture || null,
-          emailVerified: !!session.user.email_confirmed_at,
-        } as unknown as User;
-        setUser(adaptedUser);
+    const unsubscribeFirebase = onAuthStateChanged(
+      auth,
+      (currentUser) => {
+        if (currentUser) {
+          setUser(currentUser);
+          setLegacySessionNotice(null);
+        } else {
+          setUser(null);
+          setUserProfile(null);
+          if (foundLegacySupabase) {
+            setLegacySessionNotice(LEGACY_SUPABASE_SESSION_MESSAGE);
+          }
+        }
         setLoading(false);
-      } else if (!session && !auth.currentUser) {
+      },
+      (error) => {
+        console.error('Firebase Auth state observer error:', error);
         setUser(null);
+        setUserProfile(null);
+        if (foundLegacySupabase) {
+          setLegacySessionNotice(LEGACY_SUPABASE_SESSION_MESSAGE);
+        }
+        setLoading(false);
       }
-    });
+    );
 
     return () => {
       unsubscribeFirebase();
-      unsubscribeSupabase.unsubscribe();
     };
   }, []);
 
-  // Sync favorites in real-time when user is authenticated
+  // Sync favorites in real-time when user is authenticated in Firebase Auth
   useEffect(() => {
     if (!user) {
       setFavorites([]);
@@ -130,26 +165,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribeFavorites();
   }, [user]);
 
-  const signInWithGoogle = async () => {
-    try {
-      await loginWithGoogle();
-    } catch (error) {
-      console.warn('Firebase Google Auth a échoué, tentative via Supabase Google OAuth...', error);
-      try {
-        await signInWithSupabaseGoogle();
-      } catch {
-        throw error;
-      }
-    }
+  const clearLegacySessionNotice = () => {
+    setLegacySessionNotice(null);
   };
 
-  const signInWithSupabase = async () => {
-    try {
-      await signInWithSupabaseGoogle();
-    } catch (error) {
-      console.error('Erreur Supabase Google OAuth:', error);
-      throw error;
-    }
+  const signInWithGoogle = async () => {
+    await loginWithGoogle();
   };
 
   const signIn = signInWithGoogle;
@@ -183,8 +204,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOut = async () => {
     try {
-      await Promise.allSettled([logoutUser(), signOutSupabase()]);
+      await logoutUser();
       setUser(null);
+      setUserProfile(null);
     } catch (error) {
       console.error('Logout error:', error);
       throw error;
@@ -195,7 +217,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const toggleFavorite = async (project: Project) => {
     if (!user) {
-      // If not logged in, prompt user to sign in
+      // If not logged in, prompt user to sign in via Firebase Auth
       await signInWithGoogle();
       return;
     }
@@ -226,8 +248,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         user,
+        userProfile,
+        profileLoading,
         loading,
         favorites,
+        legacySessionNotice,
+        clearLegacySessionNotice,
         signIn,
         signInWithGoogle,
         signInWithEmail,

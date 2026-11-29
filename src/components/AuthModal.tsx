@@ -44,7 +44,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     signInWithEmail, 
     signUpWithEmail, 
     resetPassword, 
-    signOut 
+    signOut,
+    legacySessionNotice,
+    clearLegacySessionNotice
   } = useAuth();
 
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
@@ -64,6 +66,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const resetMessages = () => {
     setError(null);
     setSuccess(null);
+    clearLegacySessionNotice();
   };
 
   const handleGoogleSignIn = async () => {
@@ -383,10 +386,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             )}
 
             {/* Error / Success Banners */}
-            {error && (
+            {(error || legacySessionNotice) && (
               <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-                <span className="leading-snug">{error}</span>
+                <span className="leading-snug">{error || legacySessionNotice}</span>
               </div>
             )}
 

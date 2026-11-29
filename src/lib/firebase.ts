@@ -9,18 +9,15 @@ import {
   updateProfile,
   sendPasswordResetEmail
 } from 'firebase/auth';
-import { initializeFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
 
-// Initialize Firestore with custom databaseId and long polling enabled for proxy/iframe compatibility
-export const db = initializeFirestore(
+// Initialize Firestore with custom databaseId
+export const db = getFirestore(
   app,
-  {
-    experimentalForceLongPolling: true,
-  },
   firebaseConfig.firestoreDatabaseId
 ); /* CRITICAL: The app will break without this line */
 
