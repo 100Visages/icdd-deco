@@ -23,6 +23,8 @@ import { Project, SessionStatus, UserProfile } from '../types';
 import { MusalaPermission, MusalaUserPermissionsDoc } from '../types/musala';
 import { DEFAULT_ROLE_PERMISSIONS } from '../utils/musalaHelpers';
 
+export const PRIMARY_OWNER_UID = 'YBucWrahPPeh39nqcEaBd1ipVic2';
+
 export const LEGACY_SUPABASE_SESSION_MESSAGE =
   "Votre ancienne session Supabase n'est plus une session de connexion valide. Veuillez vous reconnecter avec votre compte Google ou votre adresse email via Firebase Auth.";
 
@@ -69,8 +71,10 @@ interface AuthContextType {
   userProfile: UserProfile | null;
   profileLoading: boolean;
   loading: boolean;
-  /** Authoritative check against /admins/{uid}.active === true (never deduced from email or client state). */
+  /** Authoritative check against /admins/{uid}.active === true or primary owner UID (enforced server-side in firestore.rules, never by email). */
   isAdmin: boolean;
+  isPrimaryOwner: boolean;
+  ownerAdminDocExists: boolean | null;
   adminCheckLoading: boolean;
   sessionStatus: SessionStatus;
   profileError: string | null;
@@ -95,6 +99,8 @@ const AuthContext = createContext<AuthContextType>({
   profileLoading: false,
   loading: true,
   isAdmin: false,
+  isPrimaryOwner: false,
+  ownerAdminDocExists: null,
   adminCheckLoading: false,
   sessionStatus: 'loading',
   profileError: null,
@@ -120,6 +126,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileMissing, setProfileMissing] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [ownerAdminDocExists, setOwnerAdminDocExists] = useState<boolean | null>(null);
   const [adminCheckLoading, setAdminCheckLoading] = useState(false);
   const [customPermissions, setCustomPermissions] = useState<MusalaUserPermissionsDoc | null>(null);
   const [loading, setLoading] = useState(true);
@@ -165,46 +172,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribeFirebase();
   }, []);
 
-  // Authoritative sync of /admins/{uid} (strictly server-verified active flag)
+  // Authoritative read-only sync of /admins/{uid} (NO automatic client-side self-promotion write)
   useEffect(() => {
     if (!user) {
       setIsAdmin(false);
+      setOwnerAdminDocExists(null);
       setAdminCheckLoading(false);
       return;
     }
 
-    const PRIMARY_OWNER_UID = 'YBucWrahPPeh39nqcEaBd1ipVic2';
+    const isOwnerAccount = user.uid === PRIMARY_OWNER_UID;
     setAdminCheckLoading(true);
     const adminDocRef = doc(db, 'admins', user.uid);
     const unsubscribeAdmin = onSnapshot(
       adminDocRef,
-      async (docSnap) => {
-        if (docSnap.exists() && docSnap.data()?.active === true) {
+      (docSnap) => {
+        const activeInDoc = docSnap.exists() && docSnap.data()?.active === true;
+        if (isOwnerAccount) {
+          setOwnerAdminDocExists(docSnap.exists());
+          // Primary owner authority is enforced server-side by UID in firestore.rules
           setIsAdmin(true);
-          setAdminCheckLoading(false);
-          return;
+        } else {
+          setOwnerAdminDocExists(null);
+          setIsAdmin(activeInDoc);
         }
-        // Server-enforced one-time bootstrap for the primary owner UID only
-        if (user.uid === PRIMARY_OWNER_UID && !docSnap.exists()) {
-          try {
-            await setDoc(adminDocRef, {
-              uid: user.uid,
-              email: user.email || '',
-              active: true,
-              role: 'owner',
-              updatedAt: serverTimestamp(),
-            });
-            return; // Snapshot will re-fire with authoritative active: true
-          } catch (err) {
-            console.warn('Primary owner /admins bootstrap denied:', err);
-          }
-        }
-        setIsAdmin(false);
         setAdminCheckLoading(false);
       },
       () => {
-        // Never grant admin privileges on read error or network failure
-        setIsAdmin(false);
+        // Never grant admin privileges to non-owner accounts on read error
+        if (isOwnerAccount) {
+          setOwnerAdminDocExists(false);
+          setIsAdmin(true);
+        } else {
+          setOwnerAdminDocExists(null);
+          setIsAdmin(false);
+        }
         setAdminCheckLoading(false);
       }
     );
@@ -212,7 +214,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribeAdmin();
   }, [user?.uid]);
 
-  // Authoritative sync of /users/{uid} — NEVER falls back to email-based privileges
+  // Authoritative sync of /users/{uid} — NEVER auto-promotes role on client or falls back to email
   useEffect(() => {
     if (!user) {
       setUserProfile(null);
@@ -222,7 +224,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    const PRIMARY_OWNER_UID = 'YBucWrahPPeh39nqcEaBd1ipVic2';
     setProfileLoading(true);
     setProfileError(null);
     setProfileMissing(false);
@@ -232,31 +233,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       async (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data() as UserProfile;
-          // Ensure primary owner's /users profile reflects admin role (enforced server-side by firestore.rules)
-          if (user.uid === PRIMARY_OWNER_UID && (data.role !== 'admin' || data.status !== 'active')) {
-            try {
-              await setDoc(
-                userDocRef,
-                { role: 'admin', status: 'active', updatedAt: serverTimestamp() },
-                { merge: true }
-              );
-              return;
-            } catch (err) {
-              console.warn('Primary owner profile role sync skipped:', err);
-            }
-          }
           setUserProfile(data);
           setProfileMissing(false);
           setProfileError(null);
           setProfileLoading(false);
         } else {
-          // Initial self-registration (enforced server-side by firestore.rules)
+          // Initial self-registration strictly as 'client' (enforced server-side by firestore.rules)
           try {
             const defaultProfile: UserProfile = {
               uid: user.uid,
               email: user.email || '',
               displayName: (user.displayName || user.email?.split('@')[0] || 'Utilisateur ICDD').slice(0, 120),
-              role: user.uid === PRIMARY_OWNER_UID ? 'admin' : 'client',
+              role: 'client',
               status: 'active',
               workerId: null,
               createdAt: serverTimestamp(),
@@ -437,6 +425,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         profileLoading,
         loading,
         isAdmin,
+        isPrimaryOwner: Boolean(user && user.uid === PRIMARY_OWNER_UID),
+        ownerAdminDocExists,
         adminCheckLoading,
         sessionStatus,
         profileError,

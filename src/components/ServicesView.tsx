@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ICDD_SERVICES } from '../data/services';
+import { useServices } from '../utils/useAppData';
 import { ServiceItem, RealisationCategory } from '../types';
 import { buildServiceWhatsAppMessage, openWhatsAppChat } from '../utils/whatsapp';
 import { 
@@ -43,6 +43,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
   openQuoteModal,
   onExploreRealisations,
 }) => {
+  const { services } = useServices();
   // Mobile expandable service details state
   const [expandedServices, setExpandedServices] = useState<Record<string, boolean>>({});
 
@@ -131,7 +132,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
 
         {/* 6 Services Grid - Decorative Visual Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
-          {ICDD_SERVICES.map((service, index) => {
+          {services.map((service, index) => {
             const IconComponent = iconMap[service.iconName] || Sparkles;
 
             return (

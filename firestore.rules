@@ -268,7 +268,7 @@ service cloud.firestore {
     match /quotes/{quoteId} {
       allow get: if isValidId(quoteId) && (isAdmin() || isCustomerManager() || (isSignedIn() && existing().userId == request.auth.uid));
       allow list: if isAdmin() || isCustomerManager() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isValidId(quoteId) && isValidQuote(incoming());
+      allow create: if isValidId(quoteId) && (isAdmin() || isCustomerManager() || isValidQuote(incoming()));
       allow update: if isValidId(quoteId) && (isAdmin() || isCustomerManager());
       allow delete: if isValidId(quoteId) && isAdmin();
     }
@@ -284,7 +284,7 @@ service cloud.firestore {
     match /direct_orders/{orderId} {
       allow get: if isValidId(orderId) && (isAdmin() || isCustomerManager() || (isSignedIn() && existing().userId == request.auth.uid));
       allow list: if isAdmin() || isCustomerManager() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isValidId(orderId) && isValidDirectOrder(incoming());
+      allow create: if isValidId(orderId) && (isAdmin() || isCustomerManager() || isValidDirectOrder(incoming()));
       // Hardened anti-tamper update: clients can ONLY edit 'notes'; never status, estimatedPrice, or userId
       allow update: if isValidId(orderId) && (
         isAdmin()
@@ -311,6 +311,22 @@ service cloud.firestore {
     match /staff_members/{memberId} {
       allow read: if true;
       allow write: if isValidId(memberId) && isAdmin();
+    }
+
+    match /icdd_services/{serviceId} {
+      allow read: if true;
+      allow write: if isValidId(serviceId) && isAdmin();
+    }
+
+    match /icdd_realisations/{itemId} {
+      allow read: if true;
+      allow write: if isValidId(itemId) && isAdmin();
+    }
+
+    match /app_settings/{settingId} {
+      allow get: if settingId == 'catalog_meta' || isAdmin() || isActiveStaff();
+      allow list: if isAdmin();
+      allow write: if isValidId(settingId) && isAdmin();
     }
 
     match /realisation_likes/{itemId} {
@@ -392,16 +408,19 @@ service cloud.firestore {
     match /admins/{uid} {
       allow get: if isOwner(uid) || isAdmin();
       allow list: if isSignedIn() && isPrimaryOwnerUid(request.auth.uid);
+      // Strictly reserved for primary owner managing secondary admins (never allows self-promotion of ordinary users or demotion of primary owner)
       allow create, update: if isSignedIn()
         && isPrimaryOwnerUid(request.auth.uid)
         && incoming().keys().hasAll(['active', 'updatedAt'])
-        && incoming().keys().hasOnly(['uid', 'email', 'active', 'role', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'displayName', 'active', 'role', 'updatedAt'])
         && incoming().active is bool
         && incoming().updatedAt == request.time
         && (!('uid' in incoming()) || incoming().uid == uid)
         && (!('email' in incoming()) || (incoming().email is string && incoming().email.size() <= 150))
+        && (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 120))
         && (!('role' in incoming()) || incoming().role in ['owner', 'admin'])
-        && (!isPrimaryOwnerUid(uid) || incoming().active == true);
+        && (!isPrimaryOwnerUid(uid) || (incoming().active == true && (!('role' in incoming()) || incoming().role == 'owner')))
+        && (isPrimaryOwnerUid(uid) || (!('role' in incoming()) || incoming().role == 'admin'));
       allow delete: if false;
     }
 

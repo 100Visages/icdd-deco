@@ -1,0 +1,295 @@
+import { useState, useEffect } from 'react';
+import {
+  collection,
+  doc,
+  onSnapshot,
+  setDoc,
+  deleteDoc,
+  serverTimestamp,
+  query,
+  limit,
+} from 'firebase/firestore';
+import { db, auth } from '../lib/firebase';
+import { PRIMARY_OWNER_UID, useAuth } from '../context/AuthContext';
+import { MusalaProjectMedia, MusalaSettings, SecondaryAdminDoc } from '../types/musala';
+import { logMusalaActivity } from './useMusala';
+
+export const DEFAULT_MUSALA_SETTINGS: MusalaSettings = {
+  orgName: 'ICDD.company — Décoration & Aménagement',
+  orgPhone: '+243 81 000 0000',
+  orgEmail: 'contact@icdd.company',
+  orgCity: 'Kinshasa, RDC',
+  constatDays: ['Mardi', 'Jeudi', 'Samedi'],
+  defaultClientTokenDays: 60,
+  orderToProjectRule: 'manual_pm_only',
+  idPrefixes: {
+    worker: 'ICDD-W',
+    team: 'ICDD-T',
+    order: 'ICDD-C',
+    project: 'ICDD-P',
+    mission: 'ICDD-M',
+    quote: 'ICDD-D',
+  },
+  notificationsEnabled: true,
+  autoPublishWarning: true,
+};
+
+/**
+ * Secondary administrators manager — STRICTLY reserved for the Primary Owner UID.
+ * Enforced server-side in firestore.rules (/admins/{uid}).
+ */
+export function useSecondaryAdmins(enabled = true) {
+  const { user, isPrimaryOwner, sessionStatus } = useAuth();
+  const [admins, setAdmins] = useState<SecondaryAdminDoc[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!enabled || sessionStatus !== 'active' || !user || !isPrimaryOwner) {
+      setAdmins([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const unsub = onSnapshot(
+      query(collection(db, 'admins'), limit(50)),
+      (snap) => {
+        const list: SecondaryAdminDoc[] = snap.docs.map((d) => {
+          const data = d.data() as Partial<SecondaryAdminDoc>;
+          return {
+            uid: d.id,
+            email: data.email || '',
+            displayName: data.displayName || '',
+            role: d.id === PRIMARY_OWNER_UID ? 'owner' : (data.role === 'owner' ? 'admin' : 'admin'),
+            active: Boolean(data.active),
+            updatedAt: data.updatedAt,
+          };
+        });
+        list.sort((a, b) => (a.uid === PRIMARY_OWNER_UID ? -1 : b.uid === PRIMARY_OWNER_UID ? 1 : a.uid.localeCompare(b.uid)));
+        setAdmins(list);
+        setError(null);
+        setLoading(false);
+      },
+      (err) => {
+        setError(
+          (err as { code?: string })?.code === 'permission-denied'
+            ? 'Accès réservé au propriétaire principal.'
+            : err.message
+        );
+        setAdmins([]);
+        setLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [enabled, sessionStatus, user?.uid, isPrimaryOwner]);
+
+  const upsertSecondaryAdmin = async (params: {
+    uid: string;
+    email?: string;
+    displayName?: string;
+    active: boolean;
+  }) => {
+    const cleanUid = params.uid.trim();
+    if (!cleanUid || cleanUid.length < 6) {
+      throw new Error('Veuillez saisir un UID Firebase valide.');
+    }
+    if (cleanUid === PRIMARY_OWNER_UID) {
+      throw new Error('Le compte propriétaire principal est protégé et ne peut pas être rétrogradé ni désactivé.');
+    }
+    if (!isPrimaryOwner) {
+      throw new Error('Seul le propriétaire principal peut gérer les administrateurs secondaires.');
+    }
+    await setDoc(
+      doc(db, 'admins', cleanUid),
+      {
+        uid: cleanUid,
+        email: (params.email || '').trim().slice(0, 150),
+        displayName: (params.displayName || '').trim().slice(0, 120),
+        role: 'admin',
+        active: Boolean(params.active),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await logMusalaActivity({
+      action: params.active ? 'admin.grant_or_activate' : 'admin.suspend',
+      resourceType: 'admins',
+      resourceId: cleanUid,
+      details: `Admin secondaire ${cleanUid} (${params.email || 'sans email'}) → active=${params.active}`,
+      actorRole: 'owner',
+    });
+  };
+
+  return { admins, loading, error, upsertSecondaryAdmin };
+}
+
+/**
+ * Musala & ICDD operational settings stored in app_settings/musala_config.
+ */
+export function useMusalaSettings(enabled = true) {
+  const { user, isAdmin, sessionStatus } = useAuth();
+  const [settings, setSettings] = useState<MusalaSettings>(DEFAULT_MUSALA_SETTINGS);
+  const [loading, setLoading] = useState(true);
+  const [rulesError, setRulesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!enabled || sessionStatus !== 'active' || !user) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const unsub = onSnapshot(
+      doc(db, 'app_settings', 'musala_config'),
+      (snap) => {
+        setRulesError(null);
+        if (snap.exists()) {
+          setSettings({
+            ...DEFAULT_MUSALA_SETTINGS,
+            ...(snap.data() as Partial<MusalaSettings>),
+            idPrefixes: {
+              ...DEFAULT_MUSALA_SETTINGS.idPrefixes,
+              ...((snap.data() as Partial<MusalaSettings>)?.idPrefixes || {}),
+            },
+          });
+        } else {
+          setSettings(DEFAULT_MUSALA_SETTINGS);
+        }
+        setLoading(false);
+      },
+      (err) => {
+        setRulesError(
+          (err as { code?: string })?.code === 'permission-denied'
+            ? "La collection 'app_settings' nécessite le déploiement des nouvelles règles Firestore."
+            : err.message
+        );
+        setLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [enabled, sessionStatus, user?.uid, isAdmin]);
+
+  const saveSettings = async (next: MusalaSettings) => {
+    if (!isAdmin) throw new Error('Action réservée aux administrateurs.');
+    await setDoc(
+      doc(db, 'app_settings', 'musala_config'),
+      {
+        ...next,
+        updatedBy: auth.currentUser?.uid || 'admin',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await logMusalaActivity({
+      action: 'settings.update',
+      resourceType: 'app_settings',
+      resourceId: 'musala_config',
+      details: `Mise à jour paramètres (constats: ${next.constatDays.join(', ')}, durée jeton client: ${next.defaultClientTokenDays}j)`,
+      actorRole: 'admin',
+    });
+  };
+
+  return { settings, loading, rulesError, saveSettings };
+}
+
+/**
+ * Musala project media registry (musala_project_media).
+ */
+export function useMusalaMedia(enabled = true) {
+  const { user, sessionStatus } = useAuth();
+  const [media, setMedia] = useState<MusalaProjectMedia[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!enabled || sessionStatus !== 'active' || !user) {
+      setMedia([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const unsub = onSnapshot(
+      query(collection(db, 'musala_project_media'), limit(150)),
+      (snap) => {
+        setMedia(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<MusalaProjectMedia, 'id'>),
+          }))
+        );
+        setError(null);
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message);
+        setMedia([]);
+        setLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [enabled, sessionStatus, user?.uid]);
+
+  const addMediaRecord = async (params: {
+    projectId: string;
+    title: string;
+    url: string;
+    visibility: MusalaProjectMedia['visibility'];
+  }) => {
+    if (!auth.currentUser) throw new Error('Authentification requise.');
+    const id = `med_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    await setDoc(doc(db, 'musala_project_media', id), {
+      id,
+      projectId: params.projectId || 'general',
+      title: params.title.trim().slice(0, 160),
+      url: params.url.trim(),
+      visibility: params.visibility,
+      category: params.visibility === 'client_approved' ? 'client_approved' : 'internal',
+      uploadedBy: auth.currentUser.uid,
+      createdAt: serverTimestamp(),
+    });
+    await logMusalaActivity({
+      action: 'media.create',
+      resourceType: 'musala_project_media',
+      resourceId: id,
+      details: `Média "${params.title}" (visibilité=${params.visibility})`,
+      actorRole: 'admin',
+    });
+    return id;
+  };
+
+  const deleteMediaRecord = async (mediaId: string) => {
+    await deleteDoc(doc(db, 'musala_project_media', mediaId));
+    await logMusalaActivity({
+      action: 'media.delete',
+      resourceType: 'musala_project_media',
+      resourceId: mediaId,
+      details: `Suppression entrée média ${mediaId}`,
+      actorRole: 'admin',
+    });
+  };
+
+  return { media, loading, error, addMediaRecord, deleteMediaRecord };
+}
+
+/**
+ * Reusable Musala deletion helper with audit logging (admin-only in firestore.rules).
+ */
+export async function deleteMusalaEntity(
+  collectionName:
+    | 'musala_orders'
+    | 'musala_teams'
+    | 'musala_assignments'
+    | 'musala_tasks'
+    | 'musala_progress_reports'
+    | 'musala_worker_reviews',
+  docId: string,
+  label: string
+): Promise<void> {
+  await deleteDoc(doc(db, collectionName, docId));
+  await logMusalaActivity({
+    action: `${collectionName}.delete`,
+    resourceType: collectionName,
+    resourceId: docId,
+    details: `Suppression définitive: ${label}`,
+    actorRole: 'admin',
+  });
+}

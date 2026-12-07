@@ -181,6 +181,10 @@ export interface MusalaOrder {
   accessIssuedAt?: string;
   accessExpiresAt?: string | null;
   accessRevokedAt?: string | null;
+  // Transfer trace from ICDD.company commercial intake
+  sourceDirectOrderId?: string;
+  sourceQuoteId?: string;
+  archived?: boolean;
   // Exchange log
   exchangeHistory?: { date: string; author: string; note: string }[];
   createdAt?: unknown;
@@ -523,3 +527,35 @@ export interface MusalaActivityLog {
   details: string;
   createdAt?: unknown;
 }
+
+export interface SecondaryAdminDoc {
+  uid: string;
+  email?: string;
+  displayName?: string;
+  role: 'owner' | 'admin';
+  active: boolean;
+  updatedAt?: unknown;
+}
+
+export interface MusalaSettings {
+  orgName: string;
+  orgPhone: string;
+  orgEmail: string;
+  orgCity: string;
+  constatDays: ('Mardi' | 'Jeudi' | 'Samedi' | 'Lundi' | 'Mercredi' | 'Vendredi')[];
+  defaultClientTokenDays: number;
+  orderToProjectRule: 'manual_pm_only' | 'deposit_required_manual';
+  idPrefixes: {
+    worker: string;
+    team: string;
+    order: string;
+    project: string;
+    mission: string;
+    quote: string;
+  };
+  notificationsEnabled: boolean;
+  autoPublishWarning: boolean;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+

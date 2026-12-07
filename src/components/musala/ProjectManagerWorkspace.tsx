@@ -41,6 +41,7 @@ import {
   ORDER_STATUS_LABELS,
   REPORT_STATUS_LABELS,
 } from '../../utils/musalaHelpers';
+import { ConfirmModal } from '../shared/ConfirmModal';
 
 interface ProjectManagerWorkspaceProps {
   onNotify: (msg: string) => void;
@@ -59,6 +60,14 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const [tab, setTab] = useState<'dashboard' | 'projects' | 'missions' | 'teams' | 'workers' | 'reports'>('dashboard');
   const [validationNote, setValidationNote] = useState<Record<string, string>>({});
   const [conversionReason, setConversionReason] = useState('Validation manuelle propriétaire / Project Manager');
+  const [confirmDelete, setConfirmDelete] = useState<{
+    title: string;
+    itemName: string;
+    message: string;
+    consequences?: string[];
+    requireText?: string;
+    action: () => Promise<void>;
+  } | null>(null);
 
   // New project form
   const [newProjName, setNewProjName] = useState('');
@@ -492,7 +501,28 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 font-bold">{p.progressPercentage}%</span>
                     {isAdmin && (
                       <button
-                        onClick={() => deleteProject(p.id).then(() => onNotify('Projet supprimé.'))}
+                        type="button"
+                        onClick={() => {
+                          const linkedMissions = assignments.filter((a) => a.projectId === p.id).length;
+                          const linkedTasks = tasks.filter((t) => t.projectId === p.id).length;
+                          setConfirmDelete({
+                            title: 'Supprimer définitivement le projet',
+                            itemName: `${p.projectCode || p.id} — ${p.name}`,
+                            message:
+                              linkedMissions > 0 || linkedTasks > 0
+                                ? 'Ce projet possède des missions ou tâches liées. La suppression est irréversible et critique.'
+                                : 'Cette suppression efface définitivement le projet dans Firestore.',
+                            consequences: [
+                              `${linkedMissions} mission(s) associée(s)`,
+                              `${linkedTasks} tâche(s) associée(s)`,
+                            ],
+                            requireText: linkedMissions > 0 || linkedTasks > 0 ? 'SUPPRIMER' : undefined,
+                            action: async () => {
+                              await deleteProject(p.id);
+                              onNotify('Projet supprimé.');
+                            },
+                          });
+                        }}
                         className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
                         title="Supprimer (Admin)"
                       >
@@ -657,7 +687,24 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     <span className="text-emerald-300 font-bold uppercase text-[10px]">{w.status}</span>
                     {isAdmin && (
                       <button
-                        onClick={() => deleteWorker(w.id).then(() => onNotify('Travailleur supprimé.'))}
+                        type="button"
+                        onClick={() => {
+                          const linkedMissions = assignments.filter((a) => a.workerId === w.id).length;
+                          setConfirmDelete({
+                            title: 'Supprimer définitivement le travailleur',
+                            itemName: `${w.professionalId || w.id} — ${w.fullName}`,
+                            message:
+                              linkedMissions > 0
+                                ? 'Ce travailleur est rattaché à des missions existantes. Préférez la mise en statut inactif/archivé si vous souhaitez garder son historique.'
+                                : 'Cette suppression efface définitivement la fiche travailleur dans Firestore.',
+                            consequences: linkedMissions > 0 ? [`${linkedMissions} mission(s) liée(s)`] : undefined,
+                            requireText: linkedMissions > 0 ? 'SUPPRIMER' : undefined,
+                            action: async () => {
+                              await deleteWorker(w.id);
+                              onNotify('Travailleur supprimé.');
+                            },
+                          });
+                        }}
                         className="p-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
                         title="Supprimer (Admin)"
                       >
@@ -745,6 +792,21 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
           )}
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(confirmDelete)}
+        title={confirmDelete?.title || ''}
+        itemName={confirmDelete?.itemName}
+        message={confirmDelete?.message || ''}
+        consequences={confirmDelete?.consequences}
+        requireConfirmText={confirmDelete?.requireText}
+        severity="danger"
+        confirmLabel="Supprimer définitivement"
+        onConfirm={async () => {
+          if (confirmDelete) await confirmDelete.action();
+        }}
+        onCancel={() => setConfirmDelete(null)}
+      />
     </div>
   );
 };

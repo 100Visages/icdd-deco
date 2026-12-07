@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { NavTab, Project, RealisationCategory } from './types';
 import { ICDD_PROJECTS } from './data/projects';
+import { useRealisations } from './utils/useAppData';
 import { SidebarNav } from './components/SidebarNav';
 import { TopBar } from './components/TopBar';
 import { HeroOverlay } from './components/HeroOverlay';
@@ -106,7 +107,9 @@ export default function App() {
 
   const isDetailModalVisible = Boolean(selectedProject) || isRealisationModalOpen;
 
-  const featuredProject = ICDD_PROJECTS[0];
+  const { realisations: liveProjects } = useRealisations();
+  const displayProjects = liveProjects.length > 0 ? liveProjects : ICDD_PROJECTS;
+  const featuredProject = displayProjects[0] || ICDD_PROJECTS[0];
 
   const handleOpenProject = (project: Project) => {
     setSelectedProject(project);
@@ -183,7 +186,7 @@ export default function App() {
           {activeTab === 'accueil' && (
             <HeroOverlay
               featuredProject={featuredProject}
-              projects={ICDD_PROJECTS}
+              projects={displayProjects}
               onOpenProject={handleOpenProject}
               openQuoteModal={() => handleOpenQuoteModal()}
               setActiveTab={setActiveTab}
@@ -193,7 +196,7 @@ export default function App() {
 
           {activeTab === 'realisations' && (
             <RealisationsView
-              projects={ICDD_PROJECTS}
+              projects={displayProjects}
               selectedCategory={selectedRealisationCategory}
               onSelectCategory={setSelectedRealisationCategory}
               onOpenProject={handleOpenProject}

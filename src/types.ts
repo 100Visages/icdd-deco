@@ -37,6 +37,11 @@ export interface Project {
   };
   features: string[];
   featured?: boolean;
+  published?: boolean;
+  archived?: boolean;
+  displayOrder?: number;
+  beforeAfter?: { beforeUrl: string; afterUrl: string; label?: string }[];
+  updatedAt?: unknown;
 }
 
 export interface ServiceItem {
@@ -48,6 +53,10 @@ export interface ServiceItem {
   tag: string;
   image: string;
   points: string[];
+  published?: boolean;
+  archived?: boolean;
+  displayOrder?: number;
+  updatedAt?: unknown;
 }
 
 export interface ShopProduct {
@@ -63,6 +72,10 @@ export interface ShopProduct {
   badge?: string;
   specs?: string[];
   whatsappMessage: string;
+  published?: boolean;
+  archived?: boolean;
+  displayOrder?: number;
+  updatedAt?: unknown;
 }
 
 export interface StaffMember {
@@ -78,6 +91,20 @@ export interface StaffMember {
   whatsappMessage?: string;
   email?: string;
   order?: number;
+  /** Optional controlled reference to a musala_workers doc ID (never exposes private HR data). */
+  musalaWorkerId?: string;
+  musalaProfessionalId?: string;
+  published?: boolean;
+  archived?: boolean;
+  updatedAt?: unknown;
+}
+
+export interface CatalogMeta {
+  shopSeeded?: boolean;
+  staffSeeded?: boolean;
+  servicesSeeded?: boolean;
+  projectsSeeded?: boolean;
+  updatedAt?: unknown;
 }
 
 export interface QuoteFormData {
@@ -95,12 +122,38 @@ export interface QuoteFormData {
   preferredDate?: string;
 }
 
+export interface QuoteLineItem {
+  id: string;
+  label: string;
+  description?: string;
+  quantity: number;
+  unit: string;
+  unitPrice: number;
+  total: number;
+}
+
+export type QuoteStatus =
+  | 'draft'
+  | 'pending'
+  | 'in_review'
+  | 'sent'
+  | 'awaiting_client'
+  | 'accepted'
+  | 'refused'
+  | 'expired'
+  | 'contacted'
+  | 'cancelled'
+  | 'archived';
+
 export interface ClientQuote {
   id: string;
+  quoteCode?: string;
   userId?: string;
   clientName: string;
   clientEmail?: string;
   clientPhone: string;
+  clientAddress?: string;
+  siteLocation?: string;
   clientMessage?: string;
   selectedOffer: string;
   wallArea: number;
@@ -108,10 +161,23 @@ export interface ClientQuote {
   materialsIncluded?: string[];
   estimatedBudgetMin?: number;
   estimatedBudgetMax?: number;
+  lineItems?: QuoteLineItem[];
+  subtotal?: number;
+  discount?: number;
+  extraFees?: number;
+  totalAmount?: number;
+  validUntil?: string;
+  internalNotes?: string;
   currency?: string;
   laborIncluded?: boolean;
-  status: 'pending' | 'in_review' | 'contacted';
+  status: QuoteStatus;
+  archived?: boolean;
+  musalaOrderId?: string;
+  musalaOrderCode?: string;
+  transferredBy?: string;
+  transferredAt?: string;
   createdAt?: any;
+  updatedAt?: any;
 }
 
 export interface ClientMessage {
@@ -122,24 +188,62 @@ export interface ClientMessage {
   phone?: string;
   subject: string;
   message: string;
-  status: 'unread' | 'read';
+  status: 'unread' | 'read' | 'archived';
   createdAt?: any;
 }
 
+export type DirectOrderStatus =
+  | 'pending'
+  | 'in_review'
+  | 'contacted'
+  | 'confirmed'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled'
+  | 'archived';
+
+export type OrderPaymentStatus = 'unpaid' | 'partial' | 'paid' | 'refunded';
+
 export interface DirectOrder {
   id: string;
+  orderCode?: string;
   userId?: string;
   itemId: string;
   title: string;
   category: string;
+  serviceType?: string;
   imageUrl: string;
   clientName: string;
   clientPhone: string;
+  clientEmail?: string;
+  address?: string;
   commune: string;
+  preferredContact?: 'whatsapp' | 'phone' | 'email' | 'other';
+  description?: string;
   notes?: string;
+  urgency?: 'normal' | 'high' | 'urgent';
   estimatedPrice?: number;
-  status: 'pending' | 'in_review' | 'contacted' | 'completed';
+  acceptedPrice?: number;
+  expectedDeposit?: number;
+  receivedDeposit?: number;
+  currency?: string;
+  paymentStatus?: OrderPaymentStatus;
+  quoteRef?: string;
+  internalNotes?: string;
+  nextAction?: string;
+  assigneeName?: string;
+  attachments?: string[];
+  status: DirectOrderStatus;
+  archived?: boolean;
+  cancelled?: boolean;
+  cancelReason?: string;
+  musalaOrderId?: string;
+  musalaOrderCode?: string;
+  transferredBy?: string;
+  transferredAt?: string;
+  history?: { date: string; author: string; note: string }[];
   createdAt?: any;
+  updatedAt?: any;
 }
 
 export interface FilterState {

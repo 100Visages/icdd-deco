@@ -633,6 +633,18 @@
     "/musala_activity_logs/{logId}": {
       "schema": "MusalaActivityLog",
       "description": "Immutable activity audit logs"
+    },
+    "/icdd_services/{serviceId}": {
+      "schema": "object",
+      "description": "Public ICDD.company services managed from central administration"
+    },
+    "/icdd_realisations/{itemId}": {
+      "schema": "object",
+      "description": "Public ICDD.company portfolio realisations managed from central administration"
+    },
+    "/app_settings/{settingId}": {
+      "schema": "object",
+      "description": "Application settings (catalog_meta migration sentinels and musala_config operational rules)"
     }
   }
 }
