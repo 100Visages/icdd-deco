@@ -35,10 +35,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // Authoritative administrator check via /admins/{uid}.active == true
+    // Authoritative primary owner UID (verified server-side via Firebase Auth UID, never by email)
+    function isPrimaryOwnerUid(uid) {
+      return uid == 'YBucWrahPPeh39nqcEaBd1ipVic2';
+    }
+
+    // Authoritative administrator check via primary owner UID or /admins/{uid}.active == true
     function isActiveAdminUid(uid) {
-      return exists(/databases/$(database)/documents/admins/$(uid))
-        && get(/databases/$(database)/documents/admins/$(uid)).data.active == true;
+      return isPrimaryOwnerUid(uid)
+        || (
+          exists(/databases/$(database)/documents/admins/$(uid))
+          && get(/databases/$(database)/documents/admins/$(uid)).data.active == true
+        );
     }
 
     function isAdmin() {
@@ -358,6 +366,13 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
           )
           || (
+            isOwner(uid)
+            && isPrimaryOwnerUid(uid)
+            && incoming().role == 'admin'
+            && incoming().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt'])
+          )
+          || (
             isAdmin()
             && !isActiveAdminUid(uid)
             && incoming().role != 'admin'
@@ -376,8 +391,18 @@ service cloud.firestore {
 
     match /admins/{uid} {
       allow get: if isOwner(uid) || isAdmin();
-      allow list: if false;
-      allow create, update, delete: if false;
+      allow list: if isSignedIn() && isPrimaryOwnerUid(request.auth.uid);
+      allow create, update: if isSignedIn()
+        && isPrimaryOwnerUid(request.auth.uid)
+        && incoming().keys().hasAll(['active', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'active', 'role', 'updatedAt'])
+        && incoming().active is bool
+        && incoming().updatedAt == request.time
+        && (!('uid' in incoming()) || incoming().uid == uid)
+        && (!('email' in incoming()) || (incoming().email is string && incoming().email.size() <= 150))
+        && (!('role' in incoming()) || incoming().role in ['owner', 'admin'])
+        && (!isPrimaryOwnerUid(uid) || incoming().active == true);
+      allow delete: if false;
     }
 
     match /musala_user_permissions/{uid} {

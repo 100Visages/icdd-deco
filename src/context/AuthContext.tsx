@@ -173,12 +173,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    const PRIMARY_OWNER_UID = 'YBucWrahPPeh39nqcEaBd1ipVic2';
     setAdminCheckLoading(true);
     const adminDocRef = doc(db, 'admins', user.uid);
     const unsubscribeAdmin = onSnapshot(
       adminDocRef,
-      (docSnap) => {
-        setIsAdmin(docSnap.exists() && docSnap.data()?.active === true);
+      async (docSnap) => {
+        if (docSnap.exists() && docSnap.data()?.active === true) {
+          setIsAdmin(true);
+          setAdminCheckLoading(false);
+          return;
+        }
+        // Server-enforced one-time bootstrap for the primary owner UID only
+        if (user.uid === PRIMARY_OWNER_UID && !docSnap.exists()) {
+          try {
+            await setDoc(adminDocRef, {
+              uid: user.uid,
+              email: user.email || '',
+              active: true,
+              role: 'owner',
+              updatedAt: serverTimestamp(),
+            });
+            return; // Snapshot will re-fire with authoritative active: true
+          } catch (err) {
+            console.warn('Primary owner /admins bootstrap denied:', err);
+          }
+        }
+        setIsAdmin(false);
         setAdminCheckLoading(false);
       },
       () => {
@@ -201,6 +222,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    const PRIMARY_OWNER_UID = 'YBucWrahPPeh39nqcEaBd1ipVic2';
     setProfileLoading(true);
     setProfileError(null);
     setProfileMissing(false);
@@ -209,25 +231,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       userDocRef,
       async (docSnap) => {
         if (docSnap.exists()) {
-          setUserProfile(docSnap.data() as UserProfile);
+          const data = docSnap.data() as UserProfile;
+          // Ensure primary owner's /users profile reflects admin role (enforced server-side by firestore.rules)
+          if (user.uid === PRIMARY_OWNER_UID && (data.role !== 'admin' || data.status !== 'active')) {
+            try {
+              await setDoc(
+                userDocRef,
+                { role: 'admin', status: 'active', updatedAt: serverTimestamp() },
+                { merge: true }
+              );
+              return;
+            } catch (err) {
+              console.warn('Primary owner profile role sync skipped:', err);
+            }
+          }
+          setUserProfile(data);
           setProfileMissing(false);
           setProfileError(null);
           setProfileLoading(false);
         } else {
-          // Attempt strict initial self-registration as basic 'client' (enforced by firestore.rules)
+          // Initial self-registration (enforced server-side by firestore.rules)
           try {
             const defaultProfile: UserProfile = {
               uid: user.uid,
               email: user.email || '',
               displayName: (user.displayName || user.email?.split('@')[0] || 'Utilisateur ICDD').slice(0, 120),
-              role: 'client',
+              role: user.uid === PRIMARY_OWNER_UID ? 'admin' : 'client',
               status: 'active',
               workerId: null,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             };
             await setDoc(userDocRef, defaultProfile);
-            // Wait for snapshot update; mark missing false
             setProfileMissing(false);
             setProfileError(null);
           } catch (err) {
