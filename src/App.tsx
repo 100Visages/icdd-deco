@@ -11,6 +11,7 @@ import { ContactView } from './components/ContactView';
 import { LoginView } from './components/LoginView';
 import { AdminView } from './components/AdminView';
 import { MusalaDashboard } from './components/MusalaDashboard';
+import { ClientPortalView } from './components/musala/ClientPortalView';
 import { ProjectDetailModal } from './components/ProjectDetailModal';
 import { QuoteEstimatorModal } from './components/QuoteEstimatorModal';
 import icddDecoBg from './assets/realisations/icdd_realisation_19.jpg';
@@ -28,10 +29,42 @@ const TAB_BACKGROUNDS: Record<NavTab, string> = {
   connexion: icddDecoBg,
   admin: icddDecoBg,
   musala: icddDecoBg,
+  musala_client: icddDecoBg,
 };
 
+function getInitialTabFromUrl(): NavTab {
+  if (typeof window === 'undefined') return 'accueil';
+  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  if (path === '/musala/client') return 'musala_client';
+  if (path === '/musala') return 'musala';
+  return 'accueil';
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('accueil');
+  const [activeTab, setActiveTabState] = useState<NavTab>(getInitialTabFromUrl);
+
+  const setActiveTab = (tab: NavTab) => {
+    setActiveTabState(tab);
+    try {
+      const targetPath =
+        tab === 'musala_client'
+          ? '/musala/client'
+          : tab === 'musala'
+          ? '/musala'
+          : '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState(null, '', targetPath);
+      }
+    } catch {
+      // Ignore iframe history API restrictions
+    }
+  };
+
+  useEffect(() => {
+    const onPopState = () => setActiveTabState(getInitialTabFromUrl());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [selectedRealisationCategory, setSelectedRealisationCategory] = useState<RealisationCategory>('Tous');
 
   // État de défilement vers le bas pour afficher la barre de navigation uniquement après défilement
@@ -205,6 +238,12 @@ export default function App() {
 
           {activeTab === 'musala' && (
             <MusalaDashboard
+              onNavigate={(tab) => setActiveTab(tab)}
+            />
+          )}
+
+          {activeTab === 'musala_client' && (
+            <ClientPortalView
               onNavigate={(tab) => setActiveTab(tab)}
             />
           )}

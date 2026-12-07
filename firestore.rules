@@ -1,13 +1,22 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default Deny Catch-All
+    // =========================================================================
+    // DEFAULT DENY CATCH-ALL
+    // =========================================================================
     match /{document=**} {
       allow read, write: if false;
     }
 
+    // =========================================================================
+    // PRIMITIVE HELPERS
+    // =========================================================================
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSha256Hex(id) {
+      return id is string && id.size() == 64 && id.matches('^[a-f0-9]{64}$');
     }
 
     function incoming() {
@@ -26,6 +35,7 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Authoritative administrator check via /admins/{uid}.active == true
     function isActiveAdminUid(uid) {
       return exists(/databases/$(database)/documents/admins/$(uid))
         && get(/databases/$(database)/documents/admins/$(uid)).data.active == true;
@@ -35,6 +45,52 @@ service cloud.firestore {
       return isSignedIn() && isActiveAdminUid(request.auth.uid);
     }
 
+    // Active user profile check: suspended or inactive accounts lose all Musala access immediately
+    function hasActiveProfile() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function currentUserRole() {
+      return currentUserDoc().role;
+    }
+
+    function isProjectManager() {
+      return isAdmin() || (hasActiveProfile() && currentUserRole() == 'project_manager');
+    }
+
+    function isCustomerManager() {
+      return isAdmin() || (hasActiveProfile() && currentUserRole() == 'customer_manager');
+    }
+
+    function isTeamLead() {
+      return isAdmin() || (hasActiveProfile() && currentUserRole() == 'team_lead');
+    }
+
+    function isWorker() {
+      return hasActiveProfile() && currentUserRole() == 'worker';
+    }
+
+    function isActiveStaff() {
+      return isAdmin() || (
+        hasActiveProfile()
+        && currentUserRole() in ['project_manager', 'customer_manager', 'team_lead', 'worker']
+      );
+    }
+
+    // Granular permission override check (/musala_user_permissions/{uid})
+    function hasGrantedPermission(perm) {
+      return hasActiveProfile()
+        && exists(/databases/$(database)/documents/musala_user_permissions/$(request.auth.uid))
+        && perm in get(/databases/$(database)/documents/musala_user_permissions/$(request.auth.uid)).data.granted
+        && !(perm in get(/databases/$(database)/documents/musala_user_permissions/$(request.auth.uid)).data.revoked);
+    }
+
     function hasConsistentAuthEmail(data) {
       return !('email' in request.auth.token)
         || request.auth.token.email == null
@@ -42,7 +98,13 @@ service cloud.firestore {
         || data.email.lower() == request.auth.token.email.lower();
     }
 
-    // Validation for Application User Profiles (/users/{uid})
+    function isValidRating(n) {
+      return n is number && n >= 1 && n <= 5;
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS
+    // =========================================================================
     function isValidUserProfile(data, uid) {
       return (
         data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'workerId', 'createdAt', 'updatedAt']) &&
@@ -50,7 +112,7 @@ service cloud.firestore {
         data.uid is string && data.uid == uid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.email is string && (data.email == '' || (data.email.size() >= 5 && data.email.size() <= 150)) &&
         data.displayName is string && data.displayName.size() >= 0 && data.displayName.size() <= 120 &&
-        data.role in ['client', 'worker', 'team_lead', 'project_manager', 'admin'] &&
+        data.role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager', 'admin'] &&
         data.status in ['active', 'inactive', 'suspended'] &&
         (data.workerId == null || (data.workerId is string && data.workerId.size() >= 1 && data.workerId.size() <= 128)) &&
         data.createdAt is timestamp &&
@@ -58,10 +120,10 @@ service cloud.firestore {
       );
     }
 
-    // Validation for Quotes / Consultation requests
     function isValidQuote(data) {
       return (
         data.keys().hasAll(['userId', 'clientName', 'clientEmail', 'selectedOffer', 'wallArea', 'roomType', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'clientName', 'clientEmail', 'clientPhone', 'clientMessage', 'selectedOffer', 'wallArea', 'roomType', 'materialsIncluded', 'estimatedBudgetMin', 'estimatedBudgetMax', 'currency', 'laborIncluded', 'preferredDate', 'status', 'createdAt']) &&
         data.userId is string && data.userId.size() <= 128 &&
         (!isSignedIn() ? data.userId == 'guest' : (data.userId == request.auth.uid || data.userId == 'guest')) &&
         data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 100 &&
@@ -69,7 +131,7 @@ service cloud.firestore {
         data.selectedOffer is string && data.selectedOffer.size() <= 100 &&
         data.wallArea is number && data.wallArea > 0 && data.wallArea <= 50000 &&
         data.roomType is string && data.roomType.size() <= 100 &&
-        data.status in ['pending', 'in_review', 'contacted'] &&
+        data.status == 'pending' &&
         data.createdAt == request.time &&
         (!('clientPhone' in data) || (data.clientPhone is string && data.clientPhone.size() <= 50)) &&
         (!('clientMessage' in data) || (data.clientMessage is string && data.clientMessage.size() <= 2000)) &&
@@ -77,30 +139,31 @@ service cloud.firestore {
         (!('estimatedBudgetMin' in data) || (data.estimatedBudgetMin is number && data.estimatedBudgetMin >= 0)) &&
         (!('estimatedBudgetMax' in data) || (data.estimatedBudgetMax is number && data.estimatedBudgetMax >= 0)) &&
         (!('currency' in data) || (data.currency is string && data.currency.size() <= 20)) &&
-        (!('laborIncluded' in data) || (data.laborIncluded is bool))
+        (!('laborIncluded' in data) || (data.laborIncluded is bool)) &&
+        (!('preferredDate' in data) || (data.preferredDate is string && data.preferredDate.size() <= 40))
       );
     }
 
-    // Validation for Contact & Showroom Messages
     function isValidMessage(data) {
       return (
         data.keys().hasAll(['userId', 'name', 'email', 'subject', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'name', 'email', 'phone', 'subject', 'message', 'status', 'createdAt']) &&
         data.userId is string && data.userId.size() <= 128 &&
         (!isSignedIn() ? data.userId == 'guest' : (data.userId == request.auth.uid || data.userId == 'guest')) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
         data.email is string && (data.email == '' || (data.email.size() >= 5 && data.email.size() <= 150)) &&
         data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 150 &&
         data.message is string && data.message.size() >= 3 && data.message.size() <= 2000 &&
-        data.status in ['unread', 'read'] &&
+        data.status == 'unread' &&
         data.createdAt == request.time &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 50))
       );
     }
 
-    // Validation for Bookmarked Projects
     function isValidFavorite(data, projectId) {
       return (
         data.keys().hasAll(['projectId', 'projectTitle', 'savedAt']) &&
+        data.keys().hasOnly(['projectId', 'projectTitle', 'savedAt']) &&
         data.projectId == projectId &&
         data.projectId is string && data.projectId.size() <= 128 &&
         data.projectTitle is string && data.projectTitle.size() <= 200 &&
@@ -108,7 +171,6 @@ service cloud.firestore {
       );
     }
 
-    // Validation for Realisation Likes (Atomic +/-1 counters)
     function isValidRealisationLikeCreate(data, itemId) {
       return (
         data.keys().hasOnly(['itemId', 'count', 'updatedAt']) &&
@@ -132,7 +194,6 @@ service cloud.firestore {
       );
     }
 
-    // Validation for Guest / Visitor Liked IDs (No account required, no PII)
     function isValidVisitorLikes(data, visitorId) {
       return (
         data.keys().hasOnly(['visitorId', 'likedIds', 'updatedAt']) &&
@@ -145,10 +206,10 @@ service cloud.firestore {
       );
     }
 
-    // Validation for Direct Orders placed from realisations
     function isValidDirectOrder(data) {
       return (
         data.keys().hasAll(['userId', 'itemId', 'title', 'category', 'imageUrl', 'clientName', 'clientPhone', 'commune', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'itemId', 'title', 'category', 'imageUrl', 'clientName', 'clientPhone', 'commune', 'notes', 'estimatedPrice', 'status', 'createdAt']) &&
         data.userId is string && data.userId.size() <= 128 &&
         (!isSignedIn() ? data.userId == 'guest' : (data.userId == request.auth.uid || data.userId == 'guest')) &&
         data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 128 &&
@@ -158,36 +219,112 @@ service cloud.firestore {
         data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 100 &&
         data.clientPhone is string && data.clientPhone.size() >= 5 && data.clientPhone.size() <= 50 &&
         data.commune is string && data.commune.size() >= 2 && data.commune.size() <= 100 &&
-        data.status in ['pending', 'in_review', 'contacted', 'completed'] &&
+        data.status == 'pending' &&
         data.createdAt == request.time &&
         (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
         (!('estimatedPrice' in data) || (data.estimatedPrice is number && data.estimatedPrice >= 0))
       );
     }
 
-    // Collection: /quotes/{quoteId}
-    match /quotes/{quoteId} {
-      allow get, list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isValidId(quoteId) && isValidQuote(incoming());
-      allow update, delete: if isAdmin();
+    function isValidClientReviewCreate(data, reviewId) {
+      return (
+        data.reviewType == 'client' &&
+        data.missionId is string && data.missionId.size() >= 1 && data.missionId.size() <= 128 &&
+        data.workerId is string && data.workerId.size() >= 1 && data.workerId.size() <= 128 &&
+        reviewId == data.missionId + '_' + data.workerId &&
+        data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+        data.accessTokenHash is string && isValidSha256Hex(data.accessTokenHash) &&
+        exists(/databases/$(database)/documents/musala_client_access/$(data.accessTokenHash)) &&
+        get(/databases/$(database)/documents/musala_client_access/$(data.accessTokenHash)).data.active == true &&
+        get(/databases/$(database)/documents/musala_client_access/$(data.accessTokenHash)).data.orderId == data.orderId &&
+        data.ratings is map &&
+        isValidRating(data.ratings.overall) &&
+        isValidRating(data.ratings.quality) &&
+        isValidRating(data.ratings.professionalism) &&
+        isValidRating(data.ratings.punctuality) &&
+        isValidRating(data.ratings.communication) &&
+        isValidRating(data.ratings.compliance) &&
+        (!('comment' in data) || (data.comment is string && data.comment.size() <= 2000)) &&
+        data.moderationStatus == 'visible' &&
+        data.createdAt == request.time
+      );
     }
 
-    // Connectivity test collection
+    // =========================================================================
+    // COMMERCIAL & PUBLIC ICDD.COMPANY COLLECTIONS
+    // =========================================================================
     match /test/{docId} {
       allow get: if true;
     }
 
-    // Collection: /messages/{messageId}
-    match /messages/{messageId} {
-      allow get, list: if isAdmin();
-      allow create: if isValidId(messageId) && isValidMessage(incoming());
-      allow update, delete: if isAdmin();
+    match /quotes/{quoteId} {
+      allow get: if isValidId(quoteId) && (isAdmin() || isCustomerManager() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isCustomerManager() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(quoteId) && isValidQuote(incoming());
+      allow update: if isValidId(quoteId) && (isAdmin() || isCustomerManager());
+      allow delete: if isValidId(quoteId) && isAdmin();
     }
 
-    // Collection: /users/{uid} (Application User Profiles & RBAC Metadata)
+    match /messages/{messageId} {
+      allow get: if isValidId(messageId) && (isAdmin() || isCustomerManager());
+      allow list: if isAdmin() || isCustomerManager();
+      allow create: if isValidId(messageId) && isValidMessage(incoming());
+      allow update: if isValidId(messageId) && (isAdmin() || isCustomerManager());
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+
+    match /direct_orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || isCustomerManager() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isCustomerManager() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(orderId) && isValidDirectOrder(incoming());
+      // Hardened anti-tamper update: clients can ONLY edit 'notes'; never status, estimatedPrice, or userId
+      allow update: if isValidId(orderId) && (
+        isAdmin()
+        || (
+          isCustomerManager()
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+        )
+        || (
+          isSignedIn()
+          && existing().userId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['notes'])
+          && incoming().notes is string && incoming().notes.size() <= 1000
+        )
+      );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    match /shop_products/{productId} {
+      allow read: if true;
+      allow write: if isValidId(productId) && isAdmin();
+    }
+
+    match /staff_members/{memberId} {
+      allow read: if true;
+      allow write: if isValidId(memberId) && isAdmin();
+    }
+
+    match /realisation_likes/{itemId} {
+      allow get, list: if true;
+      allow create: if isValidId(itemId) && isValidRealisationLikeCreate(incoming(), itemId);
+      allow update: if isValidId(itemId) && isValidRealisationLikeUpdate(incoming(), itemId);
+      allow delete: if false;
+    }
+
+    match /visitor_likes/{visitorId} {
+      allow get: if isValidId(visitorId);
+      allow list: if false;
+      allow create, update: if isValidId(visitorId) && isValidVisitorLikes(incoming(), visitorId);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // IDENTITY, ADMINS & GRANULAR PERMISSIONS
+    // =========================================================================
     match /users/{uid} {
       allow get: if isOwner(uid) || isAdmin();
-      allow list: if false;
+      allow list: if isAdmin();
       allow create: if isSignedIn()
         && uid is string && uid.size() >= 1 && uid.size() <= 128
         && isValidUserProfile(incoming(), uid)
@@ -230,14 +367,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Collection: /admins/{uid} (Authoritative Active Administrators Registry)
-    match /admins/{uid} {
-      allow get: if isOwner(uid) || isAdmin();
-      allow list: if false;
-      allow create, update, delete: if false;
-    }
-
-    // Subcollection: /users/{userId}/favorites/{projectId}
     match /users/{userId}/favorites/{projectId} {
       allow read: if isOwner(userId);
       allow create: if isOwner(userId) && isValidId(projectId) && isValidFavorite(incoming(), projectId);
@@ -245,95 +374,291 @@ service cloud.firestore {
       allow update: if false;
     }
 
-    // Collection: /realisation_likes/{itemId} (Real-time Like Counters)
-    match /realisation_likes/{itemId} {
-      allow get, list: if true;
-      allow create: if isValidId(itemId) && isValidRealisationLikeCreate(incoming(), itemId);
-      allow update: if isValidId(itemId) && isValidRealisationLikeUpdate(incoming(), itemId);
-      allow delete: if false;
-    }
-
-    // Collection: /visitor_likes/{visitorId} (Guest Visitor Liked IDs without account)
-    match /visitor_likes/{visitorId} {
-      allow get: if isValidId(visitorId);
+    match /admins/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
       allow list: if false;
-      allow create, update: if isValidId(visitorId) && isValidVisitorLikes(incoming(), visitorId);
-      allow delete: if false;
+      allow create, update, delete: if false;
     }
 
-    // Collection: /direct_orders/{orderId} (Direct Orders from Realisations)
-    match /direct_orders/{orderId} {
-      allow get, list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isValidId(orderId) && isValidDirectOrder(incoming());
-      allow update: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+    match /musala_user_permissions/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && incoming().keys().hasAll(['uid', 'granted', 'revoked', 'updatedBy', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'granted', 'revoked', 'updatedBy', 'updatedAt'])
+        && incoming().uid == uid
+        && incoming().granted is list && incoming().granted.size() <= 50
+        && incoming().revoked is list && incoming().revoked.size() <= 50
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
       allow delete: if isAdmin();
     }
 
-    // Collection: /shop_products/{productId} (Admin Shop Management)
-    match /shop_products/{productId} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
-
-    // Collection: /staff_members/{memberId} (Admin Staff Management)
-    match /staff_members/{memberId} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
-
-    // Musala Collections (Operational RBAC Security)
+    // =========================================================================
+    // MUSALA PERSONNEL & TEAMS (Model BOTH)
+    // =========================================================================
     match /musala_workers/{workerId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow get: if isValidId(workerId) && (
+        isAdmin() || isProjectManager() || isCustomerManager() || isTeamLead()
+        || hasGrantedPermission('workers.read')
+        || (isWorker() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin() || isProjectManager() || isCustomerManager() || isTeamLead()
+        || hasGrantedPermission('workers.read')
+        || (isWorker() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(workerId) && (isAdmin() || isProjectManager() || hasGrantedPermission('workers.create'));
+      allow update: if isValidId(workerId) && (isAdmin() || isProjectManager() || hasGrantedPermission('workers.update'));
+      allow delete: if isValidId(workerId) && isAdmin();
     }
 
     match /musala_teams/{teamId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow get: if isValidId(teamId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(teamId) && (isAdmin() || isProjectManager() || hasGrantedPermission('teams.manage'));
+      allow delete: if isValidId(teamId) && isAdmin();
+    }
+
+    // =========================================================================
+    // MUSALA ORDERS, PROJECTS, MISSIONS & TASKS
+    // =========================================================================
+    match /musala_orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.read'));
+      allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.read');
+      allow create: if isValidId(orderId) && (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.create'));
+      allow update: if isValidId(orderId) && (
+        isAdmin()
+        || isCustomerManager()
+        || isProjectManager()
+        || hasGrantedPermission('orders.update')
+      );
+      allow delete: if isValidId(orderId) && isAdmin();
     }
 
     match /musala_projects/{projectId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow get: if isValidId(projectId) && (
+        isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('projects.read')
+        || (hasActiveProfile() && (
+          existing().managerId == request.auth.uid
+          || (existing().assignedUids is list && request.auth.uid in existing().assignedUids)
+        ))
+      );
+      allow list: if isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('projects.read')
+        || (hasActiveProfile() && (
+          resource.data.managerId == request.auth.uid
+          || (resource.data.assignedUids is list && request.auth.uid in resource.data.assignedUids)
+        ));
+      allow create: if isValidId(projectId) && (isAdmin() || isProjectManager() || hasGrantedPermission('projects.create'));
+      allow update: if isValidId(projectId) && (
+        isAdmin()
+        || isProjectManager()
+        || hasGrantedPermission('projects.update')
+        || (
+          (isCustomerManager() || hasGrantedPermission('client_portal.publish'))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['stages', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(projectId) && isAdmin();
     }
 
     match /musala_assignments/{assignmentId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow get: if isValidId(assignmentId) && (
+        isAdmin() || isProjectManager() || isCustomerManager()
+        || (hasActiveProfile() && (
+          existing().userId == request.auth.uid
+          || existing().teamLeadUid == request.auth.uid
+        ))
+      );
+      allow list: if isAdmin() || isProjectManager() || isCustomerManager()
+        || (hasActiveProfile() && (
+          resource.data.userId == request.auth.uid
+          || resource.data.teamLeadUid == request.auth.uid
+        ));
+      // Workers cannot self-assign
+      allow create: if isValidId(assignmentId) && (isAdmin() || isProjectManager() || hasGrantedPermission('assignments.create'));
+      allow update: if isValidId(assignmentId) && (
+        isAdmin()
+        || isProjectManager()
+        || hasGrantedPermission('assignments.update')
+        || (
+          isTeamLead()
+          && existing().teamLeadUid == request.auth.uid
+          && incoming().userId == existing().userId
+          && incoming().workerId == existing().workerId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && incoming().status in ['in_progress', 'verified', 'returned_for_correction']
+        )
+        || (
+          isWorker()
+          && existing().userId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && incoming().status in ['in_progress', 'submitted_for_verification']
+        )
+      );
+      allow delete: if isValidId(assignmentId) && isAdmin();
     }
 
     match /musala_tasks/{taskId} {
-      allow read: if isSignedIn();
-      allow create, update: if isSignedIn();
-      allow delete: if isAdmin();
+      allow get: if isValidId(taskId) && (
+        isAdmin() || isProjectManager()
+        || (hasActiveProfile() && (
+          existing().assigneeUid == request.auth.uid
+          || existing().teamLeadUid == request.auth.uid
+          || existing().managerUid == request.auth.uid
+        ))
+      );
+      allow list: if isAdmin() || isProjectManager()
+        || (hasActiveProfile() && (
+          resource.data.assigneeUid == request.auth.uid
+          || resource.data.teamLeadUid == request.auth.uid
+          || resource.data.managerUid == request.auth.uid
+        ));
+      allow create: if isValidId(taskId) && (isAdmin() || isProjectManager() || isTeamLead() || hasGrantedPermission('tasks.manage'));
+      allow update: if isValidId(taskId) && (
+        isAdmin()
+        || (
+          isProjectManager()
+          && (incoming().status != 'approved' || existing().assigneeUid != request.auth.uid)
+        )
+        || (
+          isTeamLead()
+          && (incoming().status != 'approved' || existing().assigneeUid != request.auth.uid)
+          && incoming().status in ['pending', 'in_progress', 'waiting', 'blocked', 'completed', 'pending_validation', 'rejected']
+        )
+        || (
+          // Worker execution update: NEVER allowed to self-approve ('approved')
+          isWorker()
+          && existing().assigneeUid == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'blockerReason', 'comments', 'attachments', 'updatedAt'])
+          && incoming().status in ['in_progress', 'waiting', 'blocked', 'completed', 'pending_validation']
+        )
+      );
+      allow delete: if isValidId(taskId) && isAdmin();
     }
 
+    // =========================================================================
+    // PROGRESS REPORTS (Distinct Team Lead verify vs PM validate; NO self-approval)
+    // =========================================================================
     match /musala_progress_reports/{reportId} {
-      allow read: if isSignedIn();
-      allow create, update: if isSignedIn();
-      allow delete: if isAdmin();
+      allow get: if isValidId(reportId) && (
+        isAdmin() || isProjectManager() || isTeamLead() || hasGrantedPermission('reports.read')
+        || (hasActiveProfile() && existing().workerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || isProjectManager() || isTeamLead() || hasGrantedPermission('reports.read')
+        || (hasActiveProfile() && resource.data.workerUid == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && isActiveStaff()
+        && incoming().workerUid == request.auth.uid
+        && incoming().status == 'pending';
+      allow update: if isValidId(reportId) && (
+        // Author resubmission only (cannot self-verify or self-approve)
+        (
+          hasActiveProfile()
+          && existing().workerUid == request.auth.uid
+          && existing().status in ['pending', 'returned_for_correction']
+          && incoming().workerUid == existing().workerUid
+          && incoming().status == 'pending'
+        )
+        // Step 1: Team Lead verification (cannot verify own report)
+        || (
+          (isTeamLead() || hasGrantedPermission('reports.verify'))
+          && existing().workerUid != request.auth.uid
+          && incoming().workerUid == existing().workerUid
+          && incoming().status in ['verified', 'returned_for_correction']
+          && incoming().verifierUid == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifierUid', 'verifierName', 'verificationNotes', 'verifiedAt'])
+        )
+        // Step 2: Project Manager final technical validation (cannot validate own report unless Admin)
+        || (
+          (isProjectManager() || hasGrantedPermission('reports.validate'))
+          && (isAdmin() || existing().workerUid != request.auth.uid)
+          && incoming().workerUid == existing().workerUid
+          && incoming().status in ['verified', 'returned_for_correction', 'approved', 'rejected']
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'validatorId', 'validatorName', 'validationNotes', 'validatedAt', 'verifierUid', 'verifierName', 'verificationNotes', 'verifiedAt'])
+        )
+      );
+      allow delete: if isValidId(reportId) && isAdmin();
     }
 
+    // =========================================================================
+    // AFTER_MISSION WORKER REVIEWS
+    // =========================================================================
+    match /musala_worker_reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (
+        isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('reviews.read')
+        || (isWorker() && currentUserDoc().workerId != null && existing().workerId == currentUserDoc().workerId)
+      );
+      allow list: if isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('reviews.read')
+        || (isWorker() && currentUserDoc().workerId != null && resource.data.workerId == currentUserDoc().workerId);
+      allow create: if isValidId(reviewId) && (
+        ((isAdmin() || isProjectManager()) && incoming().reviewType == 'internal')
+        || isValidClientReviewCreate(incoming(), reviewId)
+      );
+      allow update: if isValidId(reviewId)
+        && (isAdmin() || hasGrantedPermission('reviews.moderate'))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['moderated', 'moderationStatus', 'moderationNote']);
+      allow delete: if isValidId(reviewId) && isAdmin();
+    }
+
+    // =========================================================================
+    // PROJECT MEDIA, SECRET-TOKEN CLIENT PORTAL, NOTIFICATIONS & AUDIT LOGS
+    // =========================================================================
     match /musala_project_media/{mediaId} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn();
+      allow get: if isValidId(mediaId) && (
+        isAdmin() || isProjectManager() || isCustomerManager()
+        || (isActiveStaff() && existing().visibility in ['worker_authorized', 'client_approved'])
+      );
+      allow list: if isAdmin() || isProjectManager() || isCustomerManager()
+        || (isActiveStaff() && resource.data.visibility in ['worker_authorized', 'client_approved']);
+      allow create: if isValidId(mediaId) && isActiveStaff() && incoming().uploadedBy == request.auth.uid;
+      allow update: if isValidId(mediaId) && (isAdmin() || isProjectManager() || isCustomerManager());
+      allow delete: if isValidId(mediaId) && isAdmin();
     }
 
-    match /musala_client_views/{clientId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+    // Secret client portal access tokens (keyed by SHA-256 hash; never listable publicly)
+    match /musala_client_access/{tokenHash} {
+      allow get: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.manage')
+        || (isValidSha256Hex(tokenHash) && existing().active == true);
+      allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.manage');
+      allow create, update: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || hasGrantedPermission('client_portal.manage'));
+      allow delete: if isValidSha256Hex(tokenHash) && isAdmin();
+    }
+
+    // Published-only client portal projections (keyed by SHA-256 hash; never listable publicly)
+    match /musala_client_views/{tokenHash} {
+      allow get: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.publish')
+        || (isValidSha256Hex(tokenHash) && existing().active == true);
+      allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.publish');
+      allow create, update: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || hasGrantedPermission('client_portal.publish'));
+      allow delete: if isValidSha256Hex(tokenHash) && isAdmin();
     }
 
     match /musala_notifications/{notificationId} {
-      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn();
-      allow update: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isValidId(notificationId) && (isAdmin() || (hasActiveProfile() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (hasActiveProfile() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(notificationId)
+        && (isAdmin() || isProjectManager() || isCustomerManager() || isTeamLead())
+        && incoming().userId is string && incoming().userId.size() <= 128
+        && incoming().title is string && incoming().title.size() <= 200
+        && incoming().message is string && incoming().message.size() <= 1000
+        && incoming().read == false;
+      allow update: if isValidId(notificationId)
+        && hasActiveProfile()
+        && existing().userId == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && hasActiveProfile() && existing().userId == request.auth.uid;
     }
 
+    // Strictly immutable activity logs (actorId must match authenticated caller)
     match /musala_activity_logs/{logId} {
-      allow read: if isAdmin();
-      allow create: if isSignedIn();
+      allow get, list: if isAdmin() || hasGrantedPermission('activity_logs.read');
+      allow create: if isValidId(logId)
+        && isActiveStaff()
+        && incoming().actorId == request.auth.uid
+        && incoming().action is string && incoming().action.size() >= 2 && incoming().action.size() <= 100
+        && incoming().resourceType is string && incoming().resourceType.size() >= 2 && incoming().resourceType.size() <= 80
+        && incoming().resourceId is string && incoming().resourceId.size() >= 1 && incoming().resourceId.size() <= 128
+        && incoming().details is string && incoming().details.size() <= 1000
+        && incoming().createdAt == request.time;
       allow update, delete: if false;
     }
   }

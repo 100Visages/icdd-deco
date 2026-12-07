@@ -492,6 +492,57 @@
         "details": { "type": "string", "maxLength": 1000 }
       },
       "required": ["actorId", "action"]
+    },
+    "MusalaUserPermissions": {
+      "title": "MusalaUserPermissions",
+      "description": "Granular per-user permission overrides managed by active admins",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "granted": { "type": "array" },
+        "revoked": { "type": "array" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "granted", "revoked", "updatedBy"]
+    },
+    "MusalaOrder": {
+      "title": "MusalaOrder",
+      "description": "Commercial client order separate from operational project, including Mardi/Jeudi/Samedi site visit scheduling",
+      "type": "object",
+      "properties": {
+        "orderCode": { "type": "string", "maxLength": 64 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "clientPhone": { "type": "string", "maxLength": 50 },
+        "siteLocation": { "type": "string", "maxLength": 200 },
+        "serviceType": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["orderCode", "clientName", "clientPhone", "siteLocation", "serviceType", "status"]
+    },
+    "MusalaWorkerReview": {
+      "title": "MusalaWorkerReview",
+      "description": "AFTER_MISSION worker evaluation (client or internal) with deterministic ID missionId_workerId",
+      "type": "object",
+      "properties": {
+        "reviewType": { "type": "string", "enum": ["client", "internal"] },
+        "missionId": { "type": "string", "maxLength": 128 },
+        "workerId": { "type": "string", "maxLength": 128 },
+        "comment": { "type": "string", "maxLength": 2000 },
+        "moderationStatus": { "type": "string", "enum": ["visible", "hidden", "flagged"] }
+      },
+      "required": ["reviewType", "missionId", "workerId", "moderationStatus"]
+    },
+    "MusalaClientAccess": {
+      "title": "MusalaClientAccess",
+      "description": "Revocable, SHA-256 hashed secret access token granting unauthenticated client portal lookup for a single order",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderCode": { "type": "string", "maxLength": 64 },
+        "active": { "type": "boolean" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "orderCode", "active"]
     }
   },
   "firestore": {
@@ -555,9 +606,25 @@
       "schema": "MusalaProjectMedia",
       "description": "Project media files"
     },
-    "/musala_client_views/{clientId}": {
+    "/musala_client_views/{tokenHash}": {
       "schema": "MusalaClientView",
-      "description": "Secure client view projections"
+      "description": "Sanitized published-only client portal projections keyed by SHA-256 hash of secret token"
+    },
+    "/musala_client_access/{tokenHash}": {
+      "schema": "MusalaClientAccess",
+      "description": "Revocable SHA-256 hashed client portal access tokens (no public listing)"
+    },
+    "/musala_user_permissions/{uid}": {
+      "schema": "MusalaUserPermissions",
+      "description": "Granular per-user permission overrides"
+    },
+    "/musala_orders/{orderId}": {
+      "schema": "MusalaOrder",
+      "description": "Commercial client orders separated from operational projects"
+    },
+    "/musala_worker_reviews/{reviewId}": {
+      "schema": "MusalaWorkerReview",
+      "description": "AFTER_MISSION worker evaluations"
     },
     "/musala_notifications/{notificationId}": {
       "schema": "MusalaNotification",
@@ -565,7 +632,7 @@
     },
     "/musala_activity_logs/{logId}": {
       "schema": "MusalaActivityLog",
-      "description": "Activity audit logs"
+      "description": "Immutable activity audit logs"
     }
   }
 }

@@ -114,17 +114,26 @@ export function useStaffMembers() {
   return { staff, loading, saveStaffMember, deleteStaffMember };
 }
 
-export function useQuotes() {
+export function useQuotes(enabled = true) {
   const [quotes, setQuotes] = useState<ClientQuote[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
 
   useEffect(() => {
+    if (!enabled) {
+      setQuotes([]);
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    let fallbackUnsubscribe: (() => void) | null = null;
+    setLoading(true);
     const colRef = collection(db, 'quotes');
     const q = query(colRef, orderBy('createdAt', 'desc'));
-    
+
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
+        if (!active) return;
         const list: ClientQuote[] = snapshot.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<ClientQuote, 'id'>)
@@ -133,10 +142,17 @@ export function useQuotes() {
         setLoading(false);
       },
       (error) => {
-        // Fallback without orderBy in case index or field missing
-        const fallbackUnsubscribe = onSnapshot(
+        if (!active) return;
+        if ((error as { code?: string })?.code === 'permission-denied') {
+          console.warn('Quotes read denied:', error.message);
+          setQuotes([]);
+          setLoading(false);
+          return;
+        }
+        fallbackUnsubscribe = onSnapshot(
           colRef,
           (fallbackSnapshot) => {
+            if (!active) return;
             const list: ClientQuote[] = fallbackSnapshot.docs.map((d) => ({
               id: d.id,
               ...(d.data() as Omit<ClientQuote, 'id'>)
@@ -145,16 +161,21 @@ export function useQuotes() {
             setLoading(false);
           },
           (fallbackError) => {
-            handleFirestoreError(fallbackError, OperationType.GET, 'quotes');
+            if (!active) return;
+            console.warn('Quotes fallback read error:', fallbackError.message);
+            setQuotes([]);
             setLoading(false);
           }
         );
-        return () => fallbackUnsubscribe();
       }
     );
 
-    return () => unsubscribe();
-  }, []);
+    return () => {
+      active = false;
+      unsubscribe();
+      if (fallbackUnsubscribe) fallbackUnsubscribe();
+    };
+  }, [enabled]);
 
   const updateQuoteStatus = async (quoteId: string, status: 'pending' | 'in_review' | 'contacted') => {
     const docRef = doc(db, 'quotes', quoteId);
@@ -169,17 +190,26 @@ export function useQuotes() {
   return { quotes, loading, updateQuoteStatus, deleteQuote };
 }
 
-export function useContactMessages() {
+export function useContactMessages(enabled = true) {
   const [messages, setMessages] = useState<ClientMessage[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
 
   useEffect(() => {
+    if (!enabled) {
+      setMessages([]);
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    let fallbackUnsubscribe: (() => void) | null = null;
+    setLoading(true);
     const colRef = collection(db, 'messages');
     const q = query(colRef, orderBy('createdAt', 'desc'));
 
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
+        if (!active) return;
         const list: ClientMessage[] = snapshot.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<ClientMessage, 'id'>)
@@ -188,9 +218,17 @@ export function useContactMessages() {
         setLoading(false);
       },
       (error) => {
-        const fallbackUnsubscribe = onSnapshot(
+        if (!active) return;
+        if ((error as { code?: string })?.code === 'permission-denied') {
+          console.warn('Messages read denied:', error.message);
+          setMessages([]);
+          setLoading(false);
+          return;
+        }
+        fallbackUnsubscribe = onSnapshot(
           colRef,
           (fallbackSnapshot) => {
+            if (!active) return;
             const list: ClientMessage[] = fallbackSnapshot.docs.map((d) => ({
               id: d.id,
               ...(d.data() as Omit<ClientMessage, 'id'>)
@@ -199,16 +237,21 @@ export function useContactMessages() {
             setLoading(false);
           },
           (fallbackError) => {
-            handleFirestoreError(fallbackError, OperationType.GET, 'messages');
+            if (!active) return;
+            console.warn('Messages fallback read error:', fallbackError.message);
+            setMessages([]);
             setLoading(false);
           }
         );
-        return () => fallbackUnsubscribe();
       }
     );
 
-    return () => unsubscribe();
-  }, []);
+    return () => {
+      active = false;
+      unsubscribe();
+      if (fallbackUnsubscribe) fallbackUnsubscribe();
+    };
+  }, [enabled]);
 
   const updateMessageStatus = async (messageId: string, status: 'unread' | 'read') => {
     const docRef = doc(db, 'messages', messageId);
@@ -267,17 +310,26 @@ export async function createDirectOrder(params: {
   }
 }
 
-export function useDirectOrders() {
+export function useDirectOrders(enabled = true) {
   const [orders, setOrders] = useState<DirectOrder[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
 
   useEffect(() => {
+    if (!enabled) {
+      setOrders([]);
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    let fallbackUnsubscribe: (() => void) | null = null;
+    setLoading(true);
     const colRef = collection(db, 'direct_orders');
     const q = query(colRef, orderBy('createdAt', 'desc'));
 
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
+        if (!active) return;
         const list: DirectOrder[] = snapshot.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<DirectOrder, 'id'>),
@@ -285,10 +337,18 @@ export function useDirectOrders() {
         setOrders(list);
         setLoading(false);
       },
-      () => {
-        const fallbackUnsubscribe = onSnapshot(
+      (error) => {
+        if (!active) return;
+        if ((error as { code?: string })?.code === 'permission-denied') {
+          console.warn('Direct orders read denied:', error.message);
+          setOrders([]);
+          setLoading(false);
+          return;
+        }
+        fallbackUnsubscribe = onSnapshot(
           colRef,
           (fallbackSnapshot) => {
+            if (!active) return;
             const list: DirectOrder[] = fallbackSnapshot.docs.map((d) => ({
               id: d.id,
               ...(d.data() as Omit<DirectOrder, 'id'>),
@@ -297,16 +357,21 @@ export function useDirectOrders() {
             setLoading(false);
           },
           (fallbackError) => {
-            handleFirestoreError(fallbackError, OperationType.GET, 'direct_orders');
+            if (!active) return;
+            console.warn('Direct orders fallback read error:', fallbackError.message);
+            setOrders([]);
             setLoading(false);
           }
         );
-        return () => fallbackUnsubscribe();
       }
     );
 
-    return () => unsubscribe();
-  }, []);
+    return () => {
+      active = false;
+      unsubscribe();
+      if (fallbackUnsubscribe) fallbackUnsubscribe();
+    };
+  }, [enabled]);
 
   const updateOrderStatus = async (
     orderId: string,

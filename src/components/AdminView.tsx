@@ -47,19 +47,13 @@ interface AdminViewProps {
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
-  const { user } = useAuth();
+  const { user, isAdmin, loading: authLoading, adminCheckLoading } = useAuth();
+  const isAdminUnlocked = Boolean(user && isAdmin);
   const { products, saveProduct, deleteProduct, loading: productsLoading } = useShopProducts();
   const { staff, saveStaffMember, deleteStaffMember, loading: staffLoading } = useStaffMembers();
-  const { quotes, updateQuoteStatus, deleteQuote, loading: quotesLoading } = useQuotes();
-  const { messages, updateMessageStatus, deleteMessage, loading: messagesLoading } = useContactMessages();
-  const { orders, updateOrderStatus, deleteOrder, loading: ordersLoading } = useDirectOrders();
-
-  // Admin access validation: either user is the owner email or enters master PIN
-  const [isAdminUnlocked, setIsAdminUnlocked] = useState(
-    user?.email === 'charlysalamau@gmail.com'
-  );
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState(false);
+  const { quotes, updateQuoteStatus, deleteQuote, loading: quotesLoading } = useQuotes(isAdminUnlocked);
+  const { messages, updateMessageStatus, deleteMessage, loading: messagesLoading } = useContactMessages(isAdminUnlocked);
+  const { orders, updateOrderStatus, deleteOrder, loading: ordersLoading } = useDirectOrders(isAdminUnlocked);
 
   // Active primary tab in Admin
   const [adminTab, setAdminTab] = useState<'shop' | 'orders' | 'staff' | 'quotes' | 'messages' | 'storage'>('shop');
@@ -111,17 +105,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     });
   }, []);
 
-  const handleUnlockPin = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanPin = pinInput.trim().toLowerCase();
-    if (cleanPin === '2026' || cleanPin === 'icdd2026' || cleanPin === 'admin' || cleanPin === 'icdd') {
-      setIsAdminUnlocked(true);
-      setPinError(false);
-      showNotification('Accès Administrateur validé avec succès !');
-    } else {
-      setPinError(true);
-    }
-  };
+  // Admin privileges are verified exclusively server-side via /admins/{uid} (no hardcoded PINs or email bypasses).
 
   // ---------------------------------------------------------------------------
   // PRODUCT ACTIONS
@@ -468,8 +452,19 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
   const unreadMessagesCount = messages.filter(m => m.status === 'unread').length;
 
   // ===========================================================================
-  // LOCKED STATE: ADMIN PIN GATE
+  // LOCKED STATE: AUTHORITATIVE ADMIN GATE (/admins/{uid}.active === true)
   // ===========================================================================
+  if (authLoading || (user && adminCheckLoading)) {
+    return (
+      <div className="relative z-10 flex-1 w-full h-full min-h-0 overflow-y-auto px-4 py-12 flex items-center justify-center">
+        <div className="w-full max-w-md bg-slate-900/95 backdrop-blur-2xl border border-white/20 rounded-[32px] p-8 shadow-2xl text-white text-center space-y-3">
+          <Loader2 className="w-8 h-8 text-sky-300 animate-spin mx-auto" />
+          <p className="text-sm font-bold text-slate-200">Vérification des droits d'administration...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!isAdminUnlocked) {
     return (
       <div className="relative z-10 flex-1 w-full h-full min-h-0 overflow-y-auto px-4 py-12 flex items-center justify-center">
@@ -479,46 +474,33 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
               <Lock className="w-7 h-7" />
             </div>
             <h2 className="text-xl font-black text-white">Administration ICDD</h2>
-            <p className="text-xs text-slate-300">
-              Accès réservé pour la gestion de la boutique, de l'équipe et des devis clients.
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {user
+                ? "Votre compte n'est pas enregistré comme administrateur actif dans le registre sécurisé (/admins)."
+                : "Connectez-vous avec un compte administrateur autorisé pour accéder à la gestion de la boutique, de l'équipe et des devis."}
             </p>
           </div>
 
-          <form onSubmit={handleUnlockPin} className="space-y-4">
-            <div>
-              <label className="text-xs font-bold text-slate-300 block mb-1.5">
-                Code d'accès Administrateur
-              </label>
-              <input
-                type="password"
-                placeholder="Entrez le code d'accès (ex: 2026)"
-                value={pinInput}
-                onChange={(e) => {
-                  setPinInput(e.target.value);
-                  setPinError(false);
-                }}
-                className="w-full px-4 py-3 rounded-2xl bg-slate-800 text-white placeholder-slate-500 text-sm border border-white/20 focus:outline-none focus:ring-2 focus:ring-sky-400"
-              />
-              {pinError && (
-                <p className="text-[11px] text-rose-400 font-semibold mt-1">
-                  Code incorrect. Utilisez le code d'accès administrateur : <strong>2026</strong>.
-                </p>
-              )}
+          {user && (
+            <div className="p-3 rounded-2xl bg-slate-950/80 border border-white/10 text-[11px] text-slate-300 space-y-1">
+              <div><span className="text-slate-400">Compte :</span> <span className="font-bold text-white">{user.email}</span></div>
+              <div className="break-all"><span className="text-slate-400">UID :</span> <span className="font-mono text-sky-300">{user.uid}</span></div>
             </div>
+          )}
 
-            <button
-              type="submit"
-              className="w-full py-3.5 px-4 rounded-2xl bg-[#005EA6] hover:bg-[#0072c4] text-white font-extrabold text-xs uppercase tracking-wider shadow-lg transition-all active:scale-98 flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <span>Déverrouiller le Mode Admin</span>
-              <ShieldCheck className="w-4 h-4 text-sky-200" />
-            </button>
-          </form>
-
-          <div className="text-center pt-2">
+          <div className="space-y-3">
+            {!user && (
+              <button
+                onClick={() => onNavigate('connexion')}
+                className="w-full py-3.5 px-4 rounded-2xl bg-[#005EA6] hover:bg-[#0072c4] text-white font-extrabold text-xs uppercase tracking-wider shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Se connecter</span>
+                <ShieldCheck className="w-4 h-4 text-sky-200" />
+              </button>
+            )}
             <button
               onClick={() => onNavigate('accueil')}
-              className="text-xs text-slate-400 hover:text-white flex items-center gap-1 mx-auto cursor-pointer"
+              className="w-full py-2.5 text-xs text-slate-400 hover:text-white flex items-center justify-center gap-1 mx-auto cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Retour au site public</span>
@@ -591,14 +573,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
           </button>
 
           <button
-            onClick={() => {
-              setIsAdminUnlocked(false);
-              showNotification('Session administrateur verrouillée.');
-            }}
+            onClick={() => onNavigate('accueil')}
             className="px-3.5 py-1.5 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 text-xs font-bold text-rose-300 flex items-center gap-1.5 transition-colors cursor-pointer border border-rose-500/30"
           >
             <Lock className="w-3.5 h-3.5" />
-            <span>Verrouiller</span>
+            <span>Quitter l'admin</span>
           </button>
         </div>
       </div>

@@ -1,4 +1,4 @@
-export type NavTab = 'accueil' | 'realisations' | 'services' | 'shop' | 'contact' | 'connexion' | 'admin' | 'musala';
+export type NavTab = 'accueil' | 'realisations' | 'services' | 'shop' | 'contact' | 'connexion' | 'admin' | 'musala' | 'musala_client';
 
 export type RealisationCategory = 'Tous' | 'Appartements' | 'Chambres' | 'Bureaux' | 'Cuisines' | 'Portes' | 'Décoration' | 'Staff';
 
@@ -149,9 +149,18 @@ export interface FilterState {
   searchQuery: string;
 }
 
-export type UserRole = 'admin' | 'project_manager' | 'team_lead' | 'worker' | 'client';
+export type UserRole = 'admin' | 'project_manager' | 'customer_manager' | 'team_lead' | 'worker' | 'client';
 
 export type UserProfileStatus = 'active' | 'inactive' | 'suspended';
+
+export type SessionStatus =
+  | 'loading'
+  | 'unauthenticated'
+  | 'active'
+  | 'inactive'
+  | 'suspended'
+  | 'missing_profile'
+  | 'error';
 
 export interface UserProfile {
   uid: string;

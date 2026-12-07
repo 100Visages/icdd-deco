@@ -1,51 +1,219 @@
-export type WorkerStatus = 'active' | 'on_leave' | 'inactive';
+// ============================================================================
+// MUSALA v1.0 — Domain Types (ICDD.company Operational System)
+// Team model: BOTH (primary permanent team + temporary mission teams)
+// Reviews model: AFTER_MISSION (client reviews only after validated mission)
+// Client portal: Secret token access without traditional account (/musala/client)
+// ============================================================================
+
+export type MusalaPermission =
+  | 'orders.read'
+  | 'orders.create'
+  | 'orders.update'
+  | 'orders.cancel'
+  | 'orders.financials'
+  | 'projects.read'
+  | 'projects.create'
+  | 'projects.update'
+  | 'projects.validate'
+  | 'workers.read'
+  | 'workers.create'
+  | 'workers.update'
+  | 'teams.manage'
+  | 'assignments.create'
+  | 'assignments.update'
+  | 'tasks.manage'
+  | 'reports.read'
+  | 'reports.verify'
+  | 'reports.validate'
+  | 'reviews.read'
+  | 'reviews.moderate'
+  | 'client_portal.publish'
+  | 'client_portal.manage'
+  | 'users.manage'
+  | 'roles.manage'
+  | 'permissions.manage'
+  | 'activity_logs.read';
+
+export interface MusalaUserPermissionsDoc {
+  uid: string;
+  granted: MusalaPermission[];
+  revoked: MusalaPermission[];
+  updatedBy: string;
+  updatedAt?: unknown;
+}
+
+// ----------------------------------------------------------------------------
+// PERSONNEL & TEAMS (Model BOTH)
+// ----------------------------------------------------------------------------
+export type WorkerStatus = 'active' | 'on_leave' | 'inactive' | 'suspended';
+export type SkillLevel = 'junior' | 'intermediaire' | 'senior' | 'expert';
+
+export interface MusalaTeamHistoryEntry {
+  teamId: string;
+  teamCode: string;
+  teamName: string;
+  type: 'permanent' | 'temporary';
+  projectId?: string;
+  missionCode?: string;
+  startDate: string;
+  endDate?: string;
+}
 
 export interface MusalaWorker {
   id: string;
-  userId?: string; // Linked Firebase Auth UID if user account exists
+  professionalId: string; // e.g. ICDD-W-0025 (identification only, NEVER for auth)
+  userId?: string; // Linked Firebase Auth UID
   fullName: string;
   photoUrl: string;
-  functionTitle: string; // e.g. "Maître Peintre", "Chef de Chantier", "Menuisier Ébéniste"
+  functionTitle: string;
   specialty: string;
   skills: string[];
+  verifiedSkills?: string[];
+  skillLevel?: SkillLevel;
+  qualifications?: string[];
+  experienceYears?: number;
   phone: string;
   email: string;
   address?: string;
   status: WorkerStatus;
   hireDate: string;
-  teamId?: string;
-  createdAt?: any;
-  updatedAt?: any;
+  teamId?: string; // Primary (permanent) team ID
+  primaryTeamName?: string;
+  primaryTeamLeadName?: string;
+  teamHistory?: MusalaTeamHistoryEntry[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
+
+export type TeamType = 'permanent' | 'temporary';
+export type TeamStatus = 'active' | 'archived';
 
 export interface MusalaTeam {
   id: string;
+  teamCode: string; // e.g. ICDD-T-002
   name: string;
+  type: TeamType;
+  status: TeamStatus;
   leadId: string; // Team Lead UID or worker ID
+  leadUid?: string; // Firebase Auth UID of Team Lead
   leadName: string;
   memberIds: string[]; // Worker IDs
   department: string;
   description: string;
-  createdAt?: any;
+  projectId?: string; // Populated for temporary project teams
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
-export type ProjectStatus = 'planning' | 'prep' | 'in_progress' | 'inspection' | 'completed' | 'archived';
+// ----------------------------------------------------------------------------
+// COMMERCIAL ORDERS & SITE VISITS (Constat: Mardi, Jeudi, Samedi)
+// ----------------------------------------------------------------------------
+export type MusalaOrderStatus =
+  | 'new_request'
+  | 'info_incomplete'
+  | 'constat_to_schedule'
+  | 'constat_scheduled'
+  | 'constat_completed'
+  | 'quote_preparing'
+  | 'quote_sent'
+  | 'awaiting_client'
+  | 'quote_accepted'
+  | 'deposit_pending'
+  | 'ready_for_project'
+  | 'project_created'
+  | 'cancelled';
+
+export type PreferredContactChannel = 'whatsapp' | 'phone' | 'email' | 'other';
+
+export interface ConstatAppointment {
+  id: string;
+  date: string; // YYYY-MM-DD (must be Tuesday, Thursday, or Saturday)
+  dayLabel: 'Mardi' | 'Jeudi' | 'Samedi';
+  timeSlot: string;
+  workerId?: string;
+  workerProfessionalId?: string;
+  workerName?: string;
+  status: 'proposed' | 'confirmed' | 'completed' | 'rescheduled' | 'cancelled';
+  measurements?: string;
+  observations?: string;
+  notes?: string;
+  updatedAt: string;
+}
+
+export interface MusalaOrder {
+  id: string;
+  orderCode: string; // e.g. ICDD-C-2026-015
+  // Client info
+  clientName: string;
+  clientPhone: string;
+  clientEmail?: string;
+  clientAddress?: string;
+  siteLocation: string;
+  preferredContact: PreferredContactChannel;
+  // Request info
+  serviceType: string;
+  category: string;
+  description: string;
+  additionalNotes?: string;
+  mediaUrls?: string[];
+  receivedDate: string;
+  ownerUid: string; // Customer Manager UID
+  ownerName: string;
+  // Commercial / financial info (protected)
+  quoteReference?: string;
+  estimatedAmount?: number;
+  acceptedAmount?: number;
+  depositAmount?: number;
+  depositPaid?: boolean;
+  currency?: string;
+  status: MusalaOrderStatus;
+  // Site visit (constat)
+  constatAppointments?: ConstatAppointment[];
+  // Conversion trace
+  convertedProjectId?: string;
+  convertedProjectCode?: string;
+  convertedByUid?: string;
+  convertedByName?: string;
+  convertedAt?: string;
+  conversionReason?: string;
+  // Active client portal access reference (never stores plaintext secret)
+  activeAccessTokenHash?: string | null;
+  accessIssuedAt?: string;
+  accessExpiresAt?: string | null;
+  accessRevokedAt?: string | null;
+  // Exchange log
+  exchangeHistory?: { date: string; author: string; note: string }[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+// ----------------------------------------------------------------------------
+// PROJECTS & STAGES (completed_internal vs published_to_client)
+// ----------------------------------------------------------------------------
+export type ProjectStatus = 'planning' | 'prep' | 'in_progress' | 'inspection' | 'completed' | 'delayed' | 'archived';
 export type ProjectPriority = 'normal' | 'high' | 'urgent';
+
+export type StageInternalStatus = 'pending' | 'in_progress' | 'completed_internal' | 'completed';
 
 export interface MusalaStage {
   id: string;
   order: number;
   name: string;
   description: string;
-  status: 'pending' | 'in_progress' | 'completed';
+  status: StageInternalStatus;
+  publishedToClient?: boolean; // Explicit separation: internal completion != client visibility
+  publishedAt?: string;
+  publishedBy?: string;
+  clientNote?: string;
   dueDate: string;
 }
 
 export interface MusalaProject {
   id: string;
+  projectCode?: string; // e.g. ICDD-P-2026-008
   name: string;
   description: string;
-  clientId: string; // User UID of client
+  clientId: string;
   clientName: string;
   location: string;
   serviceType: string;
@@ -56,84 +224,282 @@ export interface MusalaProject {
   managerId: string; // Project Manager UID
   managerName: string;
   teamIds: string[];
+  assignedUids?: string[]; // Bounded helper for quick membership checks
   stages: MusalaStage[];
   activeStageId: string;
   progressPercentage: number;
   sourceQuoteId?: string;
   sourceOrderId?: string;
-  createdAt?: any;
-  updatedAt?: any;
+  sourceOrderCode?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
+
+// ----------------------------------------------------------------------------
+// MISSIONS & ASSIGNMENTS (ICDD-M-XXXX)
+// ----------------------------------------------------------------------------
+export type MissionStatus =
+  | 'created'
+  | 'assigned'
+  | 'planned'
+  | 'awaiting_start'
+  | 'in_progress'
+  | 'submitted_for_verification'
+  | 'returned_for_correction'
+  | 'verified'
+  | 'validated'
+  | 'closed';
 
 export interface MusalaAssignment {
   id: string;
+  missionCode: string; // e.g. ICDD-M-1042
+  title: string;
+  description: string;
+  instructions?: string;
   projectId: string;
-  userId: string; // Assigned user UID (PM, Team Lead, or Worker)
+  projectCode?: string;
+  projectName?: string;
+  stageId?: string;
+  orderId?: string;
+  orderCode?: string;
+  // Worker identification
+  workerId: string; // MusalaWorker doc ID
+  workerProfessionalId: string; // e.g. ICDD-W-0025
+  workerName: string;
+  workerPhotoUrl?: string;
+  userId: string; // Assigned Firebase Auth UID (if linked)
   role: 'project_manager' | 'team_lead' | 'worker';
-  assignedAt?: any;
+  // Temporary team context (Model BOTH)
+  temporaryTeamId?: string;
+  temporaryTeamName?: string;
+  teamLeadUid?: string;
+  teamLeadName?: string;
+  // Schedule & lifecycle
+  startDate: string;
+  dueDate: string;
+  estimatedDuration?: string;
+  status: MissionStatus;
+  eligibleForClientReview?: boolean; // True only after 'validated' / 'closed'
+  assignedAt?: unknown;
   assignedBy: string;
+  assignedByName?: string;
+  updatedAt?: unknown;
 }
 
-export type TaskStatus = 'pending' | 'in_progress' | 'pending_validation' | 'approved' | 'rejected';
+// ----------------------------------------------------------------------------
+// TASKS
+// ----------------------------------------------------------------------------
+export type TaskStatus =
+  | 'pending'
+  | 'in_progress'
+  | 'waiting'
+  | 'blocked'
+  | 'completed'
+  | 'pending_validation'
+  | 'approved'
+  | 'rejected';
 
 export interface MusalaTask {
   id: string;
   title: string;
   description: string;
+  instructions?: string;
   projectId: string;
+  missionId?: string;
+  missionCode?: string;
   stageId: string;
-  assigneeId: string; // Worker ID or User UID
+  assigneeId: string; // Worker ID
+  assigneeUid?: string; // Firebase Auth UID of worker
+  assigneeProfessionalId?: string;
   assigneeName: string;
+  managerUid?: string;
+  teamLeadUid?: string;
   priority: 'low' | 'normal' | 'high' | 'urgent';
+  startDate?: string;
   dueDate: string;
   status: TaskStatus;
+  blockerReason?: string;
   attachments?: string[];
-  comments?: { authorName: string; text: string; timestamp: any }[];
-  createdAt?: any;
-  updatedAt?: any;
+  comments?: { authorUid?: string; authorName: string; text: string; timestamp: string }[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
+
+// ----------------------------------------------------------------------------
+// PROGRESS REPORTS (Distinct Team Lead verify vs PM validate)
+// ----------------------------------------------------------------------------
+export type ReportStatus =
+  | 'pending'
+  | 'verified'
+  | 'returned_for_correction'
+  | 'approved'
+  | 'rejected';
 
 export interface MusalaProgressReport {
   id: string;
   projectId: string;
+  projectName?: string;
+  missionId?: string;
+  missionCode?: string;
   taskId?: string;
   workerId: string;
+  workerUid: string; // Author Firebase Auth UID (cannot self-verify/self-approve)
+  workerProfessionalId?: string;
   workerName: string;
+  reportDate?: string;
   text: string;
+  tasksCompleted?: string;
+  hoursSpent?: number;
+  materialsUsed?: string;
+  beforeMediaUrls?: string[];
+  afterMediaUrls?: string[];
   mediaUrls: string[];
   progressPercentage: number;
   issuesReported?: string;
-  status: 'pending' | 'approved' | 'rejected';
-  submittedAt?: any;
+  observations?: string;
+  status: ReportStatus;
+  submittedAt?: unknown;
+  // Step 1: Team Lead verification
+  verifierUid?: string;
+  verifierName?: string;
+  verificationNotes?: string;
+  verifiedAt?: unknown;
+  // Step 2: Project Manager final technical validation
   validatorId?: string;
+  validatorName?: string;
   validationNotes?: string;
-  validatedAt?: any;
+  validatedAt?: unknown;
 }
 
+// ----------------------------------------------------------------------------
+// AFTER_MISSION WORKER REVIEWS
+// ----------------------------------------------------------------------------
+export interface MusalaWorkerReview {
+  id: string; // Deterministic for client reviews: `${missionId}_${workerId}` to prevent duplicates
+  reviewType: 'client' | 'internal';
+  orderId?: string;
+  orderCode?: string;
+  projectId: string;
+  missionId: string;
+  missionCode: string;
+  workerId: string;
+  workerProfessionalId: string;
+  workerName: string;
+  accessTokenHash?: string; // Proves authorized client portal session
+  reviewerName?: string;
+  ratings: {
+    overall: number; // 1..5
+    quality: number;
+    professionalism: number;
+    punctuality: number;
+    communication: number;
+    compliance: number;
+  };
+  comment?: string;
+  moderated?: boolean;
+  moderationStatus?: 'visible' | 'hidden' | 'flagged';
+  moderationNote?: string;
+  createdAt?: unknown;
+}
+
+// ----------------------------------------------------------------------------
+// MEDIA, CLIENT PORTAL ACCESS & PUBLISHED PROJECTION
+// ----------------------------------------------------------------------------
 export interface MusalaProjectMedia {
   id: string;
   projectId: string;
   url: string;
   title: string;
+  visibility: 'internal' | 'worker_authorized' | 'client_approved' | 'private';
   category: 'internal' | 'client_approved';
   uploadedBy: string;
   approvedBy?: string;
-  createdAt?: any;
+  createdAt?: unknown;
+}
+
+export interface MusalaClientAccess {
+  id: string; // SHA-256 hash of secret access token
+  orderId: string;
+  orderCode: string;
+  projectId?: string | null;
+  clientName: string;
+  active: boolean;
+  expiresAt?: string | null; // ISO timestamp or null
+  issuedByUid: string;
+  issuedByName: string;
+  issuedAt?: unknown;
+  revokedAt?: string | null;
+  revokedByUid?: string | null;
+}
+
+export interface PublishedClientMessage {
+  id: string;
+  date: string;
+  author: string;
+  title: string;
+  body: string;
+  type: 'update' | 'planning' | 'attention' | 'constat';
+}
+
+export interface EligibleReviewTarget {
+  missionId: string;
+  missionCode: string;
+  missionTitle: string;
+  workerId: string;
+  workerProfessionalId: string;
+  workerName: string;
+  workerPhotoUrl?: string;
+  workerRole: string;
 }
 
 export interface MusalaClientView {
-  id: string; // Same as projectId
-  projectId: string;
-  clientId: string;
+  id: string; // Same SHA-256 hash as MusalaClientAccess so unauthenticated get requires secret token
+  active: boolean;
+  expiresAt?: string | null;
+  orderId: string;
+  orderCode: string;
+  projectId?: string | null;
+  projectCode?: string | null;
+  clientId?: string;
+  clientName: string;
+  orderStatus: MusalaOrderStatus;
+  serviceType: string;
+  siteLocation: string;
   projectName: string;
-  status: ProjectStatus;
+  status: ProjectStatus | 'order_only';
   activeStageName: string;
   progressPercentage: number;
-  stagesSummary: { name: string; status: string; order: number }[];
+  constatSummary?: {
+    date: string;
+    dayLabel: string;
+    timeSlot: string;
+    status: string;
+    workerName?: string;
+  } | null;
+  authorizedFinancials?: {
+    showToClient: boolean;
+    quoteReference?: string;
+    acceptedAmount?: number;
+    depositAmount?: number;
+    depositPaid?: boolean;
+    currency?: string;
+  };
+  stagesSummary: {
+    id: string;
+    name: string;
+    status: string;
+    order: number;
+    clientNote?: string;
+    publishedAt?: string;
+  }[];
   approvedMediaUrls: { url: string; title: string; date: string }[];
+  sharedDocuments?: { url: string; title: string; date: string }[];
+  messages: PublishedClientMessage[];
   deliveryInfo: { location: string; targetDate: string; notes?: string };
   visibleWorkers: { name: string; photoUrl: string; role: string; responsibility: string }[];
-  updatedAt?: any;
+  eligibleReviews: EligibleReviewTarget[];
+  submittedReviewKeys?: string[]; // `${missionId}_${workerId}`
+  updatedAt?: unknown;
 }
 
 export interface MusalaNotification {
@@ -142,17 +508,18 @@ export interface MusalaNotification {
   title: string;
   message: string;
   read: boolean;
-  type: 'task' | 'report' | 'project' | 'validation' | 'general';
-  createdAt?: any;
+  type: 'task' | 'report' | 'project' | 'validation' | 'order' | 'mission' | 'review' | 'general';
+  createdAt?: unknown;
 }
 
 export interface MusalaActivityLog {
   id: string;
   actorId: string;
   actorName: string;
+  actorRole?: string;
   action: string;
   resourceType: string;
   resourceId: string;
   details: string;
-  createdAt?: any;
+  createdAt?: unknown;
 }

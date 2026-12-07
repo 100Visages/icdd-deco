@@ -1,25 +1,27 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
-import { 
-  collection, 
-  doc, 
-  setDoc, 
-  deleteDoc, 
-  onSnapshot, 
-  serverTimestamp 
+import {
+  collection,
+  doc,
+  setDoc,
+  deleteDoc,
+  onSnapshot,
+  serverTimestamp,
 } from 'firebase/firestore';
-import { 
-  auth, 
-  db, 
-  loginWithGoogle, 
+import {
+  auth,
+  db,
+  loginWithGoogle,
   loginWithEmail,
   registerWithEmail,
   resetUserPassword,
-  logoutUser, 
-  handleFirestoreError, 
-  OperationType 
+  logoutUser,
+  handleFirestoreError,
+  OperationType,
 } from '../lib/firebase';
-import { Project, UserProfile } from '../types';
+import { Project, SessionStatus, UserProfile } from '../types';
+import { MusalaPermission, MusalaUserPermissionsDoc } from '../types/musala';
+import { DEFAULT_ROLE_PERMISSIONS } from '../utils/musalaHelpers';
 
 export const LEGACY_SUPABASE_SESSION_MESSAGE =
   "Votre ancienne session Supabase n'est plus une session de connexion valide. Veuillez vous reconnecter avec votre compte Google ou votre adresse email via Firebase Auth.";
@@ -48,14 +50,15 @@ function detectAndPurgeLegacySupabaseSession(): boolean {
   try {
     const hash = window.location.hash || '';
     const search = window.location.search || '';
-    const hasLegacyHashToken =
-      hash.includes('access_token=') && (hash.includes('provider_token=') || hash.includes('token_type=bearer'));
-    const hasLegacyOAuthCode = search.includes('code=') && search.includes('state=');
-    if (hasLegacyHashToken || hasLegacyOAuthCode) {
+    if (
+      hash.includes('access_token=') &&
+      (hash.includes('provider_token=') || hash.includes('refresh_token='))
+    ) {
       detected = true;
+      window.history.replaceState(null, '', window.location.pathname + search);
     }
   } catch {
-    // Ignore location inspection issues
+    // Ignore history API restrictions
   }
 
   return detected;
@@ -66,6 +69,13 @@ interface AuthContextType {
   userProfile: UserProfile | null;
   profileLoading: boolean;
   loading: boolean;
+  /** Authoritative check against /admins/{uid}.active === true (never deduced from email or client state). */
+  isAdmin: boolean;
+  adminCheckLoading: boolean;
+  sessionStatus: SessionStatus;
+  profileError: string | null;
+  permissions: MusalaPermission[];
+  hasPermission: (permission: MusalaPermission) => boolean;
   favorites: string[];
   legacySessionNotice: string | null;
   clearLegacySessionNotice: () => void;
@@ -84,6 +94,12 @@ const AuthContext = createContext<AuthContextType>({
   userProfile: null,
   profileLoading: false,
   loading: true,
+  isAdmin: false,
+  adminCheckLoading: false,
+  sessionStatus: 'loading',
+  profileError: null,
+  permissions: [],
+  hasPermission: () => false,
   favorites: [],
   legacySessionNotice: null,
   clearLegacySessionNotice: () => {},
@@ -99,10 +115,13 @@ const AuthContext = createContext<AuthContextType>({
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
-  // Note P1.1: userProfile reste strictement null tant que firestore.rules n'autorise pas /users/{uid} (prévu en P1.2).
-  // Aucun rôle n'est jamais déduit du localStorage, de l'email ou d'un état client.
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileMissing, setProfileMissing] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminCheckLoading, setAdminCheckLoading] = useState(false);
+  const [customPermissions, setCustomPermissions] = useState<MusalaUserPermissionsDoc | null>(null);
   const [loading, setLoading] = useState(true);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [legacySessionNotice, setLegacySessionNotice] = useState<string | null>(null);
@@ -119,6 +138,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } else {
           setUser(null);
           setUserProfile(null);
+          setIsAdmin(false);
+          setCustomPermissions(null);
+          setProfileError(null);
+          setProfileMissing(false);
           if (foundLegacySupabase) {
             setLegacySessionNotice(LEGACY_SUPABASE_SESSION_MESSAGE);
           }
@@ -129,6 +152,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         console.error('Firebase Auth state observer error:', error);
         setUser(null);
         setUserProfile(null);
+        setIsAdmin(false);
+        setCustomPermissions(null);
+        setProfileError('Erreur du service d’authentification.');
         if (foundLegacySupabase) {
           setLegacySessionNotice(LEGACY_SUPABASE_SESSION_MESSAGE);
         }
@@ -136,33 +162,64 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    return () => {
-      unsubscribeFirebase();
-    };
+    return () => unsubscribeFirebase();
   }, []);
 
-  // Sync user profile in real-time from /users/{uid}
+  // Authoritative sync of /admins/{uid} (strictly server-verified active flag)
+  useEffect(() => {
+    if (!user) {
+      setIsAdmin(false);
+      setAdminCheckLoading(false);
+      return;
+    }
+
+    setAdminCheckLoading(true);
+    const adminDocRef = doc(db, 'admins', user.uid);
+    const unsubscribeAdmin = onSnapshot(
+      adminDocRef,
+      (docSnap) => {
+        setIsAdmin(docSnap.exists() && docSnap.data()?.active === true);
+        setAdminCheckLoading(false);
+      },
+      () => {
+        // Never grant admin privileges on read error or network failure
+        setIsAdmin(false);
+        setAdminCheckLoading(false);
+      }
+    );
+
+    return () => unsubscribeAdmin();
+  }, [user?.uid]);
+
+  // Authoritative sync of /users/{uid} — NEVER falls back to email-based privileges
   useEffect(() => {
     if (!user) {
       setUserProfile(null);
       setProfileLoading(false);
+      setProfileError(null);
+      setProfileMissing(false);
       return;
     }
 
     setProfileLoading(true);
+    setProfileError(null);
+    setProfileMissing(false);
     const userDocRef = doc(db, 'users', user.uid);
     const unsubscribeProfile = onSnapshot(
       userDocRef,
       async (docSnap) => {
         if (docSnap.exists()) {
           setUserProfile(docSnap.data() as UserProfile);
+          setProfileMissing(false);
+          setProfileError(null);
           setProfileLoading(false);
         } else {
+          // Attempt strict initial self-registration as basic 'client' (enforced by firestore.rules)
           try {
             const defaultProfile: UserProfile = {
               uid: user.uid,
               email: user.email || '',
-              displayName: user.displayName || user.email?.split('@')[0] || 'Client ICDD',
+              displayName: (user.displayName || user.email?.split('@')[0] || 'Utilisateur ICDD').slice(0, 120),
               role: 'client',
               status: 'active',
               workerId: null,
@@ -170,65 +227,114 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               updatedAt: serverTimestamp(),
             };
             await setDoc(userDocRef, defaultProfile);
-            setUserProfile(defaultProfile);
+            // Wait for snapshot update; mark missing false
+            setProfileMissing(false);
+            setProfileError(null);
           } catch (err) {
-            console.error('Failed to auto-create user profile:', err);
-            setUserProfile({
-              uid: user.uid,
-              email: user.email || '',
-              displayName: user.displayName || 'Client',
-              role: 'client',
-              status: 'active',
-              workerId: null,
-            });
+            console.warn('User profile missing and could not be initialized:', err);
+            setUserProfile(null);
+            setProfileMissing(true);
+            setProfileError("Profil utilisateur introuvable ou non initialisé dans Firestore.");
           }
           setProfileLoading(false);
         }
       },
       (error) => {
-        console.warn('Profile snapshot running in fallback mode:', error?.message || error);
-        setUserProfile({
-          uid: user.uid,
-          email: user.email || '',
-          displayName: user.displayName || user.email?.split('@')[0] || 'Client ICDD',
-          role: user.email === 'charlysalamau@gmail.com' ? 'admin' : 'client',
-          status: 'active',
-          workerId: null,
-        });
+        console.warn('Profile snapshot denied or failed:', error?.code || error?.message);
+        // Zero-trust rule: on error, NEVER synthesize a privileged profile in memory
+        setUserProfile(null);
+        setProfileMissing(false);
+        setProfileError(
+          error?.code === 'permission-denied'
+            ? "Accès refusé à votre profil utilisateur. Vérifiez les règles Firestore déployées."
+            : "Impossible de charger votre profil utilisateur pour le moment."
+        );
         setProfileLoading(false);
       }
     );
 
     return () => unsubscribeProfile();
-  }, [user]);
+  }, [user?.uid]);
 
-  // Sync favorites in real-time when user is authenticated in Firebase Auth
+  // Sync granular user permission overrides from /musala_user_permissions/{uid}
+  useEffect(() => {
+    if (!user || !userProfile || userProfile.status !== 'active') {
+      setCustomPermissions(null);
+      return;
+    }
+
+    const permRef = doc(db, 'musala_user_permissions', user.uid);
+    const unsubscribePerms = onSnapshot(
+      permRef,
+      (snap) => {
+        if (snap.exists()) {
+          setCustomPermissions(snap.data() as MusalaUserPermissionsDoc);
+        } else {
+          setCustomPermissions(null);
+        }
+      },
+      () => {
+        setCustomPermissions(null);
+      }
+    );
+
+    return () => unsubscribePerms();
+  }, [user?.uid, userProfile?.status]);
+
+  // Sync favorites in real-time when user is authenticated
   useEffect(() => {
     if (!user) {
       setFavorites([]);
       return;
     }
 
-    const favPath = `users/${user.uid}/favorites`;
     const favCollectionRef = collection(db, 'users', user.uid, 'favorites');
-
     const unsubscribeFavorites = onSnapshot(
       favCollectionRef,
       (snapshot) => {
-        const favIds = snapshot.docs.map(doc => doc.id);
-        setFavorites(favIds);
+        setFavorites(snapshot.docs.map((d) => d.id));
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, favPath);
+        console.warn('Favorites listener error:', error?.code || error?.message);
+        setFavorites([]);
       }
     );
 
     return () => unsubscribeFavorites();
-  }, [user]);
+  }, [user?.uid]);
 
-  const clearLegacySessionNotice = () => {
-    setLegacySessionNotice(null);
+  const sessionStatus: SessionStatus = useMemo(() => {
+    if (loading || (user && (profileLoading || adminCheckLoading))) return 'loading';
+    if (!user) return 'unauthenticated';
+    if (profileMissing) return 'missing_profile';
+    if (profileError && !isAdmin) return 'error';
+    if (!userProfile) return isAdmin ? 'active' : 'missing_profile';
+    if (userProfile.status === 'suspended') return 'suspended';
+    if (userProfile.status === 'inactive') return 'inactive';
+    return 'active';
+  }, [loading, user, profileLoading, adminCheckLoading, profileMissing, profileError, userProfile, isAdmin]);
+
+  const permissions: MusalaPermission[] = useMemo(() => {
+    if (sessionStatus !== 'active') return [];
+    if (isAdmin) return DEFAULT_ROLE_PERMISSIONS.admin;
+    if (!userProfile) return [];
+    const base = new Set<MusalaPermission>(DEFAULT_ROLE_PERMISSIONS[userProfile.role] || []);
+    if (customPermissions?.granted) {
+      customPermissions.granted.forEach((p) => base.add(p));
+    }
+    if (customPermissions?.revoked) {
+      customPermissions.revoked.forEach((p) => base.delete(p));
+    }
+    return Array.from(base);
+  }, [sessionStatus, isAdmin, userProfile, customPermissions]);
+
+  const hasPermission = (permission: MusalaPermission): boolean => {
+    if (sessionStatus !== 'active') return false;
+    if (isAdmin) return true;
+    return permissions.includes(permission);
   };
+
+  const clearLegacySessionNotice = () => setLegacySessionNotice(null);
 
   const signInWithGoogle = async () => {
     await loginWithGoogle();
@@ -237,48 +343,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signIn = signInWithGoogle;
 
   const signInWithEmail = async (email: string, password: string) => {
-    try {
-      await loginWithEmail(email, password);
-    } catch (error) {
-      console.error('Email login error:', error);
-      throw error;
-    }
+    await loginWithEmail(email, password);
   };
 
   const signUpWithEmail = async (email: string, password: string, displayName?: string) => {
-    try {
-      await registerWithEmail(email, password, displayName);
-    } catch (error) {
-      console.error('Email registration error:', error);
-      throw error;
-    }
+    await registerWithEmail(email, password, displayName);
   };
 
   const resetPassword = async (email: string) => {
-    try {
-      await resetUserPassword(email);
-    } catch (error) {
-      console.error('Password reset error:', error);
-      throw error;
-    }
+    await resetUserPassword(email);
   };
 
   const signOut = async () => {
-    try {
-      await logoutUser();
-      setUser(null);
-      setUserProfile(null);
-    } catch (error) {
-      console.error('Logout error:', error);
-      throw error;
-    }
+    await logoutUser();
+    setUser(null);
+    setUserProfile(null);
+    setIsAdmin(false);
+    setCustomPermissions(null);
+    setProfileError(null);
+    setProfileMissing(false);
   };
 
   const isFavorite = (projectId: string) => favorites.includes(projectId);
 
   const toggleFavorite = async (project: Project) => {
     if (!user) {
-      // If not logged in, prompt user to sign in via Firebase Auth
       await signInWithGoogle();
       return;
     }
@@ -298,8 +387,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (error) {
       handleFirestoreError(
-        error, 
-        isFavorite(project.id) ? OperationType.DELETE : OperationType.WRITE, 
+        error,
+        isFavorite(project.id) ? OperationType.DELETE : OperationType.WRITE,
         docPath
       );
     }
@@ -312,6 +401,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userProfile,
         profileLoading,
         loading,
+        isAdmin,
+        adminCheckLoading,
+        sessionStatus,
+        profileError,
+        permissions,
+        hasPermission,
         favorites,
         legacySessionNotice,
         clearLegacySessionNotice,
