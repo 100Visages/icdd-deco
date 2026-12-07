@@ -34,6 +34,7 @@ import {
   useStaffMembers,
 } from '../utils/useAppData';
 import {
+  useMusalaActivityLogs,
   useMusalaNotifications,
   useMusalaOrders,
   useMusalaProjects,
@@ -164,6 +165,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
   const { tasks: musalaTasks } = useMusalaTasks(isAdminUnlocked);
   const { reports: musalaReports } = useMusalaReports(isAdminUnlocked);
   const { notifications } = useMusalaNotifications(isAdminUnlocked);
+  const { logs: activityLogs } = useMusalaActivityLogs(isAdminUnlocked);
 
   // Governance Data
   const {
@@ -498,6 +500,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
                 musalaWorkers={musalaWorkers}
                 musalaTasks={musalaTasks}
                 musalaReports={musalaReports}
+                activityLogs={activityLogs}
               />
             )}
 
@@ -646,6 +649,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
                 settings={settings}
                 loading={settingsLoading}
                 rulesError={settingsRulesError}
+                isPrimaryOwner={isPrimaryOwner}
                 onSave={saveSettings}
                 onNotify={notify}
               />

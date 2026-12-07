@@ -7,6 +7,8 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  runTransaction,
+  Timestamp,
   serverTimestamp,
   query,
   where,
@@ -14,7 +16,7 @@ import {
   limit,
 } from 'firebase/firestore';
 import { db, auth, OperationType } from '../lib/firebase';
-import { useAuth } from '../context/AuthContext';
+import { PRIMARY_OWNER_UID, useAuth } from '../context/AuthContext';
 import { UserProfile, UserProfileStatus, UserRole } from '../types';
 import {
   MusalaActivityLog,
@@ -34,6 +36,35 @@ import {
   MissionStatus,
 } from '../types/musala';
 import { generateSecretAccessToken, sha256Hex } from './musalaHelpers';
+import { omitUndefined } from './firestoreClean';
+
+const VALID_AUDIT_ROLES = new Set([
+  'owner',
+  'admin',
+  'project_manager',
+  'customer_manager',
+  'team_lead',
+  'worker',
+  'staff',
+]);
+
+/**
+ * Allocates a unique yearly Musala order code (e.g. ICDD-C-2026-001) atomically
+ * via the transactional Firestore counter `app_settings/counters`.
+ */
+export async function allocateNextOrderCode(): Promise<string> {
+  const year = new Date().getFullYear();
+  const seqField = `orderSeq_${year}`;
+  const counterRef = doc(db, 'app_settings', 'counters');
+  const nextSeq = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(counterRef);
+    const prev = Number(snap.exists() ? snap.data()?.[seqField] || 0 : 0);
+    const next = prev + 1;
+    tx.set(counterRef, { [seqField]: next, updatedAt: serverTimestamp() }, { merge: true });
+    return next;
+  });
+  return `ICDD-C-${year}-${String(nextSeq).padStart(3, '0')}`;
+}
 
 function logListenerError(error: unknown, operationType: OperationType, path: string): string {
   const errCode = (error as { code?: string })?.code;
@@ -56,24 +87,42 @@ export async function logMusalaActivity(params: {
   details: string;
   actorName?: string;
   actorRole?: string;
-}): Promise<void> {
+  beforeSummary?: string;
+  afterSummary?: string;
+  result?: 'success' | 'error';
+}): Promise<{ ok: boolean; error?: string }> {
   const currentUser = auth.currentUser;
-  if (!currentUser) return;
+  if (!currentUser) return { ok: false, error: 'Non authentifié' };
+  const resolvedRole =
+    currentUser.uid === PRIMARY_OWNER_UID
+      ? 'owner'
+      : params.actorRole && VALID_AUDIT_ROLES.has(params.actorRole)
+      ? params.actorRole
+      : 'staff';
   try {
     const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    await setDoc(doc(db, 'musala_activity_logs', logId), {
-      id: logId,
-      actorId: currentUser.uid,
-      actorName: (params.actorName || currentUser.displayName || currentUser.email || 'Utilisateur').slice(0, 120),
-      actorRole: params.actorRole || 'unknown',
-      action: params.action.slice(0, 100),
-      resourceType: params.resourceType.slice(0, 80),
-      resourceId: params.resourceId.slice(0, 128),
-      details: params.details.slice(0, 1000),
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'musala_activity_logs', logId),
+      omitUndefined({
+        id: logId,
+        actorId: currentUser.uid,
+        actorName: (params.actorName || currentUser.displayName || currentUser.email || 'Utilisateur').slice(0, 120),
+        actorRole: resolvedRole,
+        action: params.action.slice(0, 100),
+        resourceType: params.resourceType.slice(0, 80),
+        resourceId: params.resourceId.slice(0, 128),
+        details: params.details.slice(0, 1000),
+        ...(params.beforeSummary ? { beforeSummary: params.beforeSummary.slice(0, 300) } : {}),
+        ...(params.afterSummary ? { afterSummary: params.afterSummary.slice(0, 300) } : {}),
+        result: params.result || 'success',
+        createdAt: serverTimestamp(),
+      })
+    );
+    return { ok: true };
   } catch (err) {
-    console.warn('Activity log write skipped:', err);
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('Activity log write failed:', msg);
+    return { ok: false, error: msg };
   }
 }
 
@@ -242,12 +291,12 @@ export function useMusalaOrders(enabled = true) {
     const docId = order.id || `ord_${Date.now()}`;
     await setDoc(
       doc(db, 'musala_orders', docId),
-      {
+      omitUndefined({
         ...order,
         id: docId,
         updatedAt: serverTimestamp(),
         createdAt: order.createdAt || serverTimestamp(),
-      },
+      }),
       { merge: true }
     );
     await logMusalaActivity({
@@ -255,8 +304,44 @@ export function useMusalaOrders(enabled = true) {
       resourceType: 'musala_orders',
       resourceId: docId,
       details: `Commande ${order.orderCode} (${order.clientName}) — statut: ${order.status}`,
+      actorRole: user?.uid === PRIMARY_OWNER_UID ? 'owner' : 'customer_manager',
     });
     return docId;
+  };
+
+  /**
+   * Scoped update used by Project Managers when converting an order to a project.
+   * Only touches allowed conversion fields so financial & token fields stay protected.
+   */
+  const markOrderConverted = async (
+    orderId: string,
+    orderCode: string,
+    params: {
+      convertedProjectId: string;
+      convertedProjectCode: string;
+      convertedByUid: string;
+      convertedByName: string;
+      conversionReason: string;
+    }
+  ) => {
+    await updateDoc(doc(db, 'musala_orders', orderId), {
+      status: 'project_created',
+      convertedProjectId: params.convertedProjectId,
+      convertedProjectCode: params.convertedProjectCode,
+      convertedByUid: params.convertedByUid,
+      convertedByName: params.convertedByName,
+      convertedAt: new Date().toISOString(),
+      conversionReason: params.conversionReason.slice(0, 500),
+      updatedAt: serverTimestamp(),
+    });
+    await logMusalaActivity({
+      action: 'order.convert_to_project',
+      resourceType: 'musala_orders',
+      resourceId: orderId,
+      details: `Commande ${orderCode} convertie en projet ${params.convertedProjectCode}`,
+      afterSummary: `projectId=${params.convertedProjectId}`,
+      actorRole: user?.uid === PRIMARY_OWNER_UID ? 'owner' : 'project_manager',
+    });
   };
 
   const deleteOrder = async (orderId: string) => {
@@ -266,6 +351,7 @@ export function useMusalaOrders(enabled = true) {
       resourceType: 'musala_orders',
       resourceId: orderId,
       details: `Suppression commande ${orderId}`,
+      actorRole: 'admin',
     });
   };
 
@@ -289,10 +375,9 @@ export function useMusalaOrders(enabled = true) {
     const token = generateSecretAccessToken(28);
     const tokenHash = await sha256Hex(token);
     const nowIso = new Date().toISOString();
-    const expiresAt =
-      validDays && validDays > 0
-        ? new Date(Date.now() + validDays * 86400000).toISOString()
-        : null;
+    const expiresDate = validDays && validDays > 0 ? new Date(Date.now() + validDays * 86400000) : null;
+    const expiresAt = expiresDate ? expiresDate.toISOString() : null;
+    const expiresAtTs = expiresDate ? Timestamp.fromDate(expiresDate) : null;
 
     const accessDoc: MusalaClientAccess = {
       id: tokenHash,
@@ -302,6 +387,7 @@ export function useMusalaOrders(enabled = true) {
       clientName: order.clientName,
       active: true,
       expiresAt,
+      expiresAtTs,
       issuedByUid: auth.currentUser.uid,
       issuedByName: issuerName,
       issuedAt: serverTimestamp(),
@@ -309,7 +395,7 @@ export function useMusalaOrders(enabled = true) {
       revokedByUid: null,
     };
 
-    await setDoc(doc(db, 'musala_client_access', tokenHash), accessDoc);
+    await setDoc(doc(db, 'musala_client_access', tokenHash), omitUndefined(accessDoc));
 
     // Initialize sanitized client portal projection if absent
     const latestConstat =
@@ -321,6 +407,7 @@ export function useMusalaOrders(enabled = true) {
       id: tokenHash,
       active: true,
       expiresAt,
+      expiresAtTs,
       orderId: order.id,
       orderCode: order.orderCode,
       projectId: order.convertedProjectId || null,
@@ -363,7 +450,7 @@ export function useMusalaOrders(enabled = true) {
       updatedAt: serverTimestamp(),
     };
 
-    await setDoc(doc(db, 'musala_client_views', tokenHash), initialView);
+    await setDoc(doc(db, 'musala_client_views', tokenHash), omitUndefined(initialView));
 
     await updateDoc(doc(db, 'musala_orders', order.id), {
       activeAccessTokenHash: tokenHash,
@@ -415,7 +502,7 @@ export function useMusalaOrders(enabled = true) {
   const publishToClientView = async (tokenHash: string, view: Partial<MusalaClientView>, orderCode: string) => {
     await setDoc(
       doc(db, 'musala_client_views', tokenHash),
-      { ...view, id: tokenHash, active: true, updatedAt: serverTimestamp() },
+      omitUndefined({ ...view, id: tokenHash, active: true, updatedAt: serverTimestamp() }),
       { merge: true }
     );
     await logMusalaActivity({
@@ -431,6 +518,7 @@ export function useMusalaOrders(enabled = true) {
     loading,
     error,
     saveOrder,
+    markOrderConverted,
     deleteOrder,
     issueClientAccessToken,
     revokeClientAccessToken,
@@ -493,12 +581,12 @@ export function useMusalaProjects(enabled = true) {
     const docId = project.id || 'proj_' + Date.now();
     await setDoc(
       doc(db, 'musala_projects', docId),
-      {
+      omitUndefined({
         ...project,
         id: docId,
         updatedAt: serverTimestamp(),
         createdAt: project.createdAt || serverTimestamp(),
-      },
+      }),
       { merge: true }
     );
     await logMusalaActivity({
@@ -506,6 +594,7 @@ export function useMusalaProjects(enabled = true) {
       resourceType: 'musala_projects',
       resourceId: docId,
       details: `Projet ${project.projectCode || docId} — ${project.name} (${project.status})`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
     });
     return docId;
   };
@@ -577,12 +666,12 @@ export function useMusalaWorkers(enabled = true) {
     const docId = worker.id || 'w_' + Date.now();
     await setDoc(
       doc(db, 'musala_workers', docId),
-      {
+      omitUndefined({
         ...worker,
         id: docId,
         updatedAt: serverTimestamp(),
         createdAt: worker.createdAt || serverTimestamp(),
-      },
+      }),
       { merge: true }
     );
     await logMusalaActivity({
@@ -590,6 +679,7 @@ export function useMusalaWorkers(enabled = true) {
       resourceType: 'musala_workers',
       resourceId: docId,
       details: `Travailleur ${worker.professionalId} — ${worker.fullName}`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
     });
     return docId;
   };
@@ -611,7 +701,7 @@ export function useMusalaWorkers(enabled = true) {
 // TEAMS (Model BOTH: permanent & temporary teams)
 // ============================================================================
 export function useMusalaTeams(enabled = true) {
-  const { user, sessionStatus } = useAuth();
+  const { user, userProfile, isAdmin, hasPermission, sessionStatus } = useAuth();
   const [teams, setTeams] = useState<MusalaTeam[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -624,10 +714,35 @@ export function useMusalaTeams(enabled = true) {
       return;
     }
 
+    const role = userProfile?.role;
+    const canListAll =
+      isAdmin ||
+      role === 'project_manager' ||
+      role === 'customer_manager' ||
+      hasPermission('teams.manage');
+
+    let q;
+    if (canListAll) {
+      q = query(collection(db, 'musala_teams'), limit(100));
+    } else if (role === 'team_lead') {
+      q = query(collection(db, 'musala_teams'), where('leadUid', '==', user.uid), limit(50));
+    } else if (role === 'worker' && userProfile?.workerId) {
+      q = query(
+        collection(db, 'musala_teams'),
+        where('memberIds', 'array-contains', userProfile.workerId),
+        limit(30)
+      );
+    } else {
+      setTeams([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setError(null);
     const unsubscribe = onSnapshot(
-      query(collection(db, 'musala_teams'), limit(100)),
+      q,
       (snapshot) => {
         setTeams(
           snapshot.docs.map((d) => ({
@@ -645,18 +760,18 @@ export function useMusalaTeams(enabled = true) {
       }
     );
     return () => unsubscribe();
-  }, [enabled, sessionStatus, user?.uid]);
+  }, [enabled, sessionStatus, user?.uid, userProfile?.role, userProfile?.workerId, isAdmin]);
 
   const saveTeam = async (team: MusalaTeam) => {
     const docId = team.id || 'team_' + Date.now();
     await setDoc(
       doc(db, 'musala_teams', docId),
-      {
+      omitUndefined({
         ...team,
         id: docId,
         updatedAt: serverTimestamp(),
         createdAt: team.createdAt || serverTimestamp(),
-      },
+      }),
       { merge: true }
     );
     await logMusalaActivity({
@@ -668,7 +783,18 @@ export function useMusalaTeams(enabled = true) {
     return docId;
   };
 
-  return { teams, loading, error, saveTeam };
+  const deleteTeam = async (teamId: string) => {
+    await deleteDoc(doc(db, 'musala_teams', teamId));
+    await logMusalaActivity({
+      action: 'team.delete',
+      resourceType: 'musala_teams',
+      resourceId: teamId,
+      details: `Suppression équipe ${teamId}`,
+      actorRole: 'admin',
+    });
+  };
+
+  return { teams, loading, error, saveTeam, deleteTeam };
 }
 
 // ============================================================================
@@ -728,12 +854,12 @@ export function useMusalaAssignments(enabled = true) {
     const docId = assignment.id || 'asg_' + Date.now();
     await setDoc(
       doc(db, 'musala_assignments', docId),
-      {
+      omitUndefined({
         ...assignment,
         id: docId,
         updatedAt: serverTimestamp(),
         assignedAt: assignment.assignedAt || serverTimestamp(),
-      },
+      }),
       { merge: true }
     );
     if (assignment.userId) {
@@ -824,12 +950,12 @@ export function useMusalaTasks(enabled = true) {
     const docId = task.id || 'task_' + Date.now();
     await setDoc(
       doc(db, 'musala_tasks', docId),
-      {
+      omitUndefined({
         ...task,
         id: docId,
         updatedAt: serverTimestamp(),
         createdAt: task.createdAt || serverTimestamp(),
-      },
+      }),
       { merge: true }
     );
     if (task.assigneeUid) {
@@ -873,14 +999,16 @@ export function useMusalaReports(enabled = true) {
       return;
     }
 
-    const canListAll =
-      isAdmin || userProfile?.role === 'project_manager' || userProfile?.role === 'team_lead';
+    const canListAll = isAdmin || userProfile?.role === 'project_manager';
+    const isLead = userProfile?.role === 'team_lead';
 
     setLoading(true);
     setError(null);
     const colRef = collection(db, 'musala_progress_reports');
     const q = canListAll
       ? query(colRef, limit(200))
+      : isLead
+      ? query(colRef, where('teamLeadUid', '==', user.uid), limit(150))
       : query(colRef, where('workerUid', '==', user.uid), limit(100));
 
     const unsubscribe = onSnapshot(
@@ -909,13 +1037,13 @@ export function useMusalaReports(enabled = true) {
     const docId = report.id || 'rep_' + Date.now();
     await setDoc(
       doc(db, 'musala_progress_reports', docId),
-      {
+      omitUndefined({
         ...report,
         id: docId,
         workerUid: auth.currentUser.uid,
         status: 'pending',
         submittedAt: report.submittedAt || serverTimestamp(),
-      },
+      }),
       { merge: true }
     );
     await logMusalaActivity({

@@ -9,17 +9,38 @@ import {
   updateProfile,
   sendPasswordResetEmail
 } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  Firestore,
+  doc,
+  getDocFromServer,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
 
-// Initialize Firestore with custom databaseId
-export const db = getFirestore(
-  app,
-  firebaseConfig.firestoreDatabaseId
-); /* CRITICAL: The app will break without this line */
+// Initialize Firestore with custom databaseId and auto-detected long polling
+// to avoid 10-second WebChannel connection timeouts in restricted/iframe/mobile networks.
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(
+      app,
+      firebaseConfig.firestoreDatabaseId
+    ); /* CRITICAL: The app will break without this line */
+  }
+}
+
+export const db = createFirestoreInstance();
 
 // Initialize Auth
 export const auth = getAuth(app);

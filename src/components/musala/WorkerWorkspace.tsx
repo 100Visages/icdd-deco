@@ -1,20 +1,25 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Home,
-  Users,
-  Compass,
-  CheckSquare,
-  Award,
-  FileText,
-  Star,
-  History,
-  Bell,
-  Send,
   AlertCircle,
+  AlertTriangle,
+  Award,
+  Bell,
   CheckCircle2,
+  CheckSquare,
+  Compass,
+  FileText,
+  History,
+  Home,
+  Loader2,
   Play,
+  Send,
+  Star,
+  Upload,
+  Users,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { uploadFileToSupabase } from '../../lib/supabase';
+import { MissionStatus, TaskStatus } from '../../types/musala';
 import {
   useMusalaAssignments,
   useMusalaNotifications,
@@ -29,6 +34,16 @@ import {
   REPORT_STATUS_LABELS,
   TASK_STATUS_LABELS,
 } from '../../utils/musalaHelpers';
+import {
+  BadgeTone,
+  EmptyState,
+  HorizontalBarRow,
+  PaginationBar,
+  SectionCard,
+  StatCard,
+  StatusBadge,
+  TabStrip,
+} from '../shared/ui';
 
 interface WorkerWorkspaceProps {
   onNotify: (msg: string) => void;
@@ -44,6 +59,32 @@ type WorkerSection =
   | 'reviews'
   | 'history';
 
+const TASK_TONE: Record<TaskStatus, BadgeTone> = {
+  pending: 'neutral',
+  in_progress: 'info',
+  waiting: 'warning',
+  blocked: 'danger',
+  completed: 'accent',
+  pending_validation: 'warning',
+  approved: 'success',
+  rejected: 'danger',
+};
+
+const MISSION_TONE: Record<MissionStatus, BadgeTone> = {
+  created: 'neutral',
+  assigned: 'info',
+  planned: 'info',
+  awaiting_start: 'neutral',
+  in_progress: 'accent',
+  submitted_for_verification: 'warning',
+  returned_for_correction: 'danger',
+  verified: 'info',
+  validated: 'success',
+  closed: 'success',
+};
+
+const REPORTS_PAGE_SIZE = 6;
+
 export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) => {
   const { user, userProfile } = useAuth();
   const { workers } = useMusalaWorkers(true);
@@ -55,6 +96,10 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
   const { notifications, markAsRead } = useMusalaNotifications(true);
 
   const [section, setSection] = useState<WorkerSection>('home');
+  const [taskFilter, setTaskFilter] = useState<'open' | 'all' | 'blocked' | 'approved'>('open');
+  const [blockingTaskId, setBlockingTaskId] = useState<string | null>(null);
+  const [blockerReason, setBlockerReason] = useState('');
+  const [reportsPage, setReportsPage] = useState(1);
 
   // Report submission form
   const [repMissionId, setRepMissionId] = useState('');
@@ -65,37 +110,83 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
   const [repIssues, setRepIssues] = useState('');
   const [repBeforeUrl, setRepBeforeUrl] = useState('');
   const [repAfterUrl, setRepAfterUrl] = useState('');
+  const [uploadingSlot, setUploadingSlot] = useState<'before' | 'after' | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  const myProfile = workers[0] || null;
+  const myProfile = workers.find((w) => w.userId === user?.uid) || workers[0] || null;
   const primaryTeam = teams.find((t) => t.id === myProfile?.teamId) || null;
   const currentMissions = assignments.filter((a) => !['validated', 'closed'].includes(a.status));
   const pastMissions = assignments.filter((a) => ['validated', 'closed'].includes(a.status));
+  const openTasks = tasks.filter((t) => t.status !== 'approved');
+  const unreadNotifs = notifications.filter((n) => !n.read);
 
-  const visibleReviews = reviews.filter((r) => r.moderationStatus !== 'hidden');
+  const visibleReviews = useMemo(
+    () => reviews.filter((r) => r.moderationStatus !== 'hidden'),
+    [reviews]
+  );
+
   const avgScore = useMemo(() => {
     if (!visibleReviews.length) return '—';
     const sum = visibleReviews.reduce((s, r) => s + (r.ratings?.overall || 0), 0);
     return (sum / visibleReviews.length).toFixed(1);
   }, [visibleReviews]);
 
+  const filteredTasks = useMemo(() => {
+    if (taskFilter === 'open') return openTasks;
+    if (taskFilter === 'blocked') return tasks.filter((t) => t.status === 'blocked');
+    if (taskFilter === 'approved') return tasks.filter((t) => t.status === 'approved');
+    return tasks;
+  }, [tasks, openTasks, taskFilter]);
+
+  const pagedReports = useMemo(() => {
+    const start = (reportsPage - 1) * REPORTS_PAGE_SIZE;
+    return reports.slice(start, start + REPORTS_PAGE_SIZE);
+  }, [reports, reportsPage]);
+
+  const handleUploadPhoto = async (slot: 'before' | 'after', e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingSlot(slot);
+    try {
+      const res = await uploadFileToSupabase(file, 'icdd-storage', 'worker-reports');
+      if (slot === 'before') setRepBeforeUrl(res.url);
+      else setRepAfterUrl(res.url);
+      onNotify(
+        res.source === 'supabase'
+          ? 'Photo téléversée avec succès.'
+          : 'Photo ajoutée (mode aperçu local).'
+      );
+    } catch {
+      onNotify('Erreur lors du téléversement de la photo.');
+    } finally {
+      setUploadingSlot(null);
+      e.target.value = '';
+    }
+  };
+
   const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !repText.trim()) return;
     const mission = assignments.find((a) => a.id === repMissionId);
+    const resolvedTeamLeadUid = mission?.teamLeadUid || primaryTeam?.leadUid;
+    setSubmitting(true);
     try {
       await saveReport({
         id: `rep_${Date.now()}`,
         projectId: mission?.projectId || 'general',
         projectName: mission?.projectName || 'Chantier ICDD',
-        missionId: mission?.id,
-        missionCode: mission?.missionCode,
+        ...(mission?.id ? { missionId: mission.id } : {}),
+        ...(mission?.missionCode ? { missionCode: mission.missionCode } : {}),
         workerId: myProfile?.id || userProfile?.workerId || user.uid,
         workerUid: user.uid,
         workerProfessionalId: myProfile?.professionalId || '',
         workerName: myProfile?.fullName || userProfile?.displayName || user.displayName || 'Travailleur',
+        ...(resolvedTeamLeadUid ? { teamLeadUid: resolvedTeamLeadUid } : {}),
         reportDate: new Date().toISOString().split('T')[0],
         text: repText.trim(),
-        hoursSpent: repHours ? Number(repHours) : undefined,
+        ...(repHours && Number.isFinite(Number(repHours)) && Number(repHours) >= 0
+          ? { hoursSpent: Number(repHours) }
+          : {}),
         materialsUsed: repMaterials.trim(),
         issuesReported: repIssues.trim(),
         beforeMediaUrls: repBeforeUrl.trim() ? [repBeforeUrl.trim()] : [],
@@ -109,147 +200,200 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
       setRepMaterials('');
       setRepBeforeUrl('');
       setRepAfterUrl('');
+      setRepHours('');
       onNotify('Rapport soumis pour vérification au chef d’équipe.');
     } catch (err) {
       console.error(err);
       onNotify('Erreur lors de la soumission du rapport.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const navItems: { id: WorkerSection; label: string; icon: React.ElementType }[] = [
-    { id: 'home', label: 'Accueil', icon: Home },
-    { id: 'team', label: 'Mon équipe', icon: Users },
-    { id: 'missions', label: `Mes missions (${currentMissions.length})`, icon: Compass },
-    { id: 'tasks', label: `Mes tâches (${tasks.length})`, icon: CheckSquare },
-    { id: 'skills', label: 'Mes compétences', icon: Award },
-    { id: 'reports', label: `Mes rapports (${reports.length})`, icon: FileText },
-    { id: 'reviews', label: `Mes évaluations (${visibleReviews.length})`, icon: Star },
-    { id: 'history', label: 'Mon historique', icon: History },
-  ];
-
   return (
     <div className="space-y-5 text-xs">
-      {/* Identity Card */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-slate-950/85 border border-white/15 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
+      {/* Identity Card (no financial/admin exposure) */}
+      <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/85 border border-white/12 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
           <img
-            src={myProfile?.photoUrl || user?.photoURL || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120'}
-            alt={myProfile?.fullName || 'Travailleur'}
-            className="w-12 h-12 rounded-2xl object-cover border border-sky-400/50"
+            src={
+              myProfile?.photoUrl ||
+              user?.photoURL ||
+              'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120'
+            }
+            alt={myProfile?.fullName || 'Profil travailleur'}
+            loading="lazy"
+            className="w-12 h-12 rounded-2xl object-cover border border-[#00D7FF]/45 shrink-0"
             referrerPolicy="no-referrer"
           />
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base font-black text-white">
+              <h2 className="text-base font-extrabold text-white truncate">
                 {myProfile?.fullName || userProfile?.displayName || user?.email}
               </h2>
               {myProfile?.professionalId && (
-                <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 font-black">
-                  {myProfile.professionalId}
-                </span>
+                <StatusBadge tone="accent" mono>{myProfile.professionalId}</StatusBadge>
+              )}
+              {myProfile?.availability && (
+                <StatusBadge tone={myProfile.availability === 'available' ? 'success' : 'warning'}>
+                  {myProfile.availability === 'available' ? 'Disponible' : myProfile.availability}
+                </StatusBadge>
               )}
             </div>
-            <p className="text-slate-400">
-              {myProfile?.functionTitle || 'Personnel ICDD'} • Équipe habituelle :{' '}
-              <strong className="text-white">{primaryTeam?.name || myProfile?.primaryTeamName || 'Non rattachée'}</strong>
+            <p className="text-slate-400 truncate mt-0.5">
+              {myProfile?.functionTitle || 'Personnel ICDD'} · Équipe habituelle :{' '}
+              <strong className="text-slate-100">
+                {primaryTeam?.name || myProfile?.primaryTeamName || 'Non rattachée'}
+              </strong>
             </p>
           </div>
         </div>
-        <div className="text-right">
-          <div className="text-[10px] uppercase text-slate-400 font-bold">Moyenne avis</div>
-          <div className="text-lg font-black text-amber-300">{avgScore} / 5 ★</div>
+        <div className="text-right shrink-0">
+          <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+            Moyenne avis
+          </div>
+          <div className="text-lg font-extrabold text-amber-300 tabular-nums">
+            {avgScore} / 5 ★
+          </div>
+          <div className="text-[10px] text-slate-400">{visibleReviews.length} évaluation(s)</div>
         </div>
       </div>
 
-      {/* Mobile-friendly 8-section nav */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-2 border-b border-white/10">
-        {navItems.map((it) => {
-          const Icon = it.icon;
-          const active = section === it.id;
-          return (
-            <button
-              key={it.id}
-              onClick={() => setSection(it.id)}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold whitespace-nowrap cursor-pointer ${
-                active
-                  ? 'bg-[#005EA6] text-white border border-sky-400/50'
-                  : 'bg-slate-900/80 text-slate-300 border border-white/10'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 text-sky-300" />
-              <span>{it.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* Accessible 8-section nav */}
+      <TabStrip
+        ariaLabel="Navigation espace travailleur"
+        activeId={section}
+        onSelect={(id) => setSection(id as WorkerSection)}
+        items={[
+          { id: 'home', label: 'Accueil', icon: Home, badge: unreadNotifs.length },
+          { id: 'missions', label: 'Mes missions', icon: Compass, badge: currentMissions.length },
+          { id: 'tasks', label: 'Mes tâches', icon: CheckSquare, badge: openTasks.length },
+          { id: 'reports', label: 'Mes rapports', icon: FileText, badge: reports.length },
+          { id: 'team', label: 'Mon équipe', icon: Users },
+          { id: 'skills', label: 'Compétences', icon: Award },
+          { id: 'reviews', label: 'Évaluations', icon: Star, badge: visibleReviews.length },
+          { id: 'history', label: 'Historique', icon: History },
+        ]}
+      />
 
       {/* A. ACCUEIL */}
       {section === 'home' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-2">
-            <h3 className="font-black text-white">Résumé d’activité</h3>
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <div className="p-3 rounded-xl bg-slate-900/70"><span className="text-slate-400 block text-[10px]">Missions actives</span><span className="text-xl font-black text-white">{currentMissions.length}</span></div>
-              <div className="p-3 rounded-xl bg-slate-900/70"><span className="text-slate-400 block text-[10px]">Tâches ouvertes</span><span className="text-xl font-black text-sky-300">{tasks.filter((t) => t.status !== 'approved').length}</span></div>
-              <div className="p-3 rounded-xl bg-slate-900/70"><span className="text-slate-400 block text-[10px]">Rapports soumis</span><span className="text-xl font-black text-white">{reports.length}</span></div>
-              <div className="p-3 rounded-xl bg-slate-900/70"><span className="text-slate-400 block text-[10px]">Missions terminées</span><span className="text-xl font-black text-emerald-300">{pastMissions.length}</span></div>
-            </div>
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <StatCard
+              label="Missions actives"
+              value={currentMissions.length}
+              icon={<Compass className="w-4 h-4 text-sky-400" />}
+              onClick={() => setSection('missions')}
+            />
+            <StatCard
+              label="Tâches ouvertes"
+              value={openTasks.length}
+              tone={openTasks.length > 0 ? 'info' : 'success'}
+              icon={<CheckSquare className="w-4 h-4 text-[#00D7FF]" />}
+              onClick={() => setSection('tasks')}
+            />
+            <StatCard
+              label="Rapports soumis"
+              value={reports.length}
+              icon={<FileText className="w-4 h-4 text-slate-300" />}
+              onClick={() => setSection('reports')}
+            />
+            <StatCard
+              label="Missions validées"
+              value={pastMissions.length}
+              tone="success"
+              icon={<CheckCircle2 className="w-4 h-4 text-emerald-400" />}
+              onClick={() => setSection('history')}
+            />
           </div>
 
-          <div className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-2">
-            <h3 className="font-black text-white flex items-center gap-2">
-              <Bell className="w-4 h-4 text-sky-300" /> Notifications ({notifications.filter((n) => !n.read).length} non lues)
-            </h3>
+          <SectionCard
+            title={`Notifications récentes (${unreadNotifs.length} non lue(s))`}
+            subtitle="Cliquez sur une notification pour la marquer comme lue"
+          >
             {notifications.length === 0 ? (
-              <p className="text-slate-400">Aucune notification pour le moment.</p>
+              <EmptyState
+                icon={<Bell className="w-5 h-5" />}
+                title="Aucune notification pour le moment"
+              />
             ) : (
-              notifications.slice(0, 5).map((n) => (
-                <div
-                  key={n.id}
-                  onClick={() => !n.read && markAsRead(n.id)}
-                  className={`p-2.5 rounded-xl border cursor-pointer ${
-                    n.read ? 'bg-slate-900/40 border-white/5 text-slate-400' : 'bg-sky-950/50 border-sky-400/30 text-white'
-                  }`}
-                >
-                  <div className="font-bold">{n.title}</div>
-                  <div className="text-[11px] opacity-90">{n.message}</div>
-                </div>
-              ))
+              <div className="space-y-2">
+                {notifications.slice(0, 6).map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => !n.read && markAsRead(n.id)}
+                    className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
+                      n.read
+                        ? 'bg-slate-950/40 border-white/[0.06] text-slate-400'
+                        : 'bg-sky-950/45 border-sky-400/35 text-white hover:bg-sky-950/65'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold">{n.title}</span>
+                      {!n.read && <StatusBadge tone="info">Nouveau</StatusBadge>}
+                    </div>
+                    <p className="text-[11px] opacity-90 mt-0.5">{n.message}</p>
+                  </button>
+                ))}
+              </div>
             )}
-          </div>
+          </SectionCard>
         </div>
       )}
 
       {/* B. MON ÉQUIPE */}
       {section === 'team' && (
-        <div className="p-5 rounded-2xl bg-slate-950/80 border border-white/15 space-y-4">
-          <h3 className="font-black text-white text-sm">Mon équipe habituelle (permanente)</h3>
-          {primaryTeam ? (
-            <div className="p-4 rounded-xl bg-slate-900/70 border border-white/10 space-y-1">
-              <div className="font-mono text-sky-300 font-bold">{primaryTeam.teamCode}</div>
-              <div className="text-base font-black text-white">{primaryTeam.name}</div>
-              <div className="text-slate-300">Spécialité : {primaryTeam.department}</div>
-              <div className="text-slate-400">Chef d’équipe : <strong className="text-white">{primaryTeam.leadName}</strong></div>
-            </div>
-          ) : (
-            <p className="text-slate-400">Aucune équipe habituelle rattachée pour l’instant.</p>
-          )}
-          <h4 className="font-black text-white pt-2">Mes affectations en équipes temporaires (modèle BOTH)</h4>
-          {currentMissions.filter((m) => m.temporaryTeamName).length === 0 ? (
-            <p className="text-slate-400">Aucune équipe temporaire en cours.</p>
-          ) : (
-            currentMissions
-              .filter((m) => m.temporaryTeamName)
-              .map((m) => (
-                <div key={m.id} className="p-3 rounded-xl bg-amber-950/25 border border-amber-400/30 flex justify-between">
-                  <div>
-                    <div className="font-bold text-amber-200">{m.temporaryTeamName}</div>
-                    <div className="text-slate-300 text-[11px]">Mission {m.missionCode} • {m.projectName}</div>
-                  </div>
-                  <span className="text-[11px] text-slate-300">Lead : {m.teamLeadName}</span>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <SectionCard title="Mon équipe habituelle" subtitle="Équipe permanente d’affectation">
+            {primaryTeam ? (
+              <div className="p-4 rounded-xl bg-slate-950/75 border border-white/10 space-y-2">
+                <StatusBadge tone="accent" mono>{primaryTeam.teamCode}</StatusBadge>
+                <div className="text-base font-extrabold text-white">{primaryTeam.name}</div>
+                <div className="text-slate-300">Spécialité : {primaryTeam.department || '—'}</div>
+                <div className="text-slate-400">
+                  Chef d’équipe : <strong className="text-white">{primaryTeam.leadName || '—'}</strong>
                 </div>
-              ))
-          )}
+              </div>
+            ) : (
+              <EmptyState
+                icon={<Users className="w-5 h-5" />}
+                title="Aucune équipe habituelle rattachée"
+              />
+            )}
+          </SectionCard>
+
+          <SectionCard
+            title="Équipes temporaires actives"
+            subtitle="Affectations ponctuelles par chantier (modèle BOTH)"
+          >
+            {currentMissions.filter((m) => m.temporaryTeamName).length === 0 ? (
+              <EmptyState
+                icon={<Users className="w-5 h-5" />}
+                title="Aucune équipe temporaire en cours"
+              />
+            ) : (
+              <div className="space-y-2.5">
+                {currentMissions
+                  .filter((m) => m.temporaryTeamName)
+                  .map((m) => (
+                    <div
+                      key={m.id}
+                      className="p-3.5 rounded-xl bg-amber-950/20 border border-amber-400/30 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <div className="font-bold text-amber-200">{m.temporaryTeamName}</div>
+                        <div className="text-slate-300 text-[11px]">
+                          Mission {m.missionCode} · {m.projectName}
+                        </div>
+                      </div>
+                      <StatusBadge tone="warning">Lead : {m.teamLeadName || '—'}</StatusBadge>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </SectionCard>
         </div>
       )}
 
@@ -257,36 +401,53 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
       {section === 'missions' && (
         <div className="space-y-3">
           {currentMissions.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-slate-400">
-              Aucune mission active.
-            </div>
+            <EmptyState
+              icon={<Compass className="w-5 h-5" />}
+              title="Aucune mission active"
+              description="Vos prochaines missions terrain apparaîtront ici dès attribution."
+            />
           ) : (
             currentMissions.map((m) => (
-              <div key={m.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-2">
+              <div key={m.id} className="p-4 sm:p-5 rounded-2xl bg-slate-900/85 border border-white/12 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className="font-mono text-sky-300 font-black mr-2">{m.missionCode}</span>
-                    <span className="font-bold text-white text-sm">{m.title}</span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <StatusBadge tone="accent" mono>{m.missionCode}</StatusBadge>
+                    <h3 className="font-bold text-white text-sm">{m.title}</h3>
                   </div>
-                  <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-bold uppercase">{MISSION_STATUS_LABELS[m.status]}</span>
+                  <StatusBadge tone={MISSION_TONE[m.status] || 'neutral'}>
+                    {MISSION_STATUS_LABELS[m.status]}
+                  </StatusBadge>
                 </div>
-                <p className="text-slate-300">{m.instructions || m.description}</p>
-                <div className="text-[11px] text-slate-400">
-                  Projet : {m.projectName} • Début : {m.startDate} • Date limite : {m.dueDate} • Responsable : {m.teamLeadName || m.assignedByName}
+                <p className="text-slate-200 leading-relaxed bg-slate-950/60 p-3 rounded-xl border border-white/[0.06]">
+                  {m.instructions || m.description || 'Aucune instruction spécifique.'}
+                </p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                  <span>Projet : <strong className="text-slate-200">{m.projectName}</strong></span>
+                  <span>Début : {m.startDate || '—'}</span>
+                  <span>Échéance : <strong className="text-white">{m.dueDate || '—'}</strong></span>
+                  <span>Responsable : {m.teamLeadName || m.assignedByName || '—'}</span>
                 </div>
-                <div className="flex gap-2 pt-2 border-t border-white/10">
-                  {m.status === 'assigned' && (
+                <div className="flex flex-wrap gap-2 pt-2.5 border-t border-white/[0.08]">
+                  {(m.status === 'assigned' || m.status === 'planned' || m.status === 'returned_for_correction') && (
                     <button
-                      onClick={() => updateAssignmentStatus(m.id, 'in_progress').then(() => onNotify('Mission démarrée.'))}
-                      className="px-3 py-1.5 rounded-lg bg-[#005EA6] text-white font-bold flex items-center gap-1 cursor-pointer"
+                      type="button"
+                      onClick={() =>
+                        updateAssignmentStatus(m.id, 'in_progress').then(() => onNotify('Mission démarrée.'))
+                      }
+                      className="px-3.5 py-1.5 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5" /> Démarrer
                     </button>
                   )}
                   {m.status === 'in_progress' && (
                     <button
-                      onClick={() => updateAssignmentStatus(m.id, 'submitted_for_verification').then(() => onNotify('Mission soumise pour vérification.'))}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold flex items-center gap-1 cursor-pointer"
+                      type="button"
+                      onClick={() =>
+                        updateAssignmentStatus(m.id, 'submitted_for_verification').then(() =>
+                          onNotify('Mission soumise pour vérification au chef d’équipe.')
+                        )
+                      }
+                      className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" /> Soumettre pour vérification
                     </button>
@@ -298,46 +459,132 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
         </div>
       )}
 
-      {/* D. MES TÂCHES (no self-approval) */}
+      {/* D. MES TÂCHES (strict: no self-approval) */}
       {section === 'tasks' && (
-        <div className="space-y-2.5">
-          {tasks.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-slate-400">
-              Aucune tâche assignée.
-            </div>
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: 'open', label: `Ouvertes (${openTasks.length})` },
+                { id: 'blocked', label: `Bloquées (${tasks.filter((t) => t.status === 'blocked').length})` },
+                { id: 'approved', label: `Validées (${tasks.filter((t) => t.status === 'approved').length})` },
+                { id: 'all', label: `Toutes (${tasks.length})` },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setTaskFilter(f.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition ${
+                  taskFilter === f.id
+                    ? 'bg-[#005EA6] text-white border border-sky-400/50'
+                    : 'bg-slate-900 text-slate-300 border border-white/10 hover:bg-slate-800'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredTasks.length === 0 ? (
+            <EmptyState
+              icon={<CheckSquare className="w-5 h-5" />}
+              title="Aucune tâche dans ce filtre"
+            />
           ) : (
-            tasks.map((t) => (
-              <div key={t.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-white">{t.title}</span>
-                    <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 text-[10px] font-bold uppercase">
-                      {TASK_STATUS_LABELS[t.status]}
-                    </span>
-                  </div>
-                  <div className="text-slate-400 text-[11px]">Priorité : {t.priority} • Échéance : {t.dueDate}</div>
-                </div>
-                {t.status !== 'approved' && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {t.status !== 'in_progress' && (
-                      <button
-                        onClick={() => updateTaskStatus(t.id, 'in_progress').then(() => onNotify('Tâche en cours.'))}
-                        className="px-2.5 py-1 rounded-lg bg-[#005EA6] text-white font-bold cursor-pointer"
-                      >
-                        Commencer
-                      </button>
+            filteredTasks.map((t) => (
+              <div key={t.id} className="p-4 rounded-2xl bg-slate-900/85 border border-white/12 space-y-2.5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-white text-sm">{t.title}</span>
+                      <StatusBadge tone={TASK_TONE[t.status] || 'neutral'}>
+                        {TASK_STATUS_LABELS[t.status]}
+                      </StatusBadge>
+                    </div>
+                    {(t.instructions || t.description) && (
+                      <p className="text-slate-300 text-[11px]">{t.instructions || t.description}</p>
                     )}
+                    <div className="text-slate-400 text-[11px]">
+                      Priorité : <strong className="text-slate-200">{t.priority}</strong> · Échéance : {t.dueDate || '—'}
+                    </div>
+                    {t.blockerReason && (
+                      <p className="text-rose-300 text-[11px] flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Blocage : {t.blockerReason}
+                      </p>
+                    )}
+                  </div>
+
+                  {t.status !== 'approved' && (
+                    <div className="flex flex-wrap gap-1.5 shrink-0">
+                      {t.status !== 'in_progress' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTaskStatus(t.id, 'in_progress').then(() => onNotify('Tâche en cours.'))
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] text-white font-semibold cursor-pointer"
+                        >
+                          Commencer
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBlockingTaskId(t.id);
+                          setBlockerReason(t.blockerReason || '');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <AlertCircle className="w-3 h-3" /> Bloquer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateTaskStatus(t.id, 'pending_validation').then(() =>
+                            onNotify('Tâche déclarée terminée (en attente de validation).')
+                          )
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
+                      >
+                        Terminer
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {blockingTaskId === t.id && (
+                  <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-white/[0.08]">
+                    <input
+                      autoFocus
+                      aria-label="Motif du blocage"
+                      placeholder="Expliquez la difficulté rencontrée sur le terrain *"
+                      value={blockerReason}
+                      onChange={(e) => setBlockerReason(e.target.value)}
+                      className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-rose-500/40 text-white"
+                    />
                     <button
-                      onClick={() => updateTaskStatus(t.id, 'blocked', 'Blocage signalé sur le terrain').then(() => onNotify('Blocage signalé au chef d’équipe.'))}
-                      className="px-2.5 py-1 rounded-lg bg-rose-600/80 text-white font-bold flex items-center gap-1 cursor-pointer"
+                      type="button"
+                      onClick={async () => {
+                        await updateTaskStatus(
+                          t.id,
+                          'blocked',
+                          blockerReason.trim() || 'Blocage signalé sur le terrain'
+                        );
+                        setBlockingTaskId(null);
+                        setBlockerReason('');
+                        onNotify('Blocage signalé au chef d’équipe.');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-semibold cursor-pointer"
                     >
-                      <AlertCircle className="w-3 h-3" /> Bloquer
+                      Confirmer
                     </button>
                     <button
-                      onClick={() => updateTaskStatus(t.id, 'pending_validation').then(() => onNotify('Tâche déclarée terminée (en attente de validation).'))}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                      type="button"
+                      onClick={() => setBlockingTaskId(null)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 cursor-pointer"
                     >
-                      Terminer
+                      Annuler
                     </button>
                   </div>
                 )}
@@ -349,94 +596,266 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
 
       {/* E. MES COMPÉTENCES */}
       {section === 'skills' && (
-        <div className="p-5 rounded-2xl bg-slate-950/80 border border-white/15 space-y-4">
-          <div>
-            <h3 className="font-black text-white mb-2">Compétences déclarées</h3>
-            <div className="flex flex-wrap gap-2">
-              {(myProfile?.skills || []).length === 0 ? (
-                <span className="text-slate-400">Aucune compétence renseignée.</span>
-              ) : (
-                myProfile!.skills.map((sk) => (
-                  <span key={sk} className="px-3 py-1 rounded-lg bg-slate-900 border border-white/15 text-slate-200 font-bold">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <SectionCard title="Compétences déclarées">
+            {(myProfile?.skills || []).length === 0 ? (
+              <p className="text-slate-400">Aucune compétence renseignée.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {myProfile!.skills.map((sk) => (
+                  <StatusBadge key={sk} tone="neutral" className="px-2.5 py-1 text-xs">
                     {sk}
-                  </span>
-                ))
-              )}
-            </div>
-          </div>
-          <div>
-            <h3 className="font-black text-emerald-300 mb-2">Compétences vérifiées par ICDD</h3>
-            <div className="flex flex-wrap gap-2">
-              {(myProfile?.verifiedSkills || []).length === 0 ? (
-                <span className="text-slate-400">En attente de vérification par un responsable.</span>
-              ) : (
-                myProfile!.verifiedSkills!.map((sk) => (
-                  <span key={sk} className="px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold">
+                  </StatusBadge>
+                ))}
+              </div>
+            )}
+          </SectionCard>
+
+          <SectionCard title="Compétences vérifiées par ICDD">
+            {(myProfile?.verifiedSkills || []).length === 0 ? (
+              <p className="text-slate-400">En attente de vérification par un responsable.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {myProfile!.verifiedSkills!.map((sk) => (
+                  <StatusBadge key={sk} tone="success" className="px-2.5 py-1 text-xs">
                     ✓ {sk}
-                  </span>
-                ))
-              )}
-            </div>
-          </div>
+                  </StatusBadge>
+                ))}
+              </div>
+            )}
+          </SectionCard>
         </div>
       )}
 
       {/* F. MES RAPPORTS */}
       {section === 'reports' && (
         <div className="space-y-4">
-          <form onSubmit={handleSubmitReport} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-3">
-            <h3 className="font-black text-white">Soumettre un rapport d’activité</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <select value={repMissionId} onChange={(e) => setRepMissionId(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white">
-                <option value="">-- Mission concernée --</option>
-                {assignments.map((a) => <option key={a.id} value={a.id}>{a.missionCode} • {a.title}</option>)}
-              </select>
-              <input type="number" min={0} max={100} value={repProgress} onChange={(e) => setRepProgress(Number(e.target.value))} placeholder="Avancement %" className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-              <input type="number" min={0} step="0.5" value={repHours} onChange={(e) => setRepHours(e.target.value)} placeholder="Temps consacré (h)" className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            </div>
-            <textarea required rows={3} value={repText} onChange={(e) => setRepText(e.target.value)} placeholder="Tâches réalisées & observations *" className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input value={repMaterials} onChange={(e) => setRepMaterials(e.target.value)} placeholder="Matériaux utilisés (optionnel)" className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-              <input value={repIssues} onChange={(e) => setRepIssues(e.target.value)} placeholder="Difficultés rencontrées (optionnel)" className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-              <input type="url" value={repBeforeUrl} onChange={(e) => setRepBeforeUrl(e.target.value)} placeholder="URL photo avant travaux" className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-              <input type="url" value={repAfterUrl} onChange={(e) => setRepAfterUrl(e.target.value)} placeholder="URL photo après travaux" className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            </div>
-            <button type="submit" className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-extrabold flex items-center gap-1.5 cursor-pointer">
-              <Send className="w-3.5 h-3.5" /> Soumettre le rapport
-            </button>
-          </form>
-
-          <div className="space-y-2">
-            {reports.map((r) => (
-              <div key={r.id} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-1">
-                <div className="flex justify-between">
-                  <span className="font-bold text-white">{r.projectName || r.projectId} • {r.progressPercentage}%</span>
-                  <span className="text-[10px] font-bold uppercase text-sky-300">{REPORT_STATUS_LABELS[r.status]}</span>
+          <SectionCard
+            title="Soumettre un rapport d’activité"
+            subtitle="Envoyé à votre chef d’équipe pour vérification avant validation technique"
+          >
+            <form onSubmit={handleSubmitReport} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <select
+                  aria-label="Mission concernée"
+                  value={repMissionId}
+                  onChange={(e) => setRepMissionId(e.target.value)}
+                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                >
+                  <option value="">-- Mission concernée --</option>
+                  {assignments.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.missionCode} · {a.title}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-white/12">
+                  <span className="text-slate-400 shrink-0">Progrès :</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    aria-label="Pourcentage d’avancement"
+                    value={repProgress}
+                    onChange={(e) => setRepProgress(Number(e.target.value))}
+                    className="flex-1"
+                  />
+                  <span className="font-mono font-bold text-[#00D7FF] w-10 text-right">{repProgress}%</span>
                 </div>
-                <p className="text-slate-300">{r.text}</p>
-                {r.verificationNotes && <p className="text-amber-300 text-[11px]">Note Team Lead : {r.verificationNotes}</p>}
-                {r.validationNotes && <p className="text-emerald-300 text-[11px]">Note PM : {r.validationNotes}</p>}
+                <input
+                  type="number"
+                  min={0}
+                  step="0.5"
+                  aria-label="Heures consacrées"
+                  value={repHours}
+                  onChange={(e) => setRepHours(e.target.value)}
+                  placeholder="Temps consacré (heures)"
+                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                />
               </div>
-            ))}
-          </div>
+              <textarea
+                required
+                rows={3}
+                value={repText}
+                onChange={(e) => setRepText(e.target.value)}
+                placeholder="Décrivez les tâches réalisées et observations terrain... *"
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  value={repMaterials}
+                  onChange={(e) => setRepMaterials(e.target.value)}
+                  placeholder="Matériaux utilisés (optionnel)"
+                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                />
+                <input
+                  value={repIssues}
+                  onChange={(e) => setRepIssues(e.target.value)}
+                  placeholder="Difficultés rencontrées (optionnel)"
+                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="url"
+                    value={repBeforeUrl}
+                    onChange={(e) => setRepBeforeUrl(e.target.value)}
+                    placeholder="Photo avant travaux (URL)"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  />
+                  <label className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/12 text-white inline-flex items-center cursor-pointer shrink-0">
+                    {uploadingSlot === 'before' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      aria-label="Téléverser photo avant"
+                      onChange={(e) => handleUploadPhoto('before', e)}
+                    />
+                  </label>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="url"
+                    value={repAfterUrl}
+                    onChange={(e) => setRepAfterUrl(e.target.value)}
+                    placeholder="Photo après travaux (URL)"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  />
+                  <label className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/12 text-white inline-flex items-center cursor-pointer shrink-0">
+                    {uploadingSlot === 'after' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      aria-label="Téléverser photo après"
+                      onChange={(e) => handleUploadPhoto('after', e)}
+                    />
+                  </label>
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                Soumettre le rapport
+              </button>
+            </form>
+          </SectionCard>
+
+          <SectionCard title={`Historique de mes rapports (${reports.length})`}>
+            {reports.length === 0 ? (
+              <EmptyState icon={<FileText className="w-5 h-5" />} title="Aucun rapport soumis" />
+            ) : (
+              <div className="space-y-2.5">
+                {pagedReports.map((r) => (
+                  <div
+                    key={r.id}
+                    className="p-3.5 rounded-xl bg-slate-950/75 border border-white/[0.08] space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-white">
+                        {r.projectName || r.projectId} · <span className="text-slate-400 font-normal">{r.reportDate || '—'}</span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <StatusBadge tone="accent" mono>{r.progressPercentage}%</StatusBadge>
+                        <StatusBadge
+                          tone={
+                            r.status === 'approved'
+                              ? 'success'
+                              : r.status === 'verified'
+                              ? 'info'
+                              : r.status === 'returned_for_correction' || r.status === 'rejected'
+                              ? 'danger'
+                              : 'warning'
+                          }
+                        >
+                          {REPORT_STATUS_LABELS[r.status]}
+                        </StatusBadge>
+                      </div>
+                    </div>
+                    <p className="text-slate-300 leading-relaxed">{r.text}</p>
+                    {r.issuesReported && (
+                      <p className="text-rose-300 text-[11px]">Difficulté : {r.issuesReported}</p>
+                    )}
+                    {r.mediaUrls && r.mediaUrls.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {r.mediaUrls.map((u, idx) => (
+                          <img
+                            key={`${u}-${idx}`}
+                            src={u}
+                            alt={`Photo rapport ${idx + 1}`}
+                            loading="lazy"
+                            className="w-16 h-12 rounded-lg object-cover border border-white/15"
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {r.verificationNotes && (
+                      <p className="text-amber-300 text-[11px]">Note Team Lead : {r.verificationNotes}</p>
+                    )}
+                    {r.validationNotes && (
+                      <p className="text-emerald-300 text-[11px]">Note PM : {r.validationNotes}</p>
+                    )}
+                  </div>
+                ))}
+                <PaginationBar
+                  page={reportsPage}
+                  pageSize={REPORTS_PAGE_SIZE}
+                  totalItems={reports.length}
+                  onPageChange={setReportsPage}
+                  label="rapports"
+                />
+              </div>
+            )}
+          </SectionCard>
         </div>
       )}
 
-      {/* G. MES ÉVALUATIONS */}
+      {/* G. MES ÉVALUATIONS (AFTER_MISSION) */}
       {section === 'reviews' && (
         <div className="space-y-3">
           {visibleReviews.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-slate-400">
-              Aucune évaluation client ou interne enregistrée.
-            </div>
+            <EmptyState
+              icon={<Star className="w-5 h-5" />}
+              title="Aucune évaluation enregistrée"
+              description="Les évaluations clients et internes sont publiées après validation de chaque mission (modèle AFTER_MISSION)."
+            />
           ) : (
             visibleReviews.map((rev) => (
-              <div key={rev.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="font-mono text-sky-300 font-bold">{rev.missionCode} • {rev.reviewType === 'client' ? 'Avis client' : 'Interne'}</span>
-                  <span className="text-amber-300 font-black">{rev.ratings.overall}/5 ★</span>
+              <div key={rev.id} className="p-4 rounded-2xl bg-slate-900/85 border border-white/12 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <StatusBadge tone="accent" mono>{rev.missionCode}</StatusBadge>
+                    <StatusBadge tone={rev.reviewType === 'client' ? 'success' : 'info'}>
+                      {rev.reviewType === 'client' ? 'Avis client' : 'Évaluation interne'}
+                    </StatusBadge>
+                  </div>
+                  <span className="text-amber-300 font-extrabold text-sm tabular-nums">
+                    {rev.ratings.overall}/5 ★
+                  </span>
                 </div>
-                {rev.comment && <p className="text-slate-200 italic">“{rev.comment}”</p>}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  <HorizontalBarRow label="Qualité" value={rev.ratings.quality} max={5} valueSuffix="/5" colorClass="bg-emerald-400" />
+                  <HorizontalBarRow label="Professionnalisme" value={rev.ratings.professionalism} max={5} valueSuffix="/5" colorClass="bg-sky-400" />
+                  <HorizontalBarRow label="Ponctualité" value={rev.ratings.punctuality} max={5} valueSuffix="/5" colorClass="bg-amber-400" />
+                  <HorizontalBarRow label="Communication" value={rev.ratings.communication} max={5} valueSuffix="/5" colorClass="bg-indigo-400" />
+                  <HorizontalBarRow label="Conformité" value={rev.ratings.compliance} max={5} valueSuffix="/5" colorClass="bg-[#00D7FF]" />
+                </div>
+                {rev.comment && (
+                  <p className="text-slate-200 italic border-l-2 border-amber-400/50 pl-3">
+                    “{rev.comment}”
+                  </p>
+                )}
               </div>
             ))
           )}
@@ -445,29 +864,51 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
 
       {/* H. MON HISTORIQUE */}
       {section === 'history' && (
-        <div className="space-y-4">
-          <div className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-2">
-            <h3 className="font-black text-white">Anciennes missions validées ({pastMissions.length})</h3>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <SectionCard title={`Missions validées (${pastMissions.length})`}>
             {pastMissions.length === 0 ? (
               <p className="text-slate-400">Aucune mission clôturée pour le moment.</p>
             ) : (
-              pastMissions.map((m) => (
-                <div key={m.id} className="p-2.5 rounded-lg bg-slate-900/70 flex justify-between">
-                  <span className="text-white font-semibold">{m.missionCode} • {m.title} ({m.projectName})</span>
-                  <span className="text-emerald-300 text-[10px] font-bold uppercase">{MISSION_STATUS_LABELS[m.status]}</span>
-                </div>
-              ))
-            )}
-          </div>
-          <div className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-2">
-            <h3 className="font-black text-white">Historique des équipes ({myProfile?.teamHistory?.length || 0})</h3>
-            {(myProfile?.teamHistory || []).map((h, i) => (
-              <div key={`${h.teamId}-${i}`} className="p-2.5 rounded-lg bg-slate-900/70 flex justify-between">
-                <span className="text-white">{h.teamCode} • {h.teamName} ({h.type === 'permanent' ? 'habituelle' : 'temporaire'})</span>
-                <span className="text-slate-400">{h.startDate}</span>
+              <div className="space-y-2">
+                {pastMissions.map((m) => (
+                  <div
+                    key={m.id}
+                    className="p-3 rounded-xl bg-slate-950/70 border border-white/[0.06] flex items-center justify-between gap-2"
+                  >
+                    <span className="text-white font-semibold truncate">
+                      <span className="font-mono text-sky-300 mr-1.5">{m.missionCode}</span>
+                      {m.title}
+                    </span>
+                    <StatusBadge tone="success">{MISSION_STATUS_LABELS[m.status]}</StatusBadge>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+          </SectionCard>
+
+          <SectionCard title={`Historique des équipes (${myProfile?.teamHistory?.length || 0})`}>
+            {(myProfile?.teamHistory || []).length === 0 ? (
+              <p className="text-slate-400">Aucun historique d’équipe enregistré.</p>
+            ) : (
+              <div className="space-y-2">
+                {myProfile!.teamHistory!.map((h, i) => (
+                  <div
+                    key={`${h.teamId}-${i}`}
+                    className="p-3 rounded-xl bg-slate-950/70 border border-white/[0.06] flex items-center justify-between gap-2"
+                  >
+                    <span className="text-white truncate">
+                      <span className="font-mono text-sky-300 mr-1.5">{h.teamCode}</span>
+                      {h.teamName}{' '}
+                      <span className="text-slate-400">
+                        ({h.type === 'permanent' ? 'habituelle' : 'temporaire'})
+                      </span>
+                    </span>
+                    <span className="text-slate-400 font-mono text-[11px] shrink-0">{h.startDate}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </SectionCard>
         </div>
       )}
     </div>

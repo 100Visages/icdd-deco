@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ClientQuote, QuoteLineItem, QuoteStatus } from '../../types';
 import { ConfirmModal } from '../shared/ConfirmModal';
+import { EmptyState, PaginationBar } from '../shared/ui';
 import { exportRowsToCsv, formatFirestoreDate } from '../../utils/csvExport';
 
 interface AdminQuotesTabProps {
@@ -67,6 +68,8 @@ export const AdminQuotesTab: React.FC<AdminQuotesTabProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'active' | 'all' | QuoteStatus>('active');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 10;
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [previewQuote, setPreviewQuote] = useState<ClientQuote | null>(null);
@@ -111,6 +114,13 @@ export const AdminQuotesTab: React.FC<AdminQuotesTabProps> = ({
       );
     });
   }, [quotes, search, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedQuotes = useMemo(
+    () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filtered, safePage]
+  );
 
   const subtotal = useMemo(
     () => lineItems.reduce((sum, li) => sum + (Number(li.quantity) || 0) * (Number(li.unitPrice) || 0), 0),
@@ -213,7 +223,7 @@ export const AdminQuotesTab: React.FC<AdminQuotesTabProps> = ({
         selectedOffer: selectedOffer.trim(),
         roomType: roomType.trim(),
         wallArea: Math.max(1, Number(wallArea) || 1),
-        validUntil: validUntil || undefined,
+        ...(validUntil.trim() ? { validUntil: validUntil.trim() } : {}),
         status,
         archived: status === 'archived',
         clientMessage: clientMessage.trim(),
@@ -314,12 +324,14 @@ export const AdminQuotesTab: React.FC<AdminQuotesTabProps> = ({
           Chargement des devis...
         </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-10 text-center text-slate-400 text-sm">
-          Aucun devis trouvé.
-        </div>
+        <EmptyState
+          title="Aucun devis trouvé"
+          description="Modifiez votre recherche ou créez un nouveau devis client."
+        />
       ) : (
-        <div className="grid grid-cols-1 gap-3">
-          {filtered.map((q) => {
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3">
+          {pagedQuotes.map((q) => {
             const st = QUOTE_STATUS_LABELS[q.status] || QUOTE_STATUS_LABELS.pending;
             const amount = q.totalAmount ?? q.estimatedBudgetMax ?? 0;
             return (
@@ -466,6 +478,14 @@ export const AdminQuotesTab: React.FC<AdminQuotesTabProps> = ({
               </div>
             );
           })}
+          </div>
+          <PaginationBar
+            page={safePage}
+            pageSize={PAGE_SIZE}
+            totalItems={filtered.length}
+            onPageChange={setPage}
+            label="devis"
+          />
         </div>
       )}
 

@@ -7,6 +7,7 @@ interface AdminSettingsTabProps {
   settings: MusalaSettings;
   loading: boolean;
   rulesError: string | null;
+  isPrimaryOwner?: boolean;
   onSave: (next: MusalaSettings) => Promise<void>;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
@@ -17,6 +18,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
   settings,
   loading,
   rulesError,
+  isPrimaryOwner = true,
   onSave,
   onNotify,
 }) => {
@@ -28,6 +30,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
   }, [settings]);
 
   const toggleDay = (day: MusalaSettings['constatDays'][number]) => {
+    if (!isPrimaryOwner) return;
     setForm((prev) => {
       const exists = prev.constatDays.includes(day);
       const next = exists ? prev.constatDays.filter((d) => d !== day) : [...prev.constatDays, day];
@@ -45,6 +48,14 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
 
   return (
     <div className="space-y-5 max-w-3xl">
+      {!isPrimaryOwner && (
+        <div className="rounded-2xl bg-sky-500/10 border border-sky-500/30 p-4 flex items-start gap-2.5 text-xs text-sky-100">
+          <AlertTriangle className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+          <span>
+            <strong>Lecture seule :</strong> seuls les appels du <strong>propriétaire principal</strong> sont autorisés côté serveur (<code>firestore.rules</code>) à modifier les paramètres organisationnels critiques.
+          </span>
+        </div>
+      )}
       {rulesError && (
         <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 p-4 flex items-start gap-2.5 text-xs text-rose-200">
           <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
@@ -205,11 +216,19 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
           </label>
         </div>
 
-        <div className="pt-4 border-t border-white/10 flex justify-end">
+        <div className="pt-4 border-t border-white/10 flex items-center justify-between gap-3">
+          {!isPrimaryOwner ? (
+            <p className="text-[11px] text-amber-300/90">
+              Modification réservée au propriétaire principal (mode lecture seule).
+            </p>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
+            disabled={!isPrimaryOwner}
             onClick={() => setConfirmOpen(true)}
-            className="px-5 py-2.5 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-semibold inline-flex items-center gap-2"
+            className="px-5 py-2.5 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-2 transition"
           >
             <Save className="w-4 h-4" />
             Enregistrer les paramètres

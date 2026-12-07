@@ -27,6 +27,7 @@ import {
   PublishedClientMessage,
 } from '../../types/musala';
 import {
+  allocateNextOrderCode,
   useMusalaAssignments,
   useMusalaOrders,
   useMusalaProjects,
@@ -38,6 +39,7 @@ import {
   getNextConstatDates,
   ORDER_STATUS_LABELS,
 } from '../../utils/musalaHelpers';
+import { AlertBanner, StatusBadge } from '../shared/ui';
 
 interface CustomerManagerWorkspaceProps {
   onNotify: (msg: string) => void;
@@ -107,7 +109,12 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
     e.preventDefault();
     if (!user || !clientName.trim() || !clientPhone.trim()) return;
     try {
-      const code = generateOrderCode(orders.length);
+      let code: string;
+      try {
+        code = await allocateNextOrderCode();
+      } catch {
+        code = generateOrderCode(orders.length);
+      }
       const newOrder: MusalaOrder = {
         id: `ord_${Date.now()}`,
         orderCode: code,
@@ -122,7 +129,9 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
         receivedDate: new Date().toISOString().split('T')[0],
         ownerUid: user.uid,
         ownerName: userProfile?.displayName || user.displayName || user.email || 'Responsable Client',
-        estimatedAmount: canFinancials && estimatedAmount ? Number(estimatedAmount) : undefined,
+        ...(canFinancials && estimatedAmount && Number.isFinite(Number(estimatedAmount))
+          ? { estimatedAmount: Number(estimatedAmount) }
+          : {}),
         currency: 'USD',
         status: 'new_request',
         constatAppointments: [],
@@ -175,9 +184,13 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
       date: constatDate,
       dayLabel,
       timeSlot: constatTime,
-      workerId: worker?.id,
-      workerProfessionalId: worker?.professionalId,
-      workerName: worker?.fullName,
+      ...(worker
+        ? {
+            workerId: worker.id,
+            workerProfessionalId: worker.professionalId,
+            workerName: worker.fullName,
+          }
+        : {}),
       status: 'confirmed',
       notes: constatNotes.trim(),
       updatedAt: new Date().toISOString(),
@@ -204,9 +217,10 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
     try {
       const issuer = userProfile?.displayName || user?.displayName || 'ICDD';
       const { token } = await issueClientAccessToken(order, validityDays, issuer);
-      const url = `${window.location.origin}/musala/client?order=${encodeURIComponent(order.orderCode)}&token=${encodeURIComponent(token)}`;
+      // Do NOT embed plaintext secret token in URL query string (prevents browser history/log leakage)
+      const url = `${window.location.origin}/musala/client?order=${encodeURIComponent(order.orderCode)}`;
       setIssuedTokenBanner({ orderCode: order.orderCode, token, url });
-      onNotify(`Nouvel accès secret généré pour ${order.orderCode}. Copiez-le maintenant.`);
+      onNotify(`Nouvel accès secret généré pour ${order.orderCode}. Transmettez le lien et le code séparément.`);
     } catch (err) {
       console.error(err);
       onNotify("Erreur lors de la génération de l'accès client.");
@@ -374,6 +388,13 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
 
   return (
     <div className="space-y-6">
+      <AlertBanner
+        tone="info"
+        title="Séparation des rôles : Commercial (vous) vs Opérations (Project Manager)"
+        action={<StatusBadge tone="accent">Constats : Mar · Jeu · Sam</StatusBadge>}
+      >
+        Votre périmètre couvre l’accueil client, les constats terrain, le suivi financier, les codes d’accès secrets et la publication sur le portail client. La création de projets, la gestion des équipes/missions et la validation technique relèvent exclusivement du <strong>Project Manager</strong>.
+      </AlertBanner>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-black text-white flex items-center gap-2">

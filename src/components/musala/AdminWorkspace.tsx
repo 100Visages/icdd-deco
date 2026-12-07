@@ -34,6 +34,8 @@ import {
   DEFAULT_ROLE_PERMISSIONS,
   ROLE_LABELS,
 } from '../../utils/musalaHelpers';
+import { formatFirestoreDate } from '../../utils/csvExport';
+import { EmptyState, PaginationBar, SearchFilterBar, StatusBadge } from '../shared/ui';
 
 interface AdminWorkspaceProps {
   onNotify: (msg: string) => void;
@@ -53,8 +55,29 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
 
   const [tab, setTab] = useState<'overview' | 'users' | 'permissions' | 'reviews' | 'logs'>('overview');
   const [search, setSearch] = useState('');
+  const [logSearch, setLogSearch] = useState('');
+  const [logPage, setLogPage] = useState(1);
+  const LOG_PAGE_SIZE = 12;
   const [selectedUserUid, setSelectedUserUid] = useState<string>('');
   const [savingUid, setSavingUid] = useState<string | null>(null);
+
+  const filteredLogs = useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
+    if (!q) return logs;
+    return logs.filter(
+      (l) =>
+        (l.action || '').toLowerCase().includes(q) ||
+        (l.actorName || '').toLowerCase().includes(q) ||
+        (l.resourceType || '').toLowerCase().includes(q) ||
+        (l.details || '').toLowerCase().includes(q)
+    );
+  }, [logs, logSearch]);
+
+  const safeLogPage = Math.min(logPage, Math.max(1, Math.ceil(filteredLogs.length / LOG_PAGE_SIZE)));
+  const pagedLogs = useMemo(
+    () => filteredLogs.slice((safeLogPage - 1) * LOG_PAGE_SIZE, safeLogPage * LOG_PAGE_SIZE),
+    [filteredLogs, safeLogPage]
+  );
 
   // Calculated real metrics (never artificial counters)
   const metrics = useMemo(() => {
@@ -506,32 +529,62 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
         </div>
       )}
 
-      {/* IMMUTABLE ACTIVITY LOGS */}
+      {/* IMMUTABLE ACTIVITY LOGS (SEARCHABLE & PAGINATED) */}
       {tab === 'logs' && (
         <div className="space-y-4">
-          <h2 className="text-base font-black text-white">Journal d’activité immuable (100 dernières actions)</h2>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <h2 className="text-base font-black text-white">
+              Journal d’activité immuable ({filteredLogs.length} / {logs.length} dernières actions)
+            </h2>
+            <StatusBadge tone="info" mono>limit(100) · lecture seule</StatusBadge>
+          </div>
+          <SearchFilterBar
+            value={logSearch}
+            onChange={(v) => {
+              setLogSearch(v);
+              setLogPage(1);
+            }}
+            placeholder="Filtrer par action, acteur, collection, détail..."
+            ariaLabel="Filtrer les journaux d’audit"
+          />
           {logsLoading ? (
             <div className="py-10 text-center text-xs text-slate-400">Chargement des journaux...</div>
-          ) : logs.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-xs text-slate-400">
-              Aucune entrée dans le journal d’audit.
-            </div>
+          ) : filteredLogs.length === 0 ? (
+            <EmptyState title="Aucune entrée correspondante dans le journal d’audit" />
           ) : (
             <div className="space-y-2">
-              {logs.map((log) => (
-                <div key={log.id} className="p-3 rounded-xl bg-slate-950/80 border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                  <div className="space-y-0.5">
+              {pagedLogs.map((log) => (
+                <div
+                  key={log.id}
+                  className="p-3 rounded-xl bg-slate-950/80 border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 font-bold">
+                      <StatusBadge tone={log.result === 'error' ? 'danger' : 'info'} mono>
                         {log.action}
-                      </span>
+                      </StatusBadge>
                       <span className="font-bold text-white">{log.actorName}</span>
-                      <span className="text-slate-400">→ {log.resourceType}/{log.resourceId}</span>
+                      {log.actorRole && (
+                        <StatusBadge tone="neutral" mono>{log.actorRole}</StatusBadge>
+                      )}
+                      <span className="text-slate-400 truncate">
+                        → {log.resourceType}/{log.resourceId}
+                      </span>
                     </div>
-                    <p className="text-slate-300 text-[11px]">{log.details}</p>
+                    <p className="text-slate-300 text-[11px] leading-relaxed">{log.details}</p>
                   </div>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    {formatFirestoreDate(log.createdAt)}
+                  </span>
                 </div>
               ))}
+              <PaginationBar
+                page={safeLogPage}
+                pageSize={LOG_PAGE_SIZE}
+                totalItems={filteredLogs.length}
+                onPageChange={setLogPage}
+                label="entrées d’audit"
+              />
             </div>
           )}
         </div>

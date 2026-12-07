@@ -79,7 +79,7 @@ export const AdminStaffTab: React.FC<AdminStaffTabProps> = ({
    */
   const handleLinkMusalaWorker = (workerId: string) => {
     if (!workerId) {
-      setForm((prev) => ({ ...prev, musalaWorkerId: undefined, musalaProfessionalId: undefined }));
+      setForm((prev) => ({ ...prev, musalaWorkerId: '', musalaProfessionalId: '' }));
       return;
     }
     const w = musalaWorkers.find((x) => x.id === workerId);

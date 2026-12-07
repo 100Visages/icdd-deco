@@ -110,6 +110,21 @@ service cloud.firestore {
       return n is number && n >= 1 && n <= 5;
     }
 
+    // Server-side expiration check using Firestore Timestamp (expiresAtTs)
+    function isClientTokenUnexpired(docData) {
+      return !('expiresAtTs' in docData)
+        || docData.expiresAtTs == null
+        || (docData.expiresAtTs is timestamp && docData.expiresAtTs > request.time);
+    }
+
+    // Prevents workers/staff from spoofing 'owner' or 'admin' in immutable activity logs
+    function isValidActorRoleForCaller(role) {
+      return (role == 'owner' && isPrimaryOwnerUid(request.auth.uid))
+        || (role == 'admin' && isAdmin())
+        || (isAdmin() && role in ['project_manager', 'customer_manager', 'team_lead', 'worker', 'staff'])
+        || (hasActiveProfile() && (role == currentUserRole() || role == 'staff'));
+    }
+
     // =========================================================================
     // VALIDATION BLUEPRINTS
     // =========================================================================
@@ -235,17 +250,32 @@ service cloud.firestore {
     }
 
     function isValidClientReviewCreate(data, reviewId) {
+      let accessPath = /databases/$(database)/documents/musala_client_access/$(data.accessTokenHash);
+      let missionPath = /databases/$(database)/documents/musala_assignments/$(data.missionId);
       return (
+        data.keys().hasAll(['id', 'reviewType', 'orderId', 'missionId', 'workerId', 'accessTokenHash', 'ratings', 'moderationStatus', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'reviewType', 'orderId', 'orderCode', 'projectId', 'missionId', 'missionCode', 'workerId', 'workerProfessionalId', 'workerName', 'accessTokenHash', 'reviewerName', 'ratings', 'comment', 'moderated', 'moderationStatus', 'createdAt']) &&
+        data.id == reviewId &&
         data.reviewType == 'client' &&
         data.missionId is string && data.missionId.size() >= 1 && data.missionId.size() <= 128 &&
         data.workerId is string && data.workerId.size() >= 1 && data.workerId.size() <= 128 &&
         reviewId == data.missionId + '_' + data.workerId &&
         data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
         data.accessTokenHash is string && isValidSha256Hex(data.accessTokenHash) &&
-        exists(/databases/$(database)/documents/musala_client_access/$(data.accessTokenHash)) &&
-        get(/databases/$(database)/documents/musala_client_access/$(data.accessTokenHash)).data.active == true &&
-        get(/databases/$(database)/documents/musala_client_access/$(data.accessTokenHash)).data.orderId == data.orderId &&
+        exists(accessPath) &&
+        get(accessPath).data.active == true &&
+        isClientTokenUnexpired(get(accessPath).data) &&
+        get(accessPath).data.orderId == data.orderId &&
+        // Strict AFTER_MISSION integrity: mission must exist, be validated/closed, match worker & order/project
+        exists(missionPath) &&
+        get(missionPath).data.status in ['validated', 'closed'] &&
+        get(missionPath).data.workerId == data.workerId &&
+        (
+          ('orderId' in get(missionPath).data && get(missionPath).data.orderId == data.orderId)
+          || ('projectId' in get(accessPath).data && get(accessPath).data.projectId != null && get(missionPath).data.projectId == get(accessPath).data.projectId)
+        ) &&
         data.ratings is map &&
+        data.ratings.keys().hasOnly(['overall', 'quality', 'professionalism', 'punctuality', 'communication', 'compliance']) &&
         isValidRating(data.ratings.overall) &&
         isValidRating(data.ratings.quality) &&
         isValidRating(data.ratings.professionalism) &&
@@ -253,6 +283,8 @@ service cloud.firestore {
         isValidRating(data.ratings.communication) &&
         isValidRating(data.ratings.compliance) &&
         (!('comment' in data) || (data.comment is string && data.comment.size() <= 2000)) &&
+        (!('reviewerName' in data) || (data.reviewerName is string && data.reviewerName.size() <= 120)) &&
+        (!('moderated' in data) || data.moderated == false) &&
         data.moderationStatus == 'visible' &&
         data.createdAt == request.time
       );
@@ -326,7 +358,14 @@ service cloud.firestore {
     match /app_settings/{settingId} {
       allow get: if settingId == 'catalog_meta' || isAdmin() || isActiveStaff();
       allow list: if isAdmin();
-      allow write: if isValidId(settingId) && isAdmin();
+      // Critical org settings strictly restricted to Primary Owner UID
+      allow create, update: if isValidId(settingId) && (
+        (settingId == 'musala_config' && isSignedIn() && isPrimaryOwnerUid(request.auth.uid))
+        || (settingId == 'catalog_meta' && isAdmin())
+        || (settingId == 'counters' && (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.create')))
+        || (settingId != 'musala_config' && settingId != 'catalog_meta' && settingId != 'counters' && isSignedIn() && isPrimaryOwnerUid(request.auth.uid))
+      );
+      allow delete: if false;
     }
 
     match /realisation_likes/{itemId} {
@@ -427,7 +466,9 @@ service cloud.firestore {
     match /musala_user_permissions/{uid} {
       allow get: if isOwner(uid) || isAdmin();
       allow list: if isAdmin();
-      allow create, update: if isAdmin()
+      // Strictly reserved for Primary Owner UID so secondary admins cannot alter permissions
+      allow create, update: if isSignedIn()
+        && isPrimaryOwnerUid(request.auth.uid)
         && incoming().keys().hasAll(['uid', 'granted', 'revoked', 'updatedBy', 'updatedAt'])
         && incoming().keys().hasOnly(['uid', 'granted', 'revoked', 'updatedBy', 'updatedAt'])
         && incoming().uid == uid
@@ -435,7 +476,7 @@ service cloud.firestore {
         && incoming().revoked is list && incoming().revoked.size() <= 50
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time;
-      allow delete: if isAdmin();
+      allow delete: if isSignedIn() && isPrimaryOwnerUid(request.auth.uid);
     }
 
     // =========================================================================
@@ -456,8 +497,14 @@ service cloud.firestore {
     }
 
     match /musala_teams/{teamId} {
-      allow get: if isValidId(teamId) && isActiveStaff();
-      allow list: if isActiveStaff();
+      allow get: if isValidId(teamId) && (
+        isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('teams.manage')
+        || (isTeamLead() && existing().leadUid == request.auth.uid)
+        || (isWorker() && currentUserDoc().workerId != null && existing().memberIds is list && currentUserDoc().workerId in existing().memberIds)
+      );
+      allow list: if isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('teams.manage')
+        || (isTeamLead() && resource.data.leadUid == request.auth.uid)
+        || (isWorker() && currentUserDoc().workerId != null && resource.data.memberIds is list && currentUserDoc().workerId in resource.data.memberIds);
       allow create, update: if isValidId(teamId) && (isAdmin() || isProjectManager() || hasGrantedPermission('teams.manage'));
       allow delete: if isValidId(teamId) && isAdmin();
     }
@@ -472,8 +519,23 @@ service cloud.firestore {
       allow update: if isValidId(orderId) && (
         isAdmin()
         || isCustomerManager()
-        || isProjectManager()
         || hasGrantedPermission('orders.update')
+        // Project Manager may ONLY record order -> project conversion fields (cannot alter financials or tokens)
+        || (
+          isProjectManager()
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'convertedProjectId',
+            'convertedProjectCode',
+            'convertedByUid',
+            'convertedByName',
+            'convertedAt',
+            'conversionReason',
+            'updatedAt'
+          ])
+          && incoming().status == 'project_created'
+          && incoming().convertedByUid == request.auth.uid
+        )
       );
       allow delete: if isValidId(orderId) && isAdmin();
     }
@@ -556,7 +618,17 @@ service cloud.firestore {
           || resource.data.teamLeadUid == request.auth.uid
           || resource.data.managerUid == request.auth.uid
         ));
-      allow create: if isValidId(taskId) && (isAdmin() || isProjectManager() || isTeamLead() || hasGrantedPermission('tasks.manage'));
+      allow create: if isValidId(taskId) && (
+        isAdmin()
+        || isProjectManager()
+        || hasGrantedPermission('tasks.manage')
+        || (
+          // Team Lead can ONLY create tasks inside their own teamLeadUid perimeter and cannot self-approve on create
+          isTeamLead()
+          && incoming().teamLeadUid == request.auth.uid
+          && incoming().status in ['pending', 'in_progress', 'waiting']
+        )
+      );
       allow update: if isValidId(taskId) && (
         isAdmin()
         || (
@@ -564,7 +636,14 @@ service cloud.firestore {
           && (incoming().status != 'approved' || existing().assigneeUid != request.auth.uid)
         )
         || (
+          // Team Lead update strictly scoped to tasks within their own teamLeadUid perimeter
           isTeamLead()
+          && existing().teamLeadUid == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'instructions', 'assigneeId', 'assigneeUid',
+            'assigneeProfessionalId', 'assigneeName', 'priority', 'startDate',
+            'dueDate', 'status', 'blockerReason', 'comments', 'attachments', 'updatedAt'
+          ])
           && (incoming().status != 'approved' || existing().assigneeUid != request.auth.uid)
           && incoming().status in ['pending', 'in_progress', 'waiting', 'blocked', 'completed', 'pending_validation', 'rejected']
         )
@@ -584,27 +663,33 @@ service cloud.firestore {
     // =========================================================================
     match /musala_progress_reports/{reportId} {
       allow get: if isValidId(reportId) && (
-        isAdmin() || isProjectManager() || isTeamLead() || hasGrantedPermission('reports.read')
+        isAdmin() || isProjectManager() || hasGrantedPermission('reports.read')
+        || (isTeamLead() && existing().teamLeadUid == request.auth.uid)
         || (hasActiveProfile() && existing().workerUid == request.auth.uid)
       );
-      allow list: if isAdmin() || isProjectManager() || isTeamLead() || hasGrantedPermission('reports.read')
+      allow list: if isAdmin() || isProjectManager() || hasGrantedPermission('reports.read')
+        || (isTeamLead() && resource.data.teamLeadUid == request.auth.uid)
         || (hasActiveProfile() && resource.data.workerUid == request.auth.uid);
       allow create: if isValidId(reportId)
         && isActiveStaff()
         && incoming().workerUid == request.auth.uid
         && incoming().status == 'pending';
       allow update: if isValidId(reportId) && (
-        // Author resubmission only (cannot self-verify or self-approve)
+        // Author resubmission only (cannot self-verify, self-approve, or hijack teamLeadUid/projectId/verifier)
         (
           hasActiveProfile()
           && existing().workerUid == request.auth.uid
           && existing().status in ['pending', 'returned_for_correction']
           && incoming().workerUid == existing().workerUid
           && incoming().status == 'pending'
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'text', 'progressPercentage', 'hoursSpent', 'materialsUsed', 'issuesReported',
+            'beforeMediaUrls', 'afterMediaUrls', 'mediaUrls', 'reportDate', 'status', 'updatedAt'
+          ])
         )
-        // Step 1: Team Lead verification (cannot verify own report)
+        // Step 1: Team Lead verification (scoped to own teamLeadUid; cannot verify own report)
         || (
-          (isTeamLead() || hasGrantedPermission('reports.verify'))
+          ((isTeamLead() && existing().teamLeadUid == request.auth.uid) || hasGrantedPermission('reports.verify'))
           && existing().workerUid != request.auth.uid
           && incoming().workerUid == existing().workerUid
           && incoming().status in ['verified', 'returned_for_correction']
@@ -659,9 +744,10 @@ service cloud.firestore {
     }
 
     // Secret client portal access tokens (keyed by SHA-256 hash; never listable publicly)
+    // NOTE: Full HMAC+pepper & server rate limiting require deploying functions/clientPortalLookup.
     match /musala_client_access/{tokenHash} {
       allow get: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.manage')
-        || (isValidSha256Hex(tokenHash) && existing().active == true);
+        || (isValidSha256Hex(tokenHash) && existing().active == true && isClientTokenUnexpired(existing()));
       allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.manage');
       allow create, update: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || hasGrantedPermission('client_portal.manage'));
       allow delete: if isValidSha256Hex(tokenHash) && isAdmin();
@@ -670,7 +756,7 @@ service cloud.firestore {
     // Published-only client portal projections (keyed by SHA-256 hash; never listable publicly)
     match /musala_client_views/{tokenHash} {
       allow get: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.publish')
-        || (isValidSha256Hex(tokenHash) && existing().active == true);
+        || (isValidSha256Hex(tokenHash) && existing().active == true && isClientTokenUnexpired(existing()));
       allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.publish');
       allow create, update: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || hasGrantedPermission('client_portal.publish'));
       allow delete: if isValidSha256Hex(tokenHash) && isAdmin();
@@ -692,16 +778,24 @@ service cloud.firestore {
       allow delete: if isValidId(notificationId) && hasActiveProfile() && existing().userId == request.auth.uid;
     }
 
-    // Strictly immutable activity logs (actorId must match authenticated caller)
+    // Strictly immutable activity logs (actorId & actorRole verified against caller)
     match /musala_activity_logs/{logId} {
       allow get, list: if isAdmin() || hasGrantedPermission('activity_logs.read');
       allow create: if isValidId(logId)
         && isActiveStaff()
+        && incoming().keys().hasAll(['id', 'actorId', 'actorName', 'actorRole', 'action', 'resourceType', 'resourceId', 'details', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'actorId', 'actorName', 'actorRole', 'action', 'resourceType', 'resourceId', 'details', 'beforeSummary', 'afterSummary', 'result', 'createdAt'])
+        && incoming().id == logId
         && incoming().actorId == request.auth.uid
+        && incoming().actorName is string && incoming().actorName.size() <= 120
+        && incoming().actorRole is string && isValidActorRoleForCaller(incoming().actorRole)
         && incoming().action is string && incoming().action.size() >= 2 && incoming().action.size() <= 100
         && incoming().resourceType is string && incoming().resourceType.size() >= 2 && incoming().resourceType.size() <= 80
         && incoming().resourceId is string && incoming().resourceId.size() >= 1 && incoming().resourceId.size() <= 128
         && incoming().details is string && incoming().details.size() <= 1000
+        && (!('beforeSummary' in incoming()) || (incoming().beforeSummary is string && incoming().beforeSummary.size() <= 300))
+        && (!('afterSummary' in incoming()) || (incoming().afterSummary is string && incoming().afterSummary.size() <= 300))
+        && (!('result' in incoming()) || incoming().result in ['success', 'error'])
         && incoming().createdAt == request.time;
       allow update, delete: if false;
     }

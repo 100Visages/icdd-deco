@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { DirectOrder, DirectOrderStatus, OrderPaymentStatus } from '../../types';
 import { ConfirmModal } from '../shared/ConfirmModal';
+import { EmptyState, PaginationBar } from '../shared/ui';
 import { exportRowsToCsv, formatFirestoreDate } from '../../utils/csvExport';
 import { uploadFileToSupabase } from '../../lib/supabase';
 
@@ -86,6 +87,8 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'transferred' | DirectOrderStatus>('active');
   const [sortBy, setSortBy] = useState<'newest' | 'amount_desc' | 'client_asc'>('newest');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 10;
 
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -131,6 +134,13 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
     }
     return list;
   }, [orders, search, statusFilter, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedOrders = useMemo(
+    () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filtered, safePage]
+  );
 
   const openCreate = () => {
     setEditingId(null);
@@ -356,12 +366,14 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
           Chargement des commandes...
         </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-10 text-center text-slate-400 text-sm">
-          Aucune commande trouvée pour ce filtre.
-        </div>
+        <EmptyState
+          title="Aucune commande trouvée pour ce filtre"
+          description="Modifiez vos critères de recherche ou créez une nouvelle commande."
+        />
       ) : (
-        <div className="grid grid-cols-1 gap-3">
-          {filtered.map((o) => {
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3">
+          {pagedOrders.map((o) => {
             const st = STATUS_LABELS[o.status] || STATUS_LABELS.pending;
             const total = Number(o.acceptedPrice) > 0 ? Number(o.acceptedPrice) : Number(o.estimatedPrice) || 0;
             const rec = Number(o.receivedDeposit) || 0;
@@ -377,6 +389,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                     <img
                       src={o.imageUrl}
                       alt={o.title}
+                      loading="lazy"
                       className="w-16 h-16 rounded-xl object-cover border border-white/10 shrink-0"
                     />
                   ) : (
@@ -567,6 +580,14 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
               </div>
             );
           })}
+          </div>
+          <PaginationBar
+            page={safePage}
+            pageSize={PAGE_SIZE}
+            totalItems={filtered.length}
+            onPageChange={setPage}
+            label="commandes"
+          />
         </div>
       )}
 

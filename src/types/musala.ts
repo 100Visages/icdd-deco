@@ -350,6 +350,7 @@ export interface MusalaProgressReport {
   workerUid: string; // Author Firebase Auth UID (cannot self-verify/self-approve)
   workerProfessionalId?: string;
   workerName: string;
+  teamLeadUid?: string; // Scopes Team Lead verification/read access in firestore.rules
   reportDate?: string;
   text: string;
   tasksCompleted?: string;
@@ -428,7 +429,8 @@ export interface MusalaClientAccess {
   projectId?: string | null;
   clientName: string;
   active: boolean;
-  expiresAt?: string | null; // ISO timestamp or null
+  expiresAt?: string | null; // ISO timestamp string for UI display
+  expiresAtTs?: unknown | null; // Firestore Timestamp for server-side request.time check
   issuedByUid: string;
   issuedByName: string;
   issuedAt?: unknown;
@@ -460,6 +462,7 @@ export interface MusalaClientView {
   id: string; // Same SHA-256 hash as MusalaClientAccess so unauthenticated get requires secret token
   active: boolean;
   expiresAt?: string | null;
+  expiresAtTs?: unknown | null;
   orderId: string;
   orderCode: string;
   projectId?: string | null;
@@ -525,6 +528,9 @@ export interface MusalaActivityLog {
   resourceType: string;
   resourceId: string;
   details: string;
+  beforeSummary?: string;
+  afterSummary?: string;
+  result?: 'success' | 'error';
   createdAt?: unknown;
 }
 

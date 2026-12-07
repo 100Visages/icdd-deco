@@ -13,6 +13,9 @@ import {
   Trash2,
   AlertTriangle,
   BarChart3,
+  Archive,
+  Edit3,
+  Eye,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -28,6 +31,7 @@ import {
   useMusalaOrders,
   useMusalaProjects,
   useMusalaReports,
+  useMusalaReviews,
   useMusalaTasks,
   useMusalaTeams,
   useMusalaWorkers,
@@ -42,6 +46,14 @@ import {
   REPORT_STATUS_LABELS,
 } from '../../utils/musalaHelpers';
 import { ConfirmModal } from '../shared/ConfirmModal';
+import {
+  EditMissionModal,
+  EditProjectModal,
+  EditTeamModal,
+  EditWorkerModal,
+  ProjectDetailModal,
+  WorkerDetailModal,
+} from './PMModals';
 
 interface ProjectManagerWorkspaceProps {
   onNotify: (msg: string) => void;
@@ -49,23 +61,32 @@ interface ProjectManagerWorkspaceProps {
 
 export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = ({ onNotify }) => {
   const { user, userProfile, isAdmin } = useAuth();
-  const { orders, saveOrder } = useMusalaOrders(true);
+  const { orders, markOrderConverted } = useMusalaOrders(true);
   const { projects, saveProject, deleteProject } = useMusalaProjects(true);
   const { workers, saveWorker, deleteWorker } = useMusalaWorkers(true);
-  const { teams, saveTeam } = useMusalaTeams(true);
+  const { teams, saveTeam, deleteTeam } = useMusalaTeams(true);
   const { assignments, saveAssignment, updateAssignmentStatus } = useMusalaAssignments(true);
   const { tasks } = useMusalaTasks(true);
   const { reports, validateReport } = useMusalaReports(true);
+  const { reviews } = useMusalaReviews(true);
 
   const [tab, setTab] = useState<'dashboard' | 'projects' | 'missions' | 'teams' | 'workers' | 'reports'>('dashboard');
   const [validationNote, setValidationNote] = useState<Record<string, string>>({});
   const [conversionReason, setConversionReason] = useState('Validation manuelle propriétaire / Project Manager');
+  const [editingProject, setEditingProject] = useState<MusalaProject | null>(null);
+  const [detailProject, setDetailProject] = useState<MusalaProject | null>(null);
+  const [editingWorker, setEditingWorker] = useState<MusalaWorker | null>(null);
+  const [detailWorker, setDetailWorker] = useState<MusalaWorker | null>(null);
+  const [editingTeam, setEditingTeam] = useState<MusalaTeam | null>(null);
+  const [editingMission, setEditingMission] = useState<MusalaAssignment | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{
     title: string;
     itemName: string;
     message: string;
     consequences?: string[];
     requireText?: string;
+    severity?: 'danger' | 'warning' | 'info';
+    confirmLabel?: string;
     action: () => Promise<void>;
   } | null>(null);
 
@@ -159,19 +180,13 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         sourceOrderCode: ord.orderCode,
       };
       await saveProject(newProj);
-      await saveOrder(
-        {
-          ...ord,
-          status: 'project_created',
-          convertedProjectId: projId,
-          convertedProjectCode: pCode,
-          convertedByUid: user.uid,
-          convertedByName: userProfile?.displayName || user.displayName || 'Project Manager',
-          convertedAt: new Date().toISOString(),
-          conversionReason,
-        },
-        'order.convert_to_project'
-      );
+      await markOrderConverted(ord.id, ord.orderCode, {
+        convertedProjectId: projId,
+        convertedProjectCode: pCode,
+        convertedByUid: user.uid,
+        convertedByName: userProfile?.displayName || user.displayName || 'Project Manager',
+        conversionReason,
+      });
       onNotify(`Commande ${ord.orderCode} convertie en projet ${pCode}.`);
       setTab('projects');
     } catch (err) {
@@ -250,9 +265,13 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       email: wEmail.trim() || '',
       status: 'active',
       hireDate: new Date().toISOString().split('T')[0],
-      teamId: team?.id,
-      primaryTeamName: team?.name,
-      primaryTeamLeadName: team?.leadName,
+      ...(team
+        ? {
+            teamId: team.id,
+            primaryTeamName: team.name,
+            primaryTeamLeadName: team.leadName,
+          }
+        : {}),
       teamHistory: team
         ? [{ teamId: team.id, teamCode: team.teamCode, teamName: team.name, type: 'permanent', startDate: new Date().toISOString().split('T')[0] }]
         : [],
@@ -280,7 +299,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       memberIds: [],
       department: tDept.trim(),
       description: tType === 'permanent' ? 'Équipe habituelle permanente ICDD' : 'Équipe temporaire de chantier',
-      projectId: tType === 'temporary' ? tProjectId || undefined : undefined,
+      ...(tType === 'temporary' && tProjectId ? { projectId: tProjectId } : {}),
     };
     await saveTeam(team);
     setTName('');
@@ -497,26 +516,56 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     <h3 className="text-base font-black text-white">{p.name}</h3>
                     <p className="text-slate-400">{p.clientName} • {p.location}</p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
                     <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 font-bold">{p.progressPercentage}%</span>
+                    <button
+                      type="button"
+                      onClick={() => setDetailProject(p)}
+                      className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-200 cursor-pointer"
+                      title="Voir détail projet"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingProject(p)}
+                      className="p-1.5 rounded-lg bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
+                      title="Modifier le projet"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        saveProject({
+                          ...p,
+                          status: p.status === 'archived' ? 'in_progress' : 'archived',
+                        }).then(() =>
+                          onNotify(p.status === 'archived' ? 'Projet restauré.' : 'Projet archivé (historique préservé).')
+                        )
+                      }
+                      className="p-1.5 rounded-lg bg-white/5 hover:bg-amber-500/20 text-slate-300 hover:text-amber-200 cursor-pointer"
+                      title={p.status === 'archived' ? 'Restaurer' : 'Archiver (recommandé)'}
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                    </button>
                     {isAdmin && (
                       <button
                         type="button"
                         onClick={() => {
                           const linkedMissions = assignments.filter((a) => a.projectId === p.id).length;
                           const linkedTasks = tasks.filter((t) => t.projectId === p.id).length;
+                          const linkedReports = reports.filter((r) => r.projectId === p.id).length;
+                          if (linkedMissions > 0 || linkedTasks > 0 || linkedReports > 0) {
+                            onNotify(
+                              `Suppression bloquée : ${linkedMissions} mission(s), ${linkedTasks} tâche(s) et ${linkedReports} rapport(s) liés. Utilisez « Archiver » pour préserver l'intégrité.`
+                            );
+                            return;
+                          }
                           setConfirmDelete({
                             title: 'Supprimer définitivement le projet',
                             itemName: `${p.projectCode || p.id} — ${p.name}`,
-                            message:
-                              linkedMissions > 0 || linkedTasks > 0
-                                ? 'Ce projet possède des missions ou tâches liées. La suppression est irréversible et critique.'
-                                : 'Cette suppression efface définitivement le projet dans Firestore.',
-                            consequences: [
-                              `${linkedMissions} mission(s) associée(s)`,
-                              `${linkedTasks} tâche(s) associée(s)`,
-                            ],
-                            requireText: linkedMissions > 0 || linkedTasks > 0 ? 'SUPPRIMER' : undefined,
+                            message: 'Aucune donnée liée détectée. Cette suppression efface définitivement le projet dans Firestore.',
                             action: async () => {
                               await deleteProject(p.id);
                               onNotify('Projet supprimé.');
@@ -524,7 +573,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                           });
                         }}
                         className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
-                        title="Supprimer (Admin)"
+                        title="Supprimer (bloqué si dépendances)"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -599,7 +648,15 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     {a.temporaryTeamName ? ` • Équipe temp. : ${a.temporaryTeamName}` : ''} • Échéance : {a.dueDate}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditingMission(a)}
+                    className="p-1.5 rounded-lg bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
+                    title="Modifier la mission"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                  </button>
                   {a.status !== 'validated' && a.status !== 'closed' && (
                     <button
                       onClick={() => updateAssignmentStatus(a.id, 'validated').then(() => onNotify(`Mission ${a.missionCode} validée (éligible à l’évaluation client AFTER_MISSION).`))}
@@ -645,16 +702,69 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {teams.map((t) => (
-              <div key={t.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-2">
-                <div className="flex items-center justify-between">
+              <div key={t.id} className={`p-4 rounded-2xl bg-slate-950/85 border space-y-2 ${t.status === 'archived' ? 'border-white/5 opacity-70' : 'border-white/15'}`}>
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-sky-300 font-black">{t.teamCode || t.id}</span>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${t.type === 'temporary' ? 'bg-amber-500/20 text-amber-200' : 'bg-emerald-500/20 text-emerald-200'}`}>
-                    {t.type === 'temporary' ? 'Temporaire' : 'Habituelle'}
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${t.type === 'temporary' ? 'bg-amber-500/20 text-amber-200' : 'bg-emerald-500/20 text-emerald-200'}`}>
+                      {t.type === 'temporary' ? 'Temporaire' : 'Habituelle'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingTeam(t)}
+                      className="p-1 rounded bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
+                      title="Modifier / Gérer les membres"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        saveTeam({ ...t, status: t.status === 'archived' ? 'active' : 'archived' }).then(() =>
+                          onNotify(t.status === 'archived' ? 'Équipe réactivée.' : 'Équipe archivée.')
+                        )
+                      }
+                      className="p-1 rounded bg-white/5 hover:bg-amber-500/20 text-slate-300 cursor-pointer"
+                      title={t.status === 'archived' ? 'Réactiver' : 'Archiver'}
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const linkedCount =
+                            (t.memberIds?.length || 0) +
+                            assignments.filter((a) => a.temporaryTeamId === t.id).length;
+                          if (linkedCount > 0) {
+                            onNotify('Suppression bloquée : équipe avec membres ou missions liées. Utilisez « Archiver ».');
+                            return;
+                          }
+                          setConfirmDelete({
+                            title: 'Supprimer définitivement l’équipe',
+                            itemName: `${t.teamCode || t.id} — ${t.name}`,
+                            message: 'Cette équipe est vide. Confirmer la suppression définitive ?',
+                            action: async () => {
+                              await deleteTeam(t.id);
+                              onNotify('Équipe supprimée.');
+                            },
+                          });
+                        }}
+                        className="p-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
+                        title="Supprimer (si vide)"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <h3 className="text-sm font-black text-white">{t.name}</h3>
                 <div className="text-slate-400">Spécialité : <span className="text-white">{t.department}</span></div>
                 <div className="text-slate-400">Team Lead : <span className="text-white">{t.leadName}</span></div>
+                <div className="text-slate-400 text-[11px]">
+                  Membres : <strong className="text-sky-300">{t.memberIds?.length || 0}</strong>
+                  {t.status === 'archived' && <span className="ml-2 text-amber-300 font-bold">· Archivée</span>}
+                </div>
               </div>
             ))}
           </div>
@@ -683,22 +793,52 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
               <div key={w.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-sky-300 font-black">{w.professionalId || w.id}</span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-emerald-300 font-bold uppercase text-[10px]">{w.status}</span>
+                  <div className="flex items-center gap-1">
+                    <span className={`font-bold uppercase text-[10px] mr-1 ${w.status === 'active' ? 'text-emerald-300' : 'text-amber-300'}`}>{w.status}</span>
+                    <button
+                      type="button"
+                      onClick={() => setDetailWorker(w)}
+                      className="p-1 rounded bg-white/5 hover:bg-white/15 text-slate-200 cursor-pointer"
+                      title="Profil, missions & avis"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingWorker(w)}
+                      className="p-1 rounded bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
+                      title="Modifier"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        saveWorker({ ...w, status: w.status === 'inactive' ? 'active' : 'inactive' }).then(() =>
+                          onNotify(w.status === 'inactive' ? 'Travailleur réactivé.' : 'Travailleur désactivé / archivé (historique préservé).')
+                        )
+                      }
+                      className="p-1 rounded bg-white/5 hover:bg-amber-500/20 text-slate-300 cursor-pointer"
+                      title={w.status === 'inactive' ? 'Réactiver' : 'Désactiver / Archiver'}
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                    </button>
                     {isAdmin && (
                       <button
                         type="button"
                         onClick={() => {
                           const linkedMissions = assignments.filter((a) => a.workerId === w.id).length;
+                          const linkedReviews = reviews.filter((r) => r.workerId === w.id).length;
+                          if (linkedMissions > 0 || linkedReviews > 0) {
+                            onNotify(
+                              `Suppression bloquée : ${linkedMissions} mission(s) et ${linkedReviews} évaluation(s) liées. Utilisez « Désactiver / Archiver » pour préserver l'historique.`
+                            );
+                            return;
+                          }
                           setConfirmDelete({
                             title: 'Supprimer définitivement le travailleur',
                             itemName: `${w.professionalId || w.id} — ${w.fullName}`,
-                            message:
-                              linkedMissions > 0
-                                ? 'Ce travailleur est rattaché à des missions existantes. Préférez la mise en statut inactif/archivé si vous souhaitez garder son historique.'
-                                : 'Cette suppression efface définitivement la fiche travailleur dans Firestore.',
-                            consequences: linkedMissions > 0 ? [`${linkedMissions} mission(s) liée(s)`] : undefined,
-                            requireText: linkedMissions > 0 ? 'SUPPRIMER' : undefined,
+                            message: 'Aucune mission ni évaluation liée. Cette suppression efface définitivement la fiche dans Firestore.',
                             action: async () => {
                               await deleteWorker(w.id);
                               onNotify('Travailleur supprimé.');
@@ -706,7 +846,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                           });
                         }}
                         className="p-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
-                        title="Supprimer (Admin)"
+                        title="Supprimer (bloqué si dépendances)"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -793,6 +933,74 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         </div>
       )}
 
+      {editingProject && (
+        <EditProjectModal
+          project={editingProject}
+          onSave={async (updated) => {
+            await saveProject(updated);
+            onNotify(`Projet ${updated.projectCode || updated.name} mis à jour.`);
+          }}
+          onClose={() => setEditingProject(null)}
+        />
+      )}
+
+      {detailProject && (
+        <ProjectDetailModal
+          project={projects.find((p) => p.id === detailProject.id) || detailProject}
+          assignments={assignments}
+          tasks={tasks}
+          reports={reports}
+          onToggleStage={handleMarkStageInternalComplete}
+          onClose={() => setDetailProject(null)}
+        />
+      )}
+
+      {editingWorker && (
+        <EditWorkerModal
+          worker={editingWorker}
+          permanentTeams={teams.filter((t) => t.type !== 'temporary' && t.status !== 'archived')}
+          onSave={async (updated) => {
+            await saveWorker(updated);
+            onNotify(`Fiche ${updated.professionalId || updated.fullName} mise à jour.`);
+          }}
+          onClose={() => setEditingWorker(null)}
+        />
+      )}
+
+      {detailWorker && (
+        <WorkerDetailModal
+          worker={detailWorker}
+          assignments={assignments}
+          reviews={reviews}
+          onClose={() => setDetailWorker(null)}
+        />
+      )}
+
+      {editingTeam && (
+        <EditTeamModal
+          team={editingTeam}
+          workers={workers}
+          assignments={assignments}
+          projects={projects}
+          onSave={async (updated) => {
+            await saveTeam(updated);
+            onNotify(`Équipe ${updated.teamCode || updated.name} mise à jour.`);
+          }}
+          onClose={() => setEditingTeam(null)}
+        />
+      )}
+
+      {editingMission && (
+        <EditMissionModal
+          mission={editingMission}
+          onSave={async (updated) => {
+            await saveAssignment(updated);
+            onNotify(`Mission ${updated.missionCode} mise à jour.`);
+          }}
+          onClose={() => setEditingMission(null)}
+        />
+      )}
+
       <ConfirmModal
         isOpen={Boolean(confirmDelete)}
         title={confirmDelete?.title || ''}
@@ -800,8 +1008,8 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         message={confirmDelete?.message || ''}
         consequences={confirmDelete?.consequences}
         requireConfirmText={confirmDelete?.requireText}
-        severity="danger"
-        confirmLabel="Supprimer définitivement"
+        severity={confirmDelete?.severity || 'danger'}
+        confirmLabel={confirmDelete?.confirmLabel || 'Supprimer définitivement'}
         onConfirm={async () => {
           if (confirmDelete) await confirmDelete.action();
         }}

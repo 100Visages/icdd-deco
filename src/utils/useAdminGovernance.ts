@@ -13,6 +13,7 @@ import { db, auth } from '../lib/firebase';
 import { PRIMARY_OWNER_UID, useAuth } from '../context/AuthContext';
 import { MusalaProjectMedia, MusalaSettings, SecondaryAdminDoc } from '../types/musala';
 import { logMusalaActivity } from './useMusala';
+import { omitUndefined } from './firestoreClean';
 
 export const DEFAULT_MUSALA_SETTINGS: MusalaSettings = {
   orgName: 'ICDD.company — Décoration & Aménagement',
@@ -127,7 +128,7 @@ export function useSecondaryAdmins(enabled = true) {
  * Musala & ICDD operational settings stored in app_settings/musala_config.
  */
 export function useMusalaSettings(enabled = true) {
-  const { user, isAdmin, sessionStatus } = useAuth();
+  const { user, isAdmin, isPrimaryOwner, sessionStatus } = useAuth();
   const [settings, setSettings] = useState<MusalaSettings>(DEFAULT_MUSALA_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [rulesError, setRulesError] = useState<string | null>(null);
@@ -169,14 +170,16 @@ export function useMusalaSettings(enabled = true) {
   }, [enabled, sessionStatus, user?.uid, isAdmin]);
 
   const saveSettings = async (next: MusalaSettings) => {
-    if (!isAdmin) throw new Error('Action réservée aux administrateurs.');
+    if (!isPrimaryOwner) {
+      throw new Error('Action réservée au propriétaire principal (protégé côté serveur dans firestore.rules).');
+    }
     await setDoc(
       doc(db, 'app_settings', 'musala_config'),
-      {
+      omitUndefined({
         ...next,
-        updatedBy: auth.currentUser?.uid || 'admin',
+        updatedBy: auth.currentUser?.uid || PRIMARY_OWNER_UID,
         updatedAt: serverTimestamp(),
-      },
+      }),
       { merge: true }
     );
     await logMusalaActivity({
@@ -184,7 +187,7 @@ export function useMusalaSettings(enabled = true) {
       resourceType: 'app_settings',
       resourceId: 'musala_config',
       details: `Mise à jour paramètres (constats: ${next.constatDays.join(', ')}, durée jeton client: ${next.defaultClientTokenDays}j)`,
-      actorRole: 'admin',
+      actorRole: 'owner',
     });
   };
 
@@ -270,26 +273,3 @@ export function useMusalaMedia(enabled = true) {
   return { media, loading, error, addMediaRecord, deleteMediaRecord };
 }
 
-/**
- * Reusable Musala deletion helper with audit logging (admin-only in firestore.rules).
- */
-export async function deleteMusalaEntity(
-  collectionName:
-    | 'musala_orders'
-    | 'musala_teams'
-    | 'musala_assignments'
-    | 'musala_tasks'
-    | 'musala_progress_reports'
-    | 'musala_worker_reviews',
-  docId: string,
-  label: string
-): Promise<void> {
-  await deleteDoc(doc(db, collectionName, docId));
-  await logMusalaActivity({
-    action: `${collectionName}.delete`,
-    resourceType: collectionName,
-    resourceId: docId,
-    details: `Suppression définitive: ${label}`,
-    actorRole: 'admin',
-  });
-}

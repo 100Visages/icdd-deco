@@ -6,7 +6,9 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
-  getDoc,
+  getDocs,
+  deleteField,
+  runTransaction,
   serverTimestamp,
   query,
   orderBy,
@@ -29,36 +31,111 @@ import { ICDD_SHOP_PRODUCTS } from '../data/shop';
 import { INITIAL_STAFF_MEMBERS } from '../data/staff';
 import { ICDD_SERVICES } from '../data/services';
 import { ICDD_PROJECTS } from '../data/projects';
-import { generateOrderCode } from './musalaHelpers';
 import { logMusalaActivity } from './useMusala';
+import { omitUndefined } from './firestoreClean';
 
 const CATALOG_META_REF = () => doc(db, 'app_settings', 'catalog_meta');
+const COUNTERS_REF = () => doc(db, 'app_settings', 'counters');
 
-export function useCatalogMeta() {
-  const [meta, setMeta] = useState<CatalogMeta>({});
-  const [loaded, setLoaded] = useState(false);
+// In-memory lock to block concurrent duplicate migrations
+const activeSeedLocks: Record<string, boolean> = {};
 
-  useEffect(() => {
-    const unsub = onSnapshot(
+/**
+ * Non-destructive catalog seeder: inspects existing document IDs first and
+ * ONLY inserts missing documents so customized/edited records are never overwritten.
+ */
+async function seedMissingDocs<T extends { id: string }>(
+  collectionName: string,
+  items: T[],
+  buildPayload: (item: T, idx: number) => Record<string, unknown>
+): Promise<{ created: number; skipped: number }> {
+  if (activeSeedLocks[collectionName]) {
+    throw new Error('Une migration est déjà en cours pour cette collection. Veuillez patienter.');
+  }
+  activeSeedLocks[collectionName] = true;
+  try {
+    const existingSnap = await getDocs(collection(db, collectionName));
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    const batch = writeBatch(db);
+    let created = 0;
+    let skipped = 0;
+
+    items.forEach((item, idx) => {
+      if (existingIds.has(item.id)) {
+        skipped += 1;
+        return;
+      }
+      batch.set(doc(db, collectionName, item.id), omitUndefined(buildPayload(item, idx)));
+      created += 1;
+    });
+
+    if (created > 0) {
+      await batch.commit();
+    }
+    return { created, skipped };
+  } finally {
+    activeSeedLocks[collectionName] = false;
+  }
+}
+
+function formatYearlyOrderCode(year: number, seq: number): string {
+  return `ICDD-C-${year}-${String(seq).padStart(3, '0')}`;
+}
+
+// Shared singleton listener so mounting multiple catalog hooks only opens ONE Firestore stream
+let sharedMeta: CatalogMeta = {};
+let sharedMetaLoaded = false;
+let sharedMetaUnsub: (() => void) | null = null;
+const sharedMetaListeners = new Set<(m: CatalogMeta, loaded: boolean) => void>();
+
+function subscribeCatalogMeta(cb: (m: CatalogMeta, loaded: boolean) => void): () => void {
+  sharedMetaListeners.add(cb);
+  if (sharedMetaLoaded) {
+    cb(sharedMeta, true);
+  }
+  if (!sharedMetaUnsub) {
+    sharedMetaUnsub = onSnapshot(
       CATALOG_META_REF(),
       (snap) => {
-        setMeta(snap.exists() ? (snap.data() as CatalogMeta) : {});
-        setLoaded(true);
+        sharedMeta = snap.exists() ? (snap.data() as CatalogMeta) : {};
+        sharedMetaLoaded = true;
+        sharedMetaListeners.forEach((fn) => fn(sharedMeta, true));
       },
       () => {
-        // Fallback safely if rules for app_settings are not yet deployed
-        setMeta({});
-        setLoaded(true);
+        sharedMeta = {};
+        sharedMetaLoaded = true;
+        sharedMetaListeners.forEach((fn) => fn(sharedMeta, true));
       }
     );
-    return () => unsub();
+  }
+  return () => {
+    sharedMetaListeners.delete(cb);
+    if (sharedMetaListeners.size === 0 && sharedMetaUnsub) {
+      sharedMetaUnsub();
+      sharedMetaUnsub = null;
+    }
+  };
+}
+
+export function useCatalogMeta() {
+  const [meta, setMeta] = useState<CatalogMeta>(sharedMeta);
+  const [loaded, setLoaded] = useState(sharedMetaLoaded);
+
+  useEffect(() => {
+    return subscribeCatalogMeta((nextMeta, isLoaded) => {
+      setMeta(nextMeta);
+      setLoaded(isLoaded);
+    });
   }, []);
 
   const markSeeded = async (key: keyof Pick<CatalogMeta, 'shopSeeded' | 'staffSeeded' | 'servicesSeeded' | 'projectsSeeded'>) => {
     try {
       await setDoc(CATALOG_META_REF(), { [key]: true, updatedAt: serverTimestamp() }, { merge: true });
     } catch (err) {
-      console.warn(`Could not persist catalog_meta.${key}:`, err);
+      console.error(`Failed to persist catalog_meta.${key}:`, err);
+      throw new Error(
+        `Impossible d'enregistrer le marqueur de migration (catalog_meta.${key}). Vérifiez le déploiement des règles Firestore.`
+      );
     }
   };
 
@@ -99,6 +176,12 @@ export function useShopProducts(options?: { includeUnpublished?: boolean }) {
         setLoading(false);
       },
       (error) => {
+        const code = (error as { code?: string })?.code;
+        if (code === 'unavailable' || code === 'failed-precondition') {
+          console.warn('shop_products temporarily offline, keeping local fallback.');
+          setLoading(false);
+          return;
+        }
         handleFirestoreError(error, OperationType.GET, 'shop_products');
         setLoading(false);
       }
@@ -116,13 +199,13 @@ export function useShopProducts(options?: { includeUnpublished?: boolean }) {
     const docRef = doc(db, 'shop_products', docId);
     await setDoc(
       docRef,
-      {
+      omitUndefined({
         ...product,
         id: docId,
         published: product.published !== false,
         archived: Boolean(product.archived),
         updatedAt: serverTimestamp(),
-      },
+      }),
       { merge: true }
     );
     await markSeeded('shopSeeded');
@@ -149,27 +232,23 @@ export function useShopProducts(options?: { includeUnpublished?: boolean }) {
   };
 
   const seedInitialProducts = async () => {
-    const batch = writeBatch(db);
-    ICDD_SHOP_PRODUCTS.forEach((p, idx) => {
-      batch.set(
-        doc(db, 'shop_products', p.id),
-        {
-          ...p,
-          published: true,
-          archived: false,
-          displayOrder: idx + 1,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    });
-    await batch.commit();
+    const { created, skipped } = await seedMissingDocs(
+      'shop_products',
+      ICDD_SHOP_PRODUCTS,
+      (p, idx) => ({
+        ...p,
+        published: true,
+        archived: false,
+        displayOrder: idx + 1,
+        updatedAt: serverTimestamp(),
+      })
+    );
     await markSeeded('shopSeeded');
     await logMusalaActivity({
       action: 'product.seed_initial',
       resourceType: 'shop_products',
       resourceId: 'batch',
-      details: `Migration de ${ICDD_SHOP_PRODUCTS.length} produits initiaux vers Firestore`,
+      details: `Migration non destructive produits : ${created} ajouté(s), ${skipped} existant(s) préservé(s)`,
       actorRole: 'admin',
     });
   };
@@ -218,6 +297,12 @@ export function useStaffMembers(options?: { includeUnpublished?: boolean }) {
         setLoading(false);
       },
       (error) => {
+        const code = (error as { code?: string })?.code;
+        if (code === 'unavailable' || code === 'failed-precondition') {
+          console.warn('staff_members temporarily offline, keeping local fallback.');
+          setLoading(false);
+          return;
+        }
         handleFirestoreError(error, OperationType.GET, 'staff_members');
         setLoading(false);
       }
@@ -232,17 +317,26 @@ export function useStaffMembers(options?: { includeUnpublished?: boolean }) {
 
   const saveStaffMember = async (member: StaffMember) => {
     const docId = member.id || 'staff_' + Date.now();
-    await setDoc(
-      doc(db, 'staff_members', docId),
-      {
-        ...member,
-        id: docId,
-        published: member.published !== false,
-        archived: Boolean(member.archived),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+    const isExisting = Boolean(member.id);
+    const shouldUnlink = member.musalaWorkerId === '';
+    const { musalaWorkerId, musalaProfessionalId, ...rest } = member;
+    const payload: Record<string, unknown> = omitUndefined({
+      ...rest,
+      id: docId,
+      published: member.published !== false,
+      archived: Boolean(member.archived),
+      updatedAt: serverTimestamp(),
+    });
+    if (shouldUnlink) {
+      if (isExisting) {
+        payload.musalaWorkerId = deleteField();
+        payload.musalaProfessionalId = deleteField();
+      }
+    } else {
+      if (musalaWorkerId) payload.musalaWorkerId = musalaWorkerId;
+      if (musalaProfessionalId) payload.musalaProfessionalId = musalaProfessionalId;
+    }
+    await setDoc(doc(db, 'staff_members', docId), payload, { merge: true });
     await markSeeded('staffSeeded');
     await logMusalaActivity({
       action: 'staff.save',
@@ -267,27 +361,23 @@ export function useStaffMembers(options?: { includeUnpublished?: boolean }) {
   };
 
   const seedInitialStaff = async () => {
-    const batch = writeBatch(db);
-    INITIAL_STAFF_MEMBERS.forEach((m, idx) => {
-      batch.set(
-        doc(db, 'staff_members', m.id),
-        {
-          ...m,
-          order: m.order ?? idx + 1,
-          published: true,
-          archived: false,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    });
-    await batch.commit();
+    const { created, skipped } = await seedMissingDocs(
+      'staff_members',
+      INITIAL_STAFF_MEMBERS,
+      (m, idx) => ({
+        ...m,
+        order: m.order ?? idx + 1,
+        published: true,
+        archived: false,
+        updatedAt: serverTimestamp(),
+      })
+    );
     await markSeeded('staffSeeded');
     await logMusalaActivity({
       action: 'staff.seed_initial',
       resourceType: 'staff_members',
       resourceId: 'batch',
-      details: `Migration de ${INITIAL_STAFF_MEMBERS.length} membres initiaux vers Firestore`,
+      details: `Migration non destructive équipe : ${created} ajouté(s), ${skipped} existant(s) préservé(s)`,
       actorRole: 'admin',
     });
   };
@@ -359,13 +449,13 @@ export function useServices(options?: { includeUnpublished?: boolean }) {
     const docId = service.id || 'srv_' + Date.now();
     await setDoc(
       doc(db, 'icdd_services', docId),
-      {
+      omitUndefined({
         ...service,
         id: docId,
         published: service.published !== false,
         archived: Boolean(service.archived),
         updatedAt: serverTimestamp(),
-      },
+      }),
       { merge: true }
     );
     await markSeeded('servicesSeeded');
@@ -392,27 +482,23 @@ export function useServices(options?: { includeUnpublished?: boolean }) {
   };
 
   const seedInitialServices = async () => {
-    const batch = writeBatch(db);
-    ICDD_SERVICES.forEach((s, idx) => {
-      batch.set(
-        doc(db, 'icdd_services', s.id),
-        {
-          ...s,
-          displayOrder: idx + 1,
-          published: true,
-          archived: false,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    });
-    await batch.commit();
+    const { created, skipped } = await seedMissingDocs(
+      'icdd_services',
+      ICDD_SERVICES,
+      (s, idx) => ({
+        ...s,
+        displayOrder: idx + 1,
+        published: true,
+        archived: false,
+        updatedAt: serverTimestamp(),
+      })
+    );
     await markSeeded('servicesSeeded');
     await logMusalaActivity({
       action: 'service.seed_initial',
       resourceType: 'icdd_services',
       resourceId: 'batch',
-      details: `Migration de ${ICDD_SERVICES.length} services initiaux vers Firestore`,
+      details: `Migration non destructive services : ${created} ajouté(s), ${skipped} existant(s) préservé(s)`,
       actorRole: 'admin',
     });
   };
@@ -485,13 +571,13 @@ export function useRealisations(options?: { includeUnpublished?: boolean }) {
     const docId = item.id || 'real_' + Date.now();
     await setDoc(
       doc(db, 'icdd_realisations', docId),
-      {
+      omitUndefined({
         ...item,
         id: docId,
         published: item.published !== false,
         archived: Boolean(item.archived),
         updatedAt: serverTimestamp(),
-      },
+      }),
       { merge: true }
     );
     await markSeeded('projectsSeeded');
@@ -518,27 +604,23 @@ export function useRealisations(options?: { includeUnpublished?: boolean }) {
   };
 
   const seedInitialRealisations = async () => {
-    const batch = writeBatch(db);
-    ICDD_PROJECTS.forEach((p, idx) => {
-      batch.set(
-        doc(db, 'icdd_realisations', p.id),
-        {
-          ...p,
-          displayOrder: idx + 1,
-          published: true,
-          archived: false,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    });
-    await batch.commit();
+    const { created, skipped } = await seedMissingDocs(
+      'icdd_realisations',
+      ICDD_PROJECTS,
+      (p, idx) => ({
+        ...p,
+        displayOrder: idx + 1,
+        published: true,
+        archived: false,
+        updatedAt: serverTimestamp(),
+      })
+    );
     await markSeeded('projectsSeeded');
     await logMusalaActivity({
       action: 'realisation.seed_initial',
       resourceType: 'icdd_realisations',
       resourceId: 'batch',
-      details: `Migration de ${ICDD_PROJECTS.length} réalisations initiales vers Firestore`,
+      details: `Migration non destructive réalisations : ${created} ajoutée(s), ${skipped} existante(s) préservée(s)`,
       actorRole: 'admin',
     });
   };
@@ -625,16 +707,19 @@ export function useQuotes(enabled = true) {
     const id = `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const quoteCode =
       quote.quoteCode || `ICDD-D-${new Date().getFullYear()}-${String(Date.now()).slice(-3)}`;
-    await setDoc(doc(db, 'quotes', id), {
-      ...quote,
-      userId: quote.userId || auth.currentUser?.uid || 'guest',
-      quoteCode,
-      clientEmail: quote.clientEmail || '',
-      wallArea: Math.max(1, Number(quote.wallArea) || 1),
-      currency: quote.currency || 'USD',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'quotes', id),
+      omitUndefined({
+        ...quote,
+        userId: quote.userId || auth.currentUser?.uid || 'guest',
+        quoteCode,
+        clientEmail: quote.clientEmail || '',
+        wallArea: Math.max(1, Number(quote.wallArea) || 1),
+        currency: quote.currency || 'USD',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
     await logMusalaActivity({
       action: 'quote.create_admin',
       resourceType: 'quotes',
@@ -647,10 +732,13 @@ export function useQuotes(enabled = true) {
 
   const updateQuoteFull = async (quoteId: string, updates: Partial<ClientQuote>) => {
     const { id: _ignore, createdAt: _ignoreCreated, ...rest } = updates;
-    await updateDoc(doc(db, 'quotes', quoteId), {
-      ...rest,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(
+      doc(db, 'quotes', quoteId),
+      omitUndefined({
+        ...rest,
+        updatedAt: serverTimestamp(),
+      })
+    );
     await logMusalaActivity({
       action: 'quote.update',
       resourceType: 'quotes',
@@ -706,57 +794,87 @@ export function useQuotes(enabled = true) {
   };
 
   const transferQuoteToMusala = async (quote: ClientQuote) => {
-    const currentSnap = await getDoc(doc(db, 'quotes', quote.id));
-    if (currentSnap.exists() && currentSnap.data()?.musalaOrderId) {
-      throw new Error(
-        `Ce devis a déjà été transféré vers Musala (${currentSnap.data()?.musalaOrderCode || currentSnap.data()?.musalaOrderId}).`
-      );
-    }
-    const musalaId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const orderCode = generateOrderCode();
-    const actorName = auth.currentUser?.displayName || auth.currentUser?.email || 'Administrateur';
+    if (!auth.currentUser) throw new Error('Authentification requise.');
+    const safeSourceId = quote.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
+    const musalaId = `musala_quote_${safeSourceId}`;
+    const year = new Date().getFullYear();
+    const seqField = `orderSeq_${year}`;
+    const actorUid = auth.currentUser.uid;
+    const actorName = auth.currentUser.displayName || auth.currentUser.email || 'Administrateur';
     const nowIso = new Date().toISOString();
 
-    await setDoc(doc(db, 'musala_orders', musalaId), {
-      id: musalaId,
-      orderCode,
-      clientName: quote.clientName,
-      clientPhone: quote.clientPhone || '',
-      clientEmail: quote.clientEmail || '',
-      clientAddress: quote.clientAddress || '',
-      siteLocation: quote.siteLocation || quote.roomType || 'Kinshasa',
-      preferredContact: 'whatsapp',
-      serviceType: quote.selectedOffer || 'Décoration intérieure',
-      category: quote.roomType || 'Décoration',
-      description: quote.clientMessage || `Devis ${quote.quoteCode || quote.id} — ${quote.wallArea} m²`,
-      additionalNotes: quote.internalNotes || '',
-      receivedDate: nowIso.slice(0, 10),
-      ownerUid: auth.currentUser?.uid || 'admin',
-      ownerName: actorName,
-      quoteReference: quote.quoteCode || quote.id,
-      estimatedAmount: quote.totalAmount ?? quote.estimatedBudgetMax ?? 0,
-      acceptedAmount: quote.status === 'accepted' ? (quote.totalAmount ?? quote.estimatedBudgetMax ?? 0) : undefined,
-      currency: quote.currency || 'USD',
-      status: quote.status === 'accepted' ? 'quote_accepted' : 'constat_to_schedule',
-      sourceQuoteId: quote.id,
-      constatAppointments: [],
-      exchangeHistory: [
-        {
-          date: nowIso.slice(0, 10),
-          author: actorName,
-          note: `Transféré depuis le devis commercial ${quote.quoteCode || quote.id}.`,
-        },
-      ],
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const quoteRef = doc(db, 'quotes', quote.id);
+    const targetRef = doc(db, 'musala_orders', musalaId);
+    const counterRef = COUNTERS_REF();
 
-    await updateDoc(doc(db, 'quotes', quote.id), {
-      musalaOrderId: musalaId,
-      musalaOrderCode: orderCode,
-      transferredBy: actorName,
-      transferredAt: nowIso,
-      updatedAt: serverTimestamp(),
+    const orderCode = await runTransaction(db, async (tx) => {
+      const [sourceSnap, targetSnap, counterSnap] = await Promise.all([
+        tx.get(quoteRef),
+        tx.get(targetRef),
+        tx.get(counterRef),
+      ]);
+
+      if (!sourceSnap.exists()) {
+        throw new Error('Devis source introuvable dans Firestore.');
+      }
+      const existingMusalaId = sourceSnap.data()?.musalaOrderId;
+      if (existingMusalaId || targetSnap.exists()) {
+        const existingCode =
+          sourceSnap.data()?.musalaOrderCode || targetSnap.data()?.orderCode || existingMusalaId || musalaId;
+        throw new Error(`Ce devis a déjà été transféré vers Musala (${existingCode}).`);
+      }
+
+      const prevSeq = Number(counterSnap.exists() ? counterSnap.data()?.[seqField] || 0 : 0);
+      const nextSeq = prevSeq + 1;
+      const generatedCode = formatYearlyOrderCode(year, nextSeq);
+
+      const estimated = Number(quote.totalAmount ?? quote.estimatedBudgetMax ?? 0) || 0;
+      const musalaPayload = omitUndefined({
+        id: musalaId,
+        orderCode: generatedCode,
+        clientName: quote.clientName,
+        clientPhone: quote.clientPhone || '',
+        clientEmail: quote.clientEmail || '',
+        clientAddress: quote.clientAddress || '',
+        siteLocation: quote.siteLocation || quote.roomType || 'Kinshasa',
+        preferredContact: 'whatsapp',
+        serviceType: quote.selectedOffer || 'Décoration intérieure',
+        category: quote.roomType || 'Décoration',
+        description: quote.clientMessage || `Devis ${quote.quoteCode || quote.id} — ${quote.wallArea} m²`,
+        additionalNotes: quote.internalNotes || '',
+        receivedDate: nowIso.slice(0, 10),
+        ownerUid: actorUid,
+        ownerName: actorName,
+        quoteReference: quote.quoteCode || quote.id,
+        estimatedAmount: estimated,
+        ...(quote.status === 'accepted' ? { acceptedAmount: estimated } : {}),
+        currency: quote.currency || 'USD',
+        status: quote.status === 'accepted' ? 'quote_accepted' : 'constat_to_schedule',
+        sourceQuoteId: quote.id,
+        constatAppointments: [],
+        activeAccessTokenHash: null,
+        exchangeHistory: [
+          {
+            date: nowIso.slice(0, 10),
+            author: actorName,
+            note: `Transféré atomiquement depuis le devis commercial ${quote.quoteCode || quote.id}.`,
+          },
+        ],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(counterRef, { [seqField]: nextSeq, updatedAt: serverTimestamp() }, { merge: true });
+      tx.set(targetRef, musalaPayload);
+      tx.update(quoteRef, {
+        musalaOrderId: musalaId,
+        musalaOrderCode: generatedCode,
+        transferredBy: actorName,
+        transferredAt: nowIso,
+        updatedAt: serverTimestamp(),
+      });
+
+      return generatedCode;
     });
 
     await logMusalaActivity({
@@ -764,6 +882,8 @@ export function useQuotes(enabled = true) {
       resourceType: 'quotes',
       resourceId: quote.id,
       details: `Devis ${quote.quoteCode || quote.id} transféré vers Musala (${orderCode})`,
+      afterSummary: `musalaOrderId=${musalaId}, orderCode=${orderCode}`,
+      result: 'success',
       actorRole: 'admin',
     });
 
@@ -850,6 +970,15 @@ export function useContactMessages(enabled = true) {
 
   const updateMessageStatus = async (messageId: string, status: 'unread' | 'read' | 'archived') => {
     await updateDoc(doc(db, 'messages', messageId), { status });
+    await logMusalaActivity({
+      action: 'message.status',
+      resourceType: 'messages',
+      resourceId: messageId,
+      details: `Statut message contact → ${status}`,
+      afterSummary: `status=${status}`,
+      result: 'success',
+      actorRole: 'admin',
+    });
   };
 
   const deleteMessage = async (messageId: string) => {
@@ -984,20 +1113,23 @@ export function useDirectOrders(enabled = true) {
     const orderCode =
       order.orderCode || `ICDD-CD-${new Date().getFullYear()}-${String(Date.now()).slice(-3)}`;
     const actor = auth.currentUser?.displayName || auth.currentUser?.email || 'Admin';
-    await setDoc(doc(db, 'direct_orders', orderId), {
-      ...order,
-      orderCode,
-      userId: order.userId || auth.currentUser?.uid || 'guest',
-      itemId: order.itemId || 'manual_admin',
-      imageUrl: order.imageUrl || '',
-      currency: order.currency || 'USD',
-      history: [
-        ...(order.history || []),
-        { date: new Date().toISOString().slice(0, 10), author: actor, note: 'Commande créée depuis l’administration.' },
-      ],
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'direct_orders', orderId),
+      omitUndefined({
+        ...order,
+        orderCode,
+        userId: order.userId || auth.currentUser?.uid || 'guest',
+        itemId: order.itemId || 'manual_admin',
+        imageUrl: order.imageUrl || '',
+        currency: order.currency || 'USD',
+        history: [
+          ...(order.history || []),
+          { date: new Date().toISOString().slice(0, 10), author: actor, note: 'Commande créée depuis l’administration.' },
+        ],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
     await logMusalaActivity({
       action: 'direct_order.create_admin',
       resourceType: 'direct_orders',
@@ -1010,10 +1142,13 @@ export function useDirectOrders(enabled = true) {
 
   const updateDirectOrderFull = async (orderId: string, updates: Partial<DirectOrder>) => {
     const { id: _id, createdAt: _c, ...rest } = updates;
-    await updateDoc(doc(db, 'direct_orders', orderId), {
-      ...rest,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(
+      doc(db, 'direct_orders', orderId),
+      omitUndefined({
+        ...rest,
+        updatedAt: serverTimestamp(),
+      })
+    );
     await logMusalaActivity({
       action: 'direct_order.update',
       resourceType: 'direct_orders',
@@ -1051,70 +1186,106 @@ export function useDirectOrders(enabled = true) {
   };
 
   const transferOrderToMusala = async (order: DirectOrder) => {
-    // Duplicate guard from live Firestore document
-    const currentSnap = await getDoc(doc(db, 'direct_orders', order.id));
-    if (currentSnap.exists() && currentSnap.data()?.musalaOrderId) {
-      throw new Error(
-        `Cette commande a déjà été transférée vers Musala (${currentSnap.data()?.musalaOrderCode || currentSnap.data()?.musalaOrderId}).`
-      );
-    }
-
-    const musalaId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const orderCode = generateOrderCode();
-    const actorName = auth.currentUser?.displayName || auth.currentUser?.email || 'Administrateur';
+    if (!auth.currentUser) throw new Error('Authentification requise.');
+    const safeSourceId = order.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
+    const musalaId = `musala_ord_${safeSourceId}`;
+    const year = new Date().getFullYear();
+    const seqField = `orderSeq_${year}`;
+    const actorUid = auth.currentUser.uid;
+    const actorName = auth.currentUser.displayName || auth.currentUser.email || 'Administrateur';
     const nowIso = new Date().toISOString();
 
-    await setDoc(doc(db, 'musala_orders', musalaId), {
-      id: musalaId,
-      orderCode,
-      clientName: order.clientName,
-      clientPhone: order.clientPhone,
-      clientEmail: order.clientEmail || '',
-      clientAddress: order.address || '',
-      siteLocation: order.commune || 'Kinshasa',
-      preferredContact: order.preferredContact || 'whatsapp',
-      serviceType: order.serviceType || order.title,
-      category: order.category || 'Décoration',
-      description: order.description || order.notes || order.title,
-      additionalNotes: order.internalNotes || '',
-      mediaUrls: order.attachments || (order.imageUrl ? [order.imageUrl] : []),
-      receivedDate: nowIso.slice(0, 10),
-      ownerUid: auth.currentUser?.uid || 'admin',
-      ownerName: actorName,
-      quoteReference: order.quoteRef || order.orderCode || order.id,
-      estimatedAmount: order.estimatedPrice ?? 0,
-      acceptedAmount: order.acceptedPrice ?? undefined,
-      depositAmount: order.expectedDeposit ?? order.receivedDeposit ?? undefined,
-      depositPaid: order.paymentStatus === 'paid' || (Number(order.receivedDeposit) > 0 && Number(order.receivedDeposit) >= Number(order.expectedDeposit || 0)),
-      currency: order.currency || 'USD',
-      status: 'new_request',
-      sourceDirectOrderId: order.id,
-      constatAppointments: [],
-      exchangeHistory: [
-        {
-          date: nowIso.slice(0, 10),
-          author: actorName,
-          note: `Transférée depuis la commande commerciale ${order.orderCode || order.id} (${order.title}).`,
-        },
-      ],
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const orderRef = doc(db, 'direct_orders', order.id);
+    const targetRef = doc(db, 'musala_orders', musalaId);
+    const counterRef = COUNTERS_REF();
 
-    await updateDoc(doc(db, 'direct_orders', order.id), {
-      musalaOrderId: musalaId,
-      musalaOrderCode: orderCode,
-      transferredBy: actorName,
-      transferredAt: nowIso,
-      history: [
-        ...(order.history || []),
-        {
-          date: nowIso.slice(0, 10),
-          author: actorName,
-          note: `Transférée vers Musala (${orderCode}).`,
-        },
-      ],
-      updatedAt: serverTimestamp(),
+    const orderCode = await runTransaction(db, async (tx) => {
+      const [sourceSnap, targetSnap, counterSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(targetRef),
+        tx.get(counterRef),
+      ]);
+
+      if (!sourceSnap.exists()) {
+        throw new Error('Commande source introuvable dans Firestore.');
+      }
+      const existingMusalaId = sourceSnap.data()?.musalaOrderId;
+      if (existingMusalaId || targetSnap.exists()) {
+        const existingCode =
+          sourceSnap.data()?.musalaOrderCode || targetSnap.data()?.orderCode || existingMusalaId || musalaId;
+        throw new Error(`Cette commande a déjà été transférée vers Musala (${existingCode}).`);
+      }
+
+      const prevSeq = Number(counterSnap.exists() ? counterSnap.data()?.[seqField] || 0 : 0);
+      const nextSeq = prevSeq + 1;
+      const generatedCode = formatYearlyOrderCode(year, nextSeq);
+
+      const depositVal = order.expectedDeposit ?? order.receivedDeposit;
+      const musalaPayload = omitUndefined({
+        id: musalaId,
+        orderCode: generatedCode,
+        clientName: order.clientName,
+        clientPhone: order.clientPhone,
+        clientEmail: order.clientEmail || '',
+        clientAddress: order.address || '',
+        siteLocation: order.commune || 'Kinshasa',
+        preferredContact: order.preferredContact || 'whatsapp',
+        serviceType: order.serviceType || order.title,
+        category: order.category || 'Décoration',
+        description: order.description || order.notes || order.title,
+        additionalNotes: order.internalNotes || '',
+        mediaUrls: order.attachments || (order.imageUrl ? [order.imageUrl] : []),
+        receivedDate: nowIso.slice(0, 10),
+        ownerUid: actorUid,
+        ownerName: actorName,
+        quoteReference: order.quoteRef || order.orderCode || order.id,
+        estimatedAmount: order.estimatedPrice ?? 0,
+        ...(typeof order.acceptedPrice === 'number' && Number.isFinite(order.acceptedPrice)
+          ? { acceptedAmount: order.acceptedPrice }
+          : {}),
+        ...(typeof depositVal === 'number' && Number.isFinite(depositVal)
+          ? { depositAmount: depositVal }
+          : {}),
+        depositPaid:
+          order.paymentStatus === 'paid' ||
+          (Number(order.receivedDeposit) > 0 &&
+            Number(order.receivedDeposit) >= Number(order.expectedDeposit || 0)),
+        currency: order.currency || 'USD',
+        status: 'new_request',
+        sourceDirectOrderId: order.id,
+        constatAppointments: [],
+        activeAccessTokenHash: null,
+        exchangeHistory: [
+          {
+            date: nowIso.slice(0, 10),
+            author: actorName,
+            note: `Transférée atomiquement depuis la commande commerciale ${order.orderCode || order.id} (${order.title}).`,
+          },
+        ],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      const prevHistory = Array.isArray(sourceSnap.data()?.history) ? sourceSnap.data()?.history : [];
+      tx.set(counterRef, { [seqField]: nextSeq, updatedAt: serverTimestamp() }, { merge: true });
+      tx.set(targetRef, musalaPayload);
+      tx.update(orderRef, {
+        musalaOrderId: musalaId,
+        musalaOrderCode: generatedCode,
+        transferredBy: actorName,
+        transferredAt: nowIso,
+        history: [
+          ...prevHistory,
+          {
+            date: nowIso.slice(0, 10),
+            author: actorName,
+            note: `Transférée vers Musala (${generatedCode}).`,
+          },
+        ],
+        updatedAt: serverTimestamp(),
+      });
+
+      return generatedCode;
     });
 
     await logMusalaActivity({
@@ -1122,6 +1293,8 @@ export function useDirectOrders(enabled = true) {
       resourceType: 'direct_orders',
       resourceId: order.id,
       details: `Commande ${order.orderCode || order.id} transférée vers Musala (${orderCode})`,
+      afterSummary: `musalaOrderId=${musalaId}, orderCode=${orderCode}`,
+      result: 'success',
       actorRole: 'admin',
     });
 

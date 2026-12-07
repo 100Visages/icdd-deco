@@ -1,0 +1,441 @@
+/**
+ * ICDD.company / Musala — Trusted Backend Cloud Functions (Scaffold)
+ *
+ * STATUS: LOCAL SCAFFOLD ONLY — NOT YET DEPLOYED.
+ * Deploy via Firebase CLI (requires Blaze plan & secrets configured — see docs/BACKEND_SETUP.md).
+ *
+ * Endpoints:
+ *  1. POST /clientPortalLookup   — HMAC-SHA256 token verification, Firestore-backed rate limiting,
+ *                                  server expiration, strict public-safe projection.
+ *  2. POST /submitClientReview   — Server-side AFTER_MISSION verification + atomic duplicate guard.
+ *  3. POST /deleteSupabaseMedia  — Admin-only Firebase ID token verification + physical Supabase
+ *                                  Storage object removal + Firestore metadata cleanup.
+ */
+
+import * as crypto from 'node:crypto';
+import { onRequest } from 'firebase-functions/v2/https';
+import * as admin from 'firebase-admin';
+
+admin.initializeApp();
+
+const FIRESTORE_DATABASE_ID =
+  process.env.FIRESTORE_DATABASE_ID || 'ai-studio-1c0cc689-9396-4fba-8f1b-137c2ffa04f7';
+const PRIMARY_OWNER_UID = 'YBucWrahPPeh39nqcEaBd1ipVic2';
+const ALLOWED_BUCKETS = new Set(['icdd-storage', 'avatars', 'products', 'realisations']);
+
+const db = admin.firestore();
+db.settings({ databaseId: FIRESTORE_DATABASE_ID });
+
+function getAllowedOrigins(): string[] {
+  const raw = process.env.ALLOWED_ORIGINS || '';
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function applyCors(req: { headers: Record<string, string | string[] | undefined> }, res: { setHeader: (k: string, v: string) => void }): boolean {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+  const allowlist = getAllowedOrigins();
+  if (origin && allowlist.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Cache-Control', 'no-store');
+  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
+  if (!origin) return true;
+  if (allowlist.length === 0) return !isProd;
+  return allowlist.includes(origin);
+}
+
+function hashToken(rawToken: string): { hmacHash: string | null; legacySha256: string } {
+  const clean = rawToken.trim();
+  const pepper = process.env.CLIENT_PORTAL_PEPPER || '';
+  const legacySha256 = crypto.createHash('sha256').update(clean, 'utf8').digest('hex');
+  const hmacHash = pepper
+    ? crypto.createHmac('sha256', pepper).update(clean, 'utf8').digest('hex')
+    : null;
+  return { hmacHash, legacySha256 };
+}
+
+function getClientIpHash(req: { ip?: string; headers: Record<string, string | string[] | undefined> }): string {
+  const fwd = req.headers['x-forwarded-for'];
+  const rawIp = typeof fwd === 'string' ? fwd.split(',')[0].trim() : req.ip || 'unknown';
+  return crypto.createHash('sha256').update(rawIp).digest('hex').slice(0, 24);
+}
+
+/**
+ * Firestore-backed sliding-window rate limiter (10 failures / 15 min per IP+order).
+ */
+async function checkRateLimit(bucketKey: string): Promise<{ allowed: boolean; retryAfterSec?: number }> {
+  const ref = db.collection('_server_rate_limits').doc(bucketKey);
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const maxAttempts = 10;
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.exists ? snap.data() : null;
+    const windowStart = Number(data?.windowStart || 0);
+    const count = Number(data?.count || 0);
+
+    if (now - windowStart > windowMs) {
+      tx.set(ref, { windowStart: now, count: 1, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+      return { allowed: true };
+    }
+    if (count >= maxAttempts) {
+      const retryAfterSec = Math.max(1, Math.ceil((windowStart + windowMs - now) / 1000));
+      return { allowed: false, retryAfterSec };
+    }
+    tx.update(ref, { count: count + 1, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    return { allowed: true };
+  });
+}
+
+function isExpired(docData: admin.firestore.DocumentData): boolean {
+  if (docData.expiresAtTs && typeof docData.expiresAtTs.toMillis === 'function') {
+    return docData.expiresAtTs.toMillis() < Date.now();
+  }
+  if (typeof docData.expiresAt === 'string' && docData.expiresAt) {
+    return new Date(docData.expiresAt).getTime() < Date.now();
+  }
+  return false;
+}
+
+// ============================================================================
+// 1. POST /clientPortalLookup
+// ============================================================================
+export const clientPortalLookup = onRequest({ region: 'europe-west1' }, async (req, res) => {
+  if (!applyCors(req, res)) {
+    res.status(403).json({ error: 'Origin not allowed' });
+    return;
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).send('');
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const secretToken = typeof req.body?.secretToken === 'string' ? req.body.secretToken.trim() : '';
+  const expectedOrderCode =
+    typeof req.body?.orderCode === 'string' ? req.body.orderCode.trim().toUpperCase() : '';
+
+  if (secretToken.length < 12 || secretToken.length > 200) {
+    res.status(400).json({ error: "Identifiant d'accès secret invalide." });
+    return;
+  }
+
+  const rateKey = `portal_${getClientIpHash(req)}_${expectedOrderCode || 'any'}`;
+  const rl = await checkRateLimit(rateKey);
+  if (!rl.allowed) {
+    res.status(429).json({
+      error: `Trop de tentatives. Réessayez dans ${rl.retryAfterSec} seconde(s).`,
+    });
+    return;
+  }
+
+  const { hmacHash, legacySha256 } = hashToken(secretToken);
+  const candidateId = hmacHash || legacySha256;
+
+  let accessSnap = await db.collection('musala_client_access').doc(candidateId).get();
+  let resolvedId = candidateId;
+  if (!accessSnap.exists && hmacHash) {
+    // Transition fallback for legacy SHA-256 tokens issued before HMAC migration
+    accessSnap = await db.collection('musala_client_access').doc(legacySha256).get();
+    resolvedId = legacySha256;
+  }
+
+  if (!accessSnap.exists) {
+    res.status(403).json({ error: 'Accès introuvable ou révoqué.' });
+    return;
+  }
+
+  const access = accessSnap.data()!;
+  if (!access.active) {
+    res.status(403).json({ error: 'Cet accès portail client a été révoqué par ICDD.' });
+    return;
+  }
+  if (isExpired(access)) {
+    res.status(403).json({ error: "Cet identifiant d'accès a expiré." });
+    return;
+  }
+  if (expectedOrderCode && String(access.orderCode || '').toUpperCase() !== expectedOrderCode) {
+    res.status(403).json({ error: 'Le numéro de commande ne correspond pas à ce code secret.' });
+    return;
+  }
+
+  const viewSnap = await db.collection('musala_client_views').doc(resolvedId).get();
+  if (!viewSnap.exists || !viewSnap.data()?.active) {
+    res.status(404).json({ error: "La vue client n'est pas encore publiée." });
+    return;
+  }
+
+  const rawView = viewSnap.data()!;
+  // Explicit allowlist projection — never leak internal UIDs, notes, or private contacts
+  const sanitizedView = {
+    id: resolvedId,
+    active: true,
+    expiresAt: rawView.expiresAt ?? null,
+    orderId: rawView.orderId,
+    orderCode: rawView.orderCode,
+    projectId: rawView.projectId ?? null,
+    projectCode: rawView.projectCode ?? null,
+    clientName: rawView.clientName,
+    orderStatus: rawView.orderStatus,
+    serviceType: rawView.serviceType,
+    siteLocation: rawView.siteLocation,
+    projectName: rawView.projectName,
+    status: rawView.status,
+    activeStageName: rawView.activeStageName,
+    progressPercentage: Number(rawView.progressPercentage || 0),
+    constatSummary: rawView.constatSummary ?? null,
+    authorizedFinancials: rawView.authorizedFinancials?.showToClient
+      ? rawView.authorizedFinancials
+      : { showToClient: false },
+    stagesSummary: Array.isArray(rawView.stagesSummary) ? rawView.stagesSummary : [],
+    approvedMediaUrls: Array.isArray(rawView.approvedMediaUrls) ? rawView.approvedMediaUrls : [],
+    sharedDocuments: Array.isArray(rawView.sharedDocuments) ? rawView.sharedDocuments : [],
+    messages: Array.isArray(rawView.messages) ? rawView.messages : [],
+    deliveryInfo: rawView.deliveryInfo ?? { location: rawView.siteLocation, targetDate: 'À confirmer' },
+    visibleWorkers: Array.isArray(rawView.visibleWorkers) ? rawView.visibleWorkers : [],
+    eligibleReviews: Array.isArray(rawView.eligibleReviews) ? rawView.eligibleReviews : [],
+    submittedReviewKeys: Array.isArray(rawView.submittedReviewKeys) ? rawView.submittedReviewKeys : [],
+  };
+
+  res.status(200).json({ view: sanitizedView, tokenHash: resolvedId });
+});
+
+// ============================================================================
+// 2. POST /submitClientReview (Strict AFTER_MISSION server verification)
+// ============================================================================
+export const submitClientReview = onRequest({ region: 'europe-west1' }, async (req, res) => {
+  if (!applyCors(req, res)) {
+    res.status(403).json({ error: 'Origin not allowed' });
+    return;
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).send('');
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const rl = await checkRateLimit(`review_${getClientIpHash(req)}`);
+  if (!rl.allowed) {
+    res.status(429).json({
+      error: `Trop de tentatives. Réessayez dans ${rl.retryAfterSec} seconde(s).`,
+    });
+    return;
+  }
+
+  const { secretToken, missionId, workerId, ratings, comment } = req.body || {};
+  if (
+    typeof secretToken !== 'string' ||
+    secretToken.trim().length < 12 ||
+    secretToken.trim().length > 200 ||
+    typeof missionId !== 'string' ||
+    typeof workerId !== 'string' ||
+    !ratings ||
+    typeof ratings !== 'object'
+  ) {
+    res.status(400).json({ error: 'Paramètres invalides.' });
+    return;
+  }
+
+  const keys = ['overall', 'quality', 'professionalism', 'punctuality', 'communication', 'compliance'] as const;
+  for (const k of keys) {
+    const v = Number(ratings[k]);
+    if (!Number.isFinite(v) || v < 1 || v > 5) {
+      res.status(400).json({ error: `Note invalide pour ${k} (1 à 5).` });
+      return;
+    }
+  }
+
+  const { hmacHash, legacySha256 } = hashToken(secretToken);
+  const accessRef = db.collection('musala_client_access').doc(hmacHash || legacySha256);
+  let accessSnap = await accessRef.get();
+  if (!accessSnap.exists && hmacHash) {
+    accessSnap = await db.collection('musala_client_access').doc(legacySha256).get();
+  }
+  if (!accessSnap.exists || !accessSnap.data()?.active || isExpired(accessSnap.data()!)) {
+    res.status(403).json({ error: 'Accès portail invalide, révoqué ou expiré.' });
+    return;
+  }
+  const access = accessSnap.data()!;
+
+  const missionSnap = await db.collection('musala_assignments').doc(missionId).get();
+  if (!missionSnap.exists) {
+    res.status(404).json({ error: 'Mission introuvable.' });
+    return;
+  }
+  const mission = missionSnap.data()!;
+  if (!['validated', 'closed'].includes(mission.status)) {
+    res.status(403).json({ error: 'Cette mission ne peut être évaluée qu’après validation technique.' });
+    return;
+  }
+  if (mission.workerId !== workerId) {
+    res.status(403).json({ error: 'Travailleur non rattaché à cette mission.' });
+    return;
+  }
+  if (mission.orderId !== access.orderId && (!access.projectId || mission.projectId !== access.projectId)) {
+    res.status(403).json({ error: 'Cette mission ne correspond pas à votre commande.' });
+    return;
+  }
+
+  const reviewId = `${missionId}_${workerId}`;
+  const reviewRef = db.collection('musala_worker_reviews').doc(reviewId);
+  const viewRef = db.collection('musala_client_views').doc(accessSnap.id);
+
+  try {
+    await db.runTransaction(async (tx) => {
+      const existing = await tx.get(reviewRef);
+      if (existing.exists) {
+        throw new Error('ALREADY_EXISTS');
+      }
+      tx.set(reviewRef, {
+        id: reviewId,
+        reviewType: 'client',
+        orderId: access.orderId,
+        orderCode: access.orderCode,
+        projectId: mission.projectId,
+        missionId,
+        missionCode: mission.missionCode || missionId,
+        workerId,
+        workerProfessionalId: mission.workerProfessionalId || workerId,
+        workerName: mission.workerName || '',
+        accessTokenHash: accessSnap.id,
+        reviewerName: String(access.clientName || 'Client').slice(0, 100),
+        ratings: {
+          overall: Number(ratings.overall),
+          quality: Number(ratings.quality),
+          professionalism: Number(ratings.professionalism),
+          punctuality: Number(ratings.punctuality),
+          communication: Number(ratings.communication),
+          compliance: Number(ratings.compliance),
+        },
+        comment: typeof comment === 'string' ? comment.trim().slice(0, 2000) : '',
+        moderated: false,
+        moderationStatus: 'visible',
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      tx.update(viewRef, {
+        submittedReviewKeys: admin.firestore.FieldValue.arrayUnion(reviewId),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    });
+    res.status(201).json({ ok: true, reviewId });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'ALREADY_EXISTS') {
+      res.status(409).json({ error: 'Cette évaluation a déjà été soumise.' });
+      return;
+    }
+    res.status(500).json({ error: 'Erreur interne lors de l’enregistrement de l’avis.' });
+  }
+});
+
+// ============================================================================
+// 3. POST /deleteSupabaseMedia (Admin-only physical file deletion)
+// ============================================================================
+export const deleteSupabaseMedia = onRequest({ region: 'europe-west1' }, async (req, res) => {
+  if (!applyCors(req, res)) {
+    res.status(403).json({ error: 'Origin not allowed' });
+    return;
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).send('');
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+  const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!idToken) {
+    res.status(401).json({ error: 'Missing Bearer token' });
+    return;
+  }
+
+  let uid = '';
+  try {
+    const decoded = await admin.auth().verifyIdToken(idToken);
+    uid = decoded.uid;
+  } catch {
+    res.status(401).json({ error: 'Invalid Firebase ID token' });
+    return;
+  }
+
+  // Verify primary owner UID or active /admins/{uid}
+  let authorized = uid === PRIMARY_OWNER_UID;
+  if (!authorized) {
+    const adminSnap = await db.collection('admins').doc(uid).get();
+    authorized = adminSnap.exists && adminSnap.data()?.active === true;
+  }
+  if (!authorized) {
+    res.status(403).json({ error: 'Admin privileges required' });
+    return;
+  }
+
+  const { mediaId, bucket, objectPath } = req.body || {};
+  if (
+    typeof mediaId !== 'string' ||
+    typeof bucket !== 'string' ||
+    typeof objectPath !== 'string' ||
+    !ALLOWED_BUCKETS.has(bucket) ||
+    objectPath.includes('..') ||
+    objectPath.startsWith('/')
+  ) {
+    res.status(400).json({ error: 'Paramètres de média invalides.' });
+    return;
+  }
+
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !supabaseServiceKey) {
+    res.status(503).json({ error: 'Configuration serveur Supabase manquante.' });
+    return;
+  }
+
+  const endpoint = `${supabaseUrl.replace(/\/$/, '')}/storage/v1/object/${encodeURIComponent(bucket)}/${objectPath
+    .split('/')
+    .map(encodeURIComponent)
+    .join('/')}`;
+
+  const delResp = await fetch(endpoint, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${supabaseServiceKey}`,
+      apikey: supabaseServiceKey,
+    },
+  });
+
+  if (!delResp.ok && delResp.status !== 404) {
+    res.status(502).json({ error: `Suppression Supabase échouée (${delResp.status}).` });
+    return;
+  }
+
+  await db.collection('musala_project_media').doc(mediaId).delete();
+  const logId = `srv_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  await db.collection('musala_activity_logs').doc(logId).set({
+    id: logId,
+    actorId: uid,
+    actorName: 'Server Admin',
+    actorRole: uid === PRIMARY_OWNER_UID ? 'owner' : 'admin',
+    action: 'media.delete_physical',
+    resourceType: 'musala_project_media',
+    resourceId: mediaId,
+    details: `Suppression physique Supabase (${bucket}/${objectPath}) + métadonnée Firestore`,
+    result: 'success',
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  res.status(200).json({ ok: true });
+});

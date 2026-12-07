@@ -57,3 +57,14 @@ html, body {
   animation: kenburns-zoom 8s cubic-bezier(0.25, 1, 0.5, 1) infinite alternate;
 }
 
+/* Accessible keyboard focus indicator (WCAG AA) */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid #00D7FF;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-kenburns {
+    animation: none;
+  }
+}

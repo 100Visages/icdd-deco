@@ -17,7 +17,11 @@ import {
 } from 'lucide-react';
 import { NavTab } from '../../types';
 import { EligibleReviewTarget, MusalaClientView } from '../../types/musala';
-import { fetchClientPortalBySecretToken, submitClientMissionReview } from '../../utils/useMusala';
+import {
+  isTrustedPortalBackendConfigured,
+  lookupClientPortal,
+  submitPortalReview,
+} from '../../utils/clientPortalService';
 import { ORDER_STATUS_LABELS } from '../../utils/musalaHelpers';
 
 interface ClientPortalViewProps {
@@ -53,13 +57,17 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({ onNavigate }
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewSuccess, setReviewSuccess] = useState<string | null>(null);
 
-  // Auto-fill & lookup from URL query parameters: /musala/client?order=...&token=...
+  // Legacy URL support: if ?token= is opened, strip it immediately from browser history/URL bar
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlOrder = params.get('order') || '';
     const urlToken = params.get('token') || '';
     if (urlOrder) setOrderCodeInput(urlOrder);
     if (urlToken) {
+      const cleanUrl = urlOrder
+        ? `/musala/client?order=${encodeURIComponent(urlOrder)}`
+        : '/musala/client';
+      window.history.replaceState(null, '', cleanUrl);
       setTokenInput(urlToken);
       performLookup(urlToken, urlOrder);
     }
@@ -76,7 +84,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({ onNavigate }
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchClientPortalBySecretToken(secret, orderCode);
+      const res = await lookupClientPortal(secret, orderCode);
       setPortalView(res.view);
       setTokenHash(res.tokenHash);
       setSubmittedKeys(res.view.submittedReviewKeys || []);
@@ -117,7 +125,8 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({ onNavigate }
     if (!portalView || !tokenHash || !reviewTarget) return;
     setSubmittingReview(true);
     try {
-      await submitClientMissionReview({
+      await submitPortalReview({
+        secretToken: tokenInput,
         tokenHash,
         orderId: portalView.orderId,
         orderCode: portalView.orderCode,
@@ -206,6 +215,15 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({ onNavigate }
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4 text-sky-200" />}
               <span>{loading ? 'Vérification...' : 'Accéder à ma commande'}</span>
             </button>
+            {!isTrustedPortalBackendConfigured && (
+              <div
+                role="status"
+                className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 text-[11px] text-amber-100 leading-relaxed"
+              >
+                <strong className="text-amber-300 block mb-0.5">Mode transitoire (hors backend Cloud Functions)</strong>
+                Le serveur de vérification HMAC et de limitation de requêtes n’est pas encore activé. Saisissez votre code manuellement sans le partager dans l’URL. Cette configuration n’est pas recommandée pour la production finale.
+              </div>
+            )}
           </form>
 
           <div className="flex items-center justify-between pt-3 border-t border-white/10 text-xs">
