@@ -259,13 +259,19 @@ export function useMusalaUsers(enabled = true) {
 // COMMERCIAL ORDERS (MusalaOrder + Constat Mardi/Jeudi/Samedi + Client Token)
 // ============================================================================
 export function useMusalaOrders(enabled = true) {
-  const { user, sessionStatus } = useAuth();
+  const { user, userProfile, isAdmin, hasPermission, sessionStatus } = useAuth();
   const [orders, setOrders] = useState<MusalaOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const canReadOrders =
+    isAdmin ||
+    userProfile?.role === 'customer_manager' ||
+    userProfile?.role === 'project_manager' ||
+    hasPermission('orders.read');
+
   useEffect(() => {
-    if (!enabled || sessionStatus !== 'active' || !user) {
+    if (!enabled || sessionStatus !== 'active' || !user || !canReadOrders) {
       setOrders([]);
       setError(null);
       setLoading(false);
@@ -293,7 +299,7 @@ export function useMusalaOrders(enabled = true) {
       }
     );
     return () => unsubscribe();
-  }, [enabled, sessionStatus, user?.uid]);
+  }, [enabled, sessionStatus, user?.uid, canReadOrders]);
 
   const saveOrder = async (order: MusalaOrder, actionLabel = 'order.save') => {
     const docId = order.id || `ord_${Date.now()}`;
@@ -939,8 +945,8 @@ export function useMusalaPositionRequests(enabled = true) {
     const reqRef = doc(db, 'musala_position_requests', req.id);
     const workerRef = doc(db, 'musala_workers', req.workerId);
 
-    // Atomic transaction: guarantees request status transition + official functionTitle update
-    // commit or roll back together and prevents concurrent double-review.
+    // Atomic transaction: all reads before writes; guarantees request status transition +
+    // official functionTitle update commit or roll back together and prevents concurrent double-review.
     await runTransaction(db, async (tx) => {
       const liveSnap = await tx.get(reqRef);
       if (!liveSnap.exists()) {
@@ -951,16 +957,19 @@ export function useMusalaPositionRequests(enabled = true) {
         throw new Error('Cette demande a déjà été traitée par un autre administrateur.');
       }
 
-      tx.update(reqRef, {
-        status: decision,
-        reviewedByUid: reviewerUid,
-        reviewedByName: reviewerName,
-        reviewNote: cleanNote,
-        reviewedAt: nowIso,
-        updatedAt: serverTimestamp(),
-      });
-
       if (decision === 'approved') {
+        const workerSnap = await tx.get(workerRef);
+        if (!workerSnap.exists()) {
+          throw new Error('Fiche travailleur introuvable.');
+        }
+        tx.update(reqRef, {
+          status: decision,
+          reviewedByUid: reviewerUid,
+          reviewedByName: reviewerName,
+          reviewNote: cleanNote,
+          reviewedAt: nowIso,
+          updatedAt: serverTimestamp(),
+        });
         const workerPatch: Record<string, unknown> = {
           functionTitle: liveData.requestedFunctionTitle.slice(0, 120),
           updatedAt: serverTimestamp(),
@@ -969,6 +978,15 @@ export function useMusalaPositionRequests(enabled = true) {
           workerPatch.specialty = liveData.requestedSpecialty.trim().slice(0, 120);
         }
         tx.update(workerRef, workerPatch);
+      } else {
+        tx.update(reqRef, {
+          status: decision,
+          reviewedByUid: reviewerUid,
+          reviewedByName: reviewerName,
+          reviewNote: cleanNote,
+          reviewedAt: nowIso,
+          updatedAt: serverTimestamp(),
+        });
       }
     });
 

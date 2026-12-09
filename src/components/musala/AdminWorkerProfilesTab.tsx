@@ -31,6 +31,8 @@ interface AdminWorkerProfilesTabProps {
   workers: MusalaWorker[];
   positionRequests: MusalaPositionRequest[];
   canManage: boolean;
+  currentUid?: string;
+  isPrimaryOwner?: boolean;
   onReviewRequest: (
     req: MusalaPositionRequest,
     decision: 'approved' | 'rejected',
@@ -58,12 +60,15 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
   workers,
   positionRequests,
   canManage,
+  currentUid,
+  isPrimaryOwner = false,
   onReviewRequest,
   onUpdateOfficialPosition,
   onNotify,
 }) => {
   const [reqFilter, setReqFilter] = useState<'pending' | 'all' | 'approved' | 'rejected'>('pending');
   const [workerSearch, setWorkerSearch] = useState('');
+  const [brokenAvatarIds, setBrokenAvatarIds] = useState<Record<string, boolean>>({});
 
   // Review modal state
   const [reviewTarget, setReviewTarget] = useState<{
@@ -250,32 +255,38 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                   </div>
 
                   {req.status === 'pending' && canManage && (
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReviewTarget({ req, decision: 'approved' });
-                          setReviewNote('');
-                          setReviewError(null);
-                        }}
-                        className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Approuver</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReviewTarget({ req, decision: 'rejected' });
-                          setReviewNote('');
-                          setReviewError(null);
-                        }}
-                        className="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        <span>Refuser</span>
-                      </button>
-                    </div>
+                    !isPrimaryOwner && currentUid && req.workerUid === currentUid ? (
+                      <div className="shrink-0">
+                        <StatusBadge tone="warning">Auto-validation interdite</StatusBadge>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReviewTarget({ req, decision: 'approved' });
+                            setReviewNote('');
+                            setReviewError(null);
+                          }}
+                          className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Approuver</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReviewTarget({ req, decision: 'rejected' });
+                            setReviewNote('');
+                            setReviewError(null);
+                          }}
+                          className="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Refuser</span>
+                        </button>
+                      </div>
+                    )
                   )}
                 </div>
               );
@@ -311,12 +322,15 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      {w.photoUrl ? (
+                      {w.photoUrl && !brokenAvatarIds[w.id] ? (
                         <img
                           src={w.photoUrl}
                           alt={w.fullName}
                           className="w-12 h-12 rounded-xl object-cover border border-white/15 shrink-0"
                           referrerPolicy="no-referrer"
+                          onError={() =>
+                            setBrokenAvatarIds((prev) => ({ ...prev, [w.id]: true }))
+                          }
                         />
                       ) : (
                         <div className="w-12 h-12 rounded-xl bg-slate-800 text-sky-300 flex items-center justify-center font-extrabold shrink-0 border border-white/10">

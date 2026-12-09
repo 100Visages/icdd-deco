@@ -1,7 +1,11 @@
 import { MusalaClientView, MusalaWorkerReview } from '../types/musala';
 import { fetchClientPortalBySecretToken, submitClientMissionReview } from './useMusala';
 
-const PORTAL_API_BASE = (import.meta.env.VITE_CLIENT_PORTAL_API_URL || '').trim().replace(/\/$/, '');
+const rawPortalApiBase =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? import.meta.env.VITE_CLIENT_PORTAL_API_URL || ''
+    : '';
+const PORTAL_API_BASE = rawPortalApiBase.trim().replace(/\/$/, '');
 
 export const isTrustedPortalBackendConfigured = Boolean(PORTAL_API_BASE);
 

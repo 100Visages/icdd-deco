@@ -472,7 +472,7 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             )}
-            {isAdmin && (
+            {isAdmin && (isPrimaryOwner || sessionStatus === 'active') && (
               <button
                 type="button"
                 onClick={() => onNavigate('admin')}

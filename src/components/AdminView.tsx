@@ -199,7 +199,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
   const unreadNotifsCount = notifications.filter((n) => !n.read).length;
 
   // Loading / Auth Gate
-  if (authLoading || adminCheckLoading) {
+  if (authLoading || adminCheckLoading || (user && sessionStatus === 'loading')) {
     return (
       <div className="flex-1 flex items-center justify-center bg-slate-950/90 text-slate-200 p-6">
         <div className="flex flex-col items-center gap-3">
@@ -210,7 +210,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     );
   }
 
-  if (!user || !isAdmin) {
+  if (!isAdminUnlocked) {
     return (
       <div className="flex-1 flex items-center justify-center p-4 sm:p-8 overflow-y-auto">
         <div className="w-full max-w-md rounded-3xl bg-slate-900/95 border border-white/15 p-7 sm:p-8 shadow-2xl text-center space-y-5">

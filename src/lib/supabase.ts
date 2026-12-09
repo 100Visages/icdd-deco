@@ -22,7 +22,8 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
 export async function uploadFileToSupabase(
   file: File, 
   preferredBucket: string = 'icdd-storage',
-  folder: string = 'media'
+  folder: string = 'media',
+  allowedBuckets?: string[]
 ): Promise<{ url: string; source: 'supabase' | 'fallback'; bucket?: string; objectPath?: string }> {
   const MAX_FALLBACK_BYTES = 300 * 1024;
   const fileExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
@@ -30,15 +31,17 @@ export async function uploadFileToSupabase(
   const fileName = `${folder}/${Date.now()}_${cleanName}.${fileExt}`;
 
   // List of potential buckets to try
-  const candidateBuckets = [
-    preferredBucket,
-    'icdd-storage',
-    'images',
-    'shop',
-    'avatars',
-    'public',
-    'media'
-  ];
+  const candidateBuckets = allowedBuckets && allowedBuckets.length > 0
+    ? allowedBuckets
+    : [
+        preferredBucket,
+        'icdd-storage',
+        'images',
+        'shop',
+        'avatars',
+        'public',
+        'media'
+      ];
   const uniqueBuckets = Array.from(new Set(candidateBuckets));
 
   for (const bucketName of uniqueBuckets) {
@@ -118,7 +121,7 @@ export async function uploadUserAvatar(
   }
 
   const cleanUidFolder = `avatars/${uid}`;
-  const res = await uploadFileToSupabase(file, 'avatars', cleanUidFolder);
+  const res = await uploadFileToSupabase(file, 'avatars', cleanUidFolder, ['avatars', 'icdd-storage']);
   return {
     url: res.url,
     source: res.source,

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavTab } from '../types';
 import { 
   PhoneCall, 
@@ -35,8 +35,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   const { user, userProfile, loading, favorites } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
 
   const avatarSrc = userProfile?.photoUrl || user?.photoURL || '';
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [avatarSrc]);
+  const showAvatarImg = Boolean(avatarSrc && !avatarLoadError);
   const profileTabTarget: NavTab = user ? 'profil' : 'connexion';
 
   const navLinks: { id: NavTab; label: string; icon: React.ElementType; desc: string }[] = [
@@ -113,12 +118,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             title={user ? 'Mon profil & Mon Musala' : 'Connexion / Profil'}
             aria-label={user ? 'Accéder à mon profil' : 'Connexion / Profil'}
           >
-            {avatarSrc ? (
+            {showAvatarImg ? (
               <img
                 src={avatarSrc}
                 alt={userProfile?.displayName || user?.displayName || 'Profil'}
                 className="w-full h-full object-cover"
                 referrerPolicy="no-referrer"
+                onError={() => setAvatarLoadError(true)}
               />
             ) : user ? (
               <span className="text-sm font-bold text-sky-200">
@@ -227,12 +233,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                     }}
                     className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-white/10 transition-colors text-left"
                   >
-                    {avatarSrc ? (
+                    {showAvatarImg ? (
                       <img
                         src={avatarSrc}
                         alt={userProfile?.displayName || user.displayName || 'Utilisateur'}
                         className="w-6 h-6 rounded-full object-cover border border-sky-400"
                         referrerPolicy="no-referrer"
+                        onError={() => setAvatarLoadError(true)}
                       />
                     ) : (
                       <div className="w-6 h-6 rounded-full bg-slate-800 text-white flex items-center justify-center text-[10px] font-bold">
@@ -361,12 +368,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               }`}
               title="Mon profil & Mon Musala"
             >
-              {avatarSrc ? (
+              {showAvatarImg ? (
                 <img
                   src={avatarSrc}
                   alt={userProfile?.displayName || user.displayName || 'Utilisateur'}
                   className="w-6 h-6 rounded-full object-cover border border-sky-400"
                   referrerPolicy="no-referrer"
+                  onError={() => setAvatarLoadError(true)}
                 />
               ) : (
                 <div className="w-6 h-6 rounded-full bg-slate-800 text-white flex items-center justify-center text-[10px] font-bold">

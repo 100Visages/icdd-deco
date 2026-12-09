@@ -15,6 +15,7 @@ import {
   Eye,
   AlertTriangle,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { UserProfile, UserProfileStatus, UserRole } from '../../types';
 import { MusalaPermission } from '../../types/musala';
 import {
@@ -44,6 +45,7 @@ interface AdminWorkspaceProps {
 }
 
 export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
+  const { user, isPrimaryOwner } = useAuth();
   const { users, userPermissions, loading: usersLoading, updateUserRoleAndStatus, saveUserPermissions } = useMusalaUsers(true);
   const { orders } = useMusalaOrders(true);
   const { projects } = useMusalaProjects(true);
@@ -612,6 +614,8 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
           workers={workers}
           positionRequests={positionRequests}
           canManage={canReviewPositions}
+          currentUid={user?.uid}
+          isPrimaryOwner={isPrimaryOwner}
           onReviewRequest={reviewPositionRequest}
           onUpdateOfficialPosition={updateWorkerOfficialPosition}
           onNotify={onNotify}

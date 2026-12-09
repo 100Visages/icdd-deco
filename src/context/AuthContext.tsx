@@ -350,13 +350,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const sessionStatus: SessionStatus = useMemo(() => {
     if (loading || (user && (profileLoading || adminCheckLoading))) return 'loading';
     if (!user) return 'unauthenticated';
-    if (profileMissing) return 'missing_profile';
-    if (profileError && !isAdmin) return 'error';
-    if (!userProfile) return isAdmin ? 'active' : 'missing_profile';
+    const isOwnerAccount = user.uid === PRIMARY_OWNER_UID;
+    if (profileMissing) return isOwnerAccount ? 'active' : 'missing_profile';
+    if (profileError && !isOwnerAccount) return 'error';
+    if (!userProfile) return isOwnerAccount ? 'active' : 'missing_profile';
     if (userProfile.status === 'suspended') return 'suspended';
     if (userProfile.status === 'inactive') return 'inactive';
     return 'active';
-  }, [loading, user, profileLoading, adminCheckLoading, profileMissing, profileError, userProfile, isAdmin]);
+  }, [loading, user, profileLoading, adminCheckLoading, profileMissing, profileError, userProfile]);
 
   const permissions: MusalaPermission[] = useMemo(() => {
     if (sessionStatus !== 'active') return [];

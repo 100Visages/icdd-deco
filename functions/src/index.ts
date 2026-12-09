@@ -329,11 +329,16 @@ export const deleteSupabaseMedia = onRequest({ region: 'europe-west1' }, async (
     return;
   }
 
-  // Verify primary owner UID or active /admins/{uid}
+  // Verify primary owner UID or active /admins/{uid} + active /users/{uid}
   let authorized = uid === PRIMARY_OWNER_UID;
   if (!authorized) {
-    const adminSnap = await db.collection('admins').doc(uid).get();
-    authorized = adminSnap.exists && adminSnap.data()?.active === true;
+    const [adminSnap, userSnap] = await Promise.all([
+      db.collection('admins').doc(uid).get(),
+      db.collection('users').doc(uid).get(),
+    ]);
+    const isAdminActive = adminSnap.exists && adminSnap.data()?.active === true;
+    const isProfileActive = !userSnap.exists || userSnap.data()?.status === 'active';
+    authorized = isAdminActive && isProfileActive;
   }
   if (!authorized) {
     res.status(403).json({ error: 'Admin privileges required' });
@@ -423,9 +428,9 @@ export const deleteOwnAvatar = onRequest({ region: 'europe-west1' }, async (req,
     return;
   }
 
-  // Block suspended / inactive accounts from invoking storage deletion
+  // Block missing, suspended, or inactive accounts from invoking storage deletion
   const userSnap = await db.collection('users').doc(uid).get();
-  if (userSnap.exists && userSnap.data()?.status !== 'active' && uid !== PRIMARY_OWNER_UID) {
+  if (uid !== PRIMARY_OWNER_UID && (!userSnap.exists || userSnap.data()?.status !== 'active')) {
     res.status(403).json({ error: 'Compte inactif ou suspendu.' });
     return;
   }
