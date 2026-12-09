@@ -46,6 +46,10 @@ service cloud.firestore {
         || (
           exists(/databases/$(database)/documents/admins/$(uid))
           && get(/databases/$(database)/documents/admins/$(uid)).data.active == true
+          && (
+            !exists(/databases/$(database)/documents/users/$(uid))
+            || get(/databases/$(database)/documents/users/$(uid)).data.status == 'active'
+          )
         );
     }
 
@@ -131,14 +135,87 @@ service cloud.firestore {
     function isValidUserProfile(data, uid) {
       return (
         data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'workerId', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'workerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'status', 'workerId', 'createdAt', 'updatedAt',
+          'firstName', 'lastName', 'phone', 'photoUrl', 'photoStoragePath', 'bio',
+          'preferredContact', 'emailNotifications'
+        ]) &&
         data.uid is string && data.uid == uid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.email is string && (data.email == '' || (data.email.size() >= 5 && data.email.size() <= 150)) &&
         data.displayName is string && data.displayName.size() >= 0 && data.displayName.size() <= 120 &&
         data.role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager', 'admin'] &&
         data.status in ['active', 'inactive', 'suspended'] &&
         (data.workerId == null || (data.workerId is string && data.workerId.size() >= 1 && data.workerId.size() <= 128)) &&
+        (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 80)) &&
+        (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 80)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500000)) &&
+        (!('photoStoragePath' in data) || (
+          data.photoStoragePath is string &&
+          data.photoStoragePath.size() <= 512 &&
+          !data.photoStoragePath.matches('.*\\.\\..*')
+        )) &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 1000)) &&
+        (!('preferredContact' in data) || data.preferredContact in ['whatsapp', 'phone', 'email']) &&
+        (!('emailNotifications' in data) || data.emailNotifications is bool) &&
         data.createdAt is timestamp &&
+        data.updatedAt == request.time
+      );
+    }
+
+    function isValidWorkerSelfUpdate(inData, exData) {
+      return (
+        inData.diff(exData).affectedKeys().hasOnly([
+          'firstName', 'lastName', 'fullName', 'phone',
+          'photoUrl', 'photoStoragePath', 'skills',
+          'declaredSpecialty', 'bio', 'address', 'updatedAt'
+        ]) &&
+        inData.updatedAt == request.time &&
+        (!('userId' in exData) || inData.userId == exData.userId) &&
+        (!('professionalId' in exData) || inData.professionalId == exData.professionalId) &&
+        (!('functionTitle' in exData) || inData.functionTitle == exData.functionTitle) &&
+        (!('status' in exData) || inData.status == exData.status) &&
+        (!('firstName' in inData) || (inData.firstName is string && inData.firstName.size() <= 80)) &&
+        (!('lastName' in inData) || (inData.lastName is string && inData.lastName.size() <= 80)) &&
+        (!('fullName' in inData) || (inData.fullName is string && inData.fullName.size() >= 2 && inData.fullName.size() <= 120)) &&
+        (!('phone' in inData) || (inData.phone is string && inData.phone.size() <= 40)) &&
+        (!('address' in inData) || (inData.address is string && inData.address.size() <= 200)) &&
+        (!('declaredSpecialty' in inData) || (inData.declaredSpecialty is string && inData.declaredSpecialty.size() <= 120)) &&
+        (!('bio' in inData) || (inData.bio is string && inData.bio.size() <= 1200)) &&
+        (!('photoUrl' in inData) || (inData.photoUrl is string && inData.photoUrl.size() <= 500000)) &&
+        (!('photoStoragePath' in inData) || (
+          inData.photoStoragePath is string &&
+          inData.photoStoragePath.size() <= 512 &&
+          !inData.photoStoragePath.matches('.*\\.\\..*') &&
+          (inData.photoStoragePath == '' || inData.photoStoragePath.matches('^avatars/' + request.auth.uid + '/.+'))
+        )) &&
+        (!('skills' in inData) || (inData.skills is list && inData.skills.size() <= 30))
+      );
+    }
+
+    function isValidPositionRequestCreate(data, reqId) {
+      return (
+        data.keys().hasAll([
+          'id', 'workerId', 'workerUid', 'workerName', 'workerProfessionalId',
+          'currentFunctionTitle', 'requestedFunctionTitle', 'reason',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workerId', 'workerUid', 'workerName', 'workerProfessionalId',
+          'currentFunctionTitle', 'requestedFunctionTitle', 'requestedSpecialty',
+          'reason', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == reqId &&
+        data.workerUid == request.auth.uid &&
+        data.workerId is string && data.workerId.size() >= 1 && data.workerId.size() <= 128 &&
+        data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 120 &&
+        data.workerProfessionalId is string && data.workerProfessionalId.size() <= 60 &&
+        data.currentFunctionTitle is string && data.currentFunctionTitle.size() <= 120 &&
+        data.requestedFunctionTitle is string && data.requestedFunctionTitle.size() >= 2 && data.requestedFunctionTitle.size() <= 120 &&
+        (!('requestedSpecialty' in data) || (data.requestedSpecialty is string && data.requestedSpecialty.size() <= 120)) &&
+        data.reason is string && data.reason.size() >= 10 && data.reason.size() <= 1000 &&
+        data.status == 'pending' &&
+        data.createdAt == request.time &&
         data.updatedAt == request.time
       );
     }
@@ -415,17 +492,28 @@ service cloud.firestore {
         && (
           (
             isOwner(uid)
+            && existing().status == 'active'
             && incoming().role == existing().role
             && incoming().status == existing().status
             && incoming().workerId == existing().workerId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'firstName', 'lastName', 'phone',
+              'photoUrl', 'photoStoragePath', 'bio',
+              'preferredContact', 'emailNotifications', 'updatedAt'
+            ])
+            && (!('photoStoragePath' in incoming()) || incoming().photoStoragePath == '' || incoming().photoStoragePath.matches('^avatars/' + uid + '/.+'))
           )
           || (
             isOwner(uid)
             && isPrimaryOwnerUid(uid)
             && incoming().role == 'admin'
             && incoming().status == 'active'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'firstName', 'lastName', 'phone',
+              'photoUrl', 'photoStoragePath', 'bio',
+              'preferredContact', 'emailNotifications', 'role', 'status', 'updatedAt'
+            ])
+            && (!('photoStoragePath' in incoming()) || incoming().photoStoragePath == '' || incoming().photoStoragePath.matches('^avatars/' + uid + '/.+'))
           )
           || (
             isAdmin()
@@ -492,8 +580,50 @@ service cloud.firestore {
         || hasGrantedPermission('workers.read')
         || (isWorker() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(workerId) && (isAdmin() || isProjectManager() || hasGrantedPermission('workers.create'));
-      allow update: if isValidId(workerId) && (isAdmin() || isProjectManager() || hasGrantedPermission('workers.update'));
+      allow update: if isValidId(workerId) && (
+        isAdmin()
+        || isProjectManager()
+        || hasGrantedPermission('workers.update')
+        || (
+          isActiveStaff()
+          && existing().userId == request.auth.uid
+          && isValidWorkerSelfUpdate(incoming(), existing())
+        )
+      );
       allow delete: if isValidId(workerId) && isAdmin();
+    }
+
+    match /musala_position_requests/{reqId} {
+      allow get: if isValidId(reqId) && (
+        isAdmin()
+        || hasGrantedPermission('workers.update')
+        || (hasActiveProfile() && existing().workerUid == request.auth.uid)
+      );
+      allow list: if isAdmin()
+        || hasGrantedPermission('workers.update')
+        || (hasActiveProfile() && resource.data.workerUid == request.auth.uid);
+      allow create: if isValidId(reqId)
+        && hasActiveProfile()
+        && currentUserRole() in ['worker', 'team_lead', 'customer_manager', 'project_manager', 'admin']
+        && isValidPositionRequestCreate(incoming(), reqId)
+        && exists(/databases/$(database)/documents/musala_workers/$(incoming().workerId))
+        && get(/databases/$(database)/documents/musala_workers/$(incoming().workerId)).data.userId == request.auth.uid;
+      allow update: if isValidId(reqId)
+        && (
+          isPrimaryOwnerUid(request.auth.uid)
+          || ((isAdmin() || hasGrantedPermission('workers.update')) && existing().workerUid != request.auth.uid)
+        )
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (!('reviewedByName' in incoming()) || (incoming().reviewedByName is string && incoming().reviewedByName.size() <= 120))
+        && (!('reviewNote' in incoming()) || (incoming().reviewNote is string && incoming().reviewNote.size() <= 1000))
+        && (!('reviewedAt' in incoming()) || (incoming().reviewedAt is string && incoming().reviewedAt.size() <= 40))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'reviewedByUid', 'reviewedByName', 'reviewNote', 'reviewedAt', 'updatedAt'
+        ]);
+      allow delete: if false;
     }
 
     match /musala_teams/{teamId} {

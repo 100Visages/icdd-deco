@@ -14,6 +14,7 @@ import { PRIMARY_OWNER_UID, useAuth } from '../context/AuthContext';
 import { MusalaProjectMedia, MusalaSettings, SecondaryAdminDoc } from '../types/musala';
 import { logMusalaActivity } from './useMusala';
 import { omitUndefined } from './firestoreClean';
+import { requestPhysicalMediaDeletion } from './clientPortalService';
 
 export const DEFAULT_MUSALA_SETTINGS: MusalaSettings = {
   orgName: 'ICDD.company — Décoration & Aménagement',
@@ -260,12 +261,25 @@ export function useMusalaMedia(enabled = true) {
   };
 
   const deleteMediaRecord = async (mediaId: string) => {
+    const target = media.find((m) => m.id === mediaId);
+    if (auth.currentUser && target?.url) {
+      const idToken = await auth.currentUser.getIdToken();
+      const res = await requestPhysicalMediaDeletion({
+        mediaId,
+        url: target.url,
+        idToken,
+      });
+      if (res.deletedPhysically) {
+        // Cloud Function already deleted both physical Supabase object, Firestore doc & wrote audit log
+        return;
+      }
+    }
     await deleteDoc(doc(db, 'musala_project_media', mediaId));
     await logMusalaActivity({
       action: 'media.delete',
       resourceType: 'musala_project_media',
       resourceId: mediaId,
-      details: `Suppression entrée média ${mediaId}`,
+      details: `Suppression logique entrée média ${mediaId} (mode transitoire sans backend)`,
       actorRole: 'admin',
     });
   };

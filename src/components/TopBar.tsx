@@ -32,9 +32,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   setActiveTab,
   openQuoteModal,
 }) => {
-  const { user, loading, favorites } = useAuth();
+  const { user, userProfile, loading, favorites } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  const avatarSrc = userProfile?.photoUrl || user?.photoURL || '';
+  const profileTabTarget: NavTab = user ? 'profil' : 'connexion';
 
   const navLinks: { id: NavTab; label: string; icon: React.ElementType; desc: string }[] = [
     { id: 'accueil', label: 'Accueil', icon: Home, desc: 'Présentation & Vision' },
@@ -43,7 +46,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     { id: 'shop', label: 'Shop', icon: ShoppingBag, desc: 'Matériaux, Cuisines & Portes' },
     { id: 'musala', label: 'Musala', icon: Briefcase, desc: 'Gestion de chantiers & projets' },
     { id: 'contact', label: 'Contact', icon: Phone, desc: 'Kinshasa & Devis gratuit' },
-    { id: 'connexion', label: 'Connexion / Mon Compte', icon: UserIcon, desc: 'Email, mot de passe & favoris' },
+    {
+      id: profileTabTarget,
+      label: user ? 'Mon profil' : 'Connexion',
+      icon: UserIcon,
+      desc: user ? 'Profil personnel & Mon Musala' : 'Email, mot de passe & favoris',
+    },
   ];
 
   const handleMobileNavClick = (tab: NavTab) => {
@@ -94,21 +102,21 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             id="mobile-btn-profil"
             onClick={() => {
-              setActiveTab('connexion');
+              setActiveTab(profileTabTarget);
               setIsMobileMenuOpen(false);
             }}
             className={`w-11 h-11 rounded-full backdrop-blur-xl border text-white flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.5)] transition-all active:scale-95 cursor-pointer overflow-hidden ${
-              activeTab === 'connexion'
+              activeTab === 'connexion' || activeTab === 'profil'
                 ? 'bg-[#005EA6] border-sky-300'
                 : 'bg-slate-950/70 hover:bg-slate-900/90 border-white/25'
             }`}
-            title={user ? 'Mon profil' : 'Connexion / Profil'}
+            title={user ? 'Mon profil & Mon Musala' : 'Connexion / Profil'}
             aria-label={user ? 'Accéder à mon profil' : 'Connexion / Profil'}
           >
-            {user?.photoURL ? (
+            {avatarSrc ? (
               <img
-                src={user.photoURL}
-                alt={user.displayName || 'Profil'}
+                src={avatarSrc}
+                alt={userProfile?.displayName || user?.displayName || 'Profil'}
                 className="w-full h-full object-cover"
                 referrerPolicy="no-referrer"
               />
@@ -214,15 +222,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setActiveTab('connexion');
+                      setActiveTab('profil');
                       setIsMobileMenuOpen(false);
                     }}
                     className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-white/10 transition-colors text-left"
                   >
-                    {user.photoURL ? (
+                    {avatarSrc ? (
                       <img
-                        src={user.photoURL}
-                        alt={user.displayName || 'Utilisateur'}
+                        src={avatarSrc}
+                        alt={userProfile?.displayName || user.displayName || 'Utilisateur'}
                         className="w-6 h-6 rounded-full object-cover border border-sky-400"
                         referrerPolicy="no-referrer"
                       />
@@ -345,18 +353,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             <div className="w-8 h-8 rounded-full bg-slate-800 animate-pulse border border-white/20" />
           ) : user ? (
             <button
-              onClick={() => setActiveTab('connexion')}
+              onClick={() => setActiveTab('profil')}
               className={`flex items-center gap-1.5 backdrop-blur-xl p-1.5 rounded-full border shadow-lg text-white transition-all cursor-pointer ${
-                activeTab === 'connexion' 
+                activeTab === 'connexion' || activeTab === 'profil'
                   ? 'bg-[#005EA6] border-sky-300 ring-2 ring-sky-400/40' 
                   : 'bg-slate-950/80 hover:bg-slate-900 border-white/20 hover:border-sky-400'
               }`}
-              title="Mon compte & favoris"
+              title="Mon profil & Mon Musala"
             >
-              {user.photoURL ? (
+              {avatarSrc ? (
                 <img
-                  src={user.photoURL}
-                  alt={user.displayName || 'Utilisateur'}
+                  src={avatarSrc}
+                  alt={userProfile?.displayName || user.displayName || 'Utilisateur'}
                   className="w-6 h-6 rounded-full object-cover border border-sky-400"
                   referrerPolicy="no-referrer"
                 />

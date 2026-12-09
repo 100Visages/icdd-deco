@@ -21,6 +21,7 @@ import {
   useMusalaActivityLogs,
   useMusalaAssignments,
   useMusalaOrders,
+  useMusalaPositionRequests,
   useMusalaProjects,
   useMusalaReports,
   useMusalaReviews,
@@ -29,6 +30,7 @@ import {
   useMusalaUsers,
   useMusalaWorkers,
 } from '../../utils/useMusala';
+import { AdminWorkerProfilesTab } from './AdminWorkerProfilesTab';
 import {
   ALL_MUSALA_PERMISSIONS,
   DEFAULT_ROLE_PERMISSIONS,
@@ -45,7 +47,12 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
   const { users, userPermissions, loading: usersLoading, updateUserRoleAndStatus, saveUserPermissions } = useMusalaUsers(true);
   const { orders } = useMusalaOrders(true);
   const { projects } = useMusalaProjects(true);
-  const { workers } = useMusalaWorkers(true);
+  const { workers, updateWorkerOfficialPosition } = useMusalaWorkers(true);
+  const {
+    requests: positionRequests,
+    canReviewAll: canReviewPositions,
+    reviewPositionRequest,
+  } = useMusalaPositionRequests(true);
   const { teams } = useMusalaTeams(true);
   const { assignments } = useMusalaAssignments(true);
   const { tasks } = useMusalaTasks(true);
@@ -53,7 +60,11 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
   const { reviews, moderateReview } = useMusalaReviews(true);
   const { logs, loading: logsLoading } = useMusalaActivityLogs(true);
 
-  const [tab, setTab] = useState<'overview' | 'users' | 'permissions' | 'reviews' | 'logs'>('overview');
+  const [tab, setTab] = useState<'overview' | 'users' | 'workers_profiles' | 'permissions' | 'reviews' | 'logs'>('overview');
+  const pendingPositionRequests = useMemo(
+    () => positionRequests.filter((r) => r.status === 'pending').length,
+    [positionRequests]
+  );
   const [search, setSearch] = useState('');
   const [logSearch, setLogSearch] = useState('');
   const [logPage, setLogPage] = useState(1);
@@ -207,6 +218,11 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
         {[
           { id: 'overview', label: 'Vue globale & KPIs', icon: BarChart3 },
           { id: 'users', label: `Utilisateurs & Rôles (${users.length})`, icon: Users },
+          {
+            id: 'workers_profiles',
+            label: `Profils & Postes${pendingPositionRequests > 0 ? ` (${pendingPositionRequests} en attente)` : ` (${workers.length})`}`,
+            icon: Briefcase,
+          },
           { id: 'permissions', label: 'Matrice Permissions', icon: KeyRound },
           { id: 'reviews', label: `Évaluations (${reviews.length})`, icon: Star },
           { id: 'logs', label: `Journal d’audit (${logs.length})`, icon: Activity },
@@ -588,6 +604,18 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
             </div>
           )}
         </div>
+      )}
+
+      {/* PROFILS TRAVAILLEURS & DEMANDES DE POSTE */}
+      {tab === 'workers_profiles' && (
+        <AdminWorkerProfilesTab
+          workers={workers}
+          positionRequests={positionRequests}
+          canManage={canReviewPositions}
+          onReviewRequest={reviewPositionRequest}
+          onUpdateOfficialPosition={updateWorkerOfficialPosition}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

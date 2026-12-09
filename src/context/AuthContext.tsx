@@ -4,7 +4,9 @@ import {
   collection,
   doc,
   setDoc,
+  updateDoc,
   deleteDoc,
+  writeBatch,
   onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore';
@@ -22,6 +24,13 @@ import {
 import { Project, SessionStatus, UserProfile } from '../types';
 import { MusalaPermission, MusalaUserPermissionsDoc } from '../types/musala';
 import { DEFAULT_ROLE_PERMISSIONS } from '../utils/musalaHelpers';
+import {
+  buildUserSelfUpdatePayload,
+  buildWorkerSelfUpdatePayload,
+  UserSelfEditablePayload,
+  WorkerSelfEditablePayload,
+} from '../utils/profileAccess';
+import { omitUndefined } from '../utils/firestoreClean';
 
 export const PRIMARY_OWNER_UID = 'YBucWrahPPeh39nqcEaBd1ipVic2';
 
@@ -79,6 +88,8 @@ interface AuthContextType {
   sessionStatus: SessionStatus;
   profileError: string | null;
   permissions: MusalaPermission[];
+  explicitGrantedPermissions: MusalaPermission[];
+  revokedPermissions: MusalaPermission[];
   hasPermission: (permission: MusalaPermission) => boolean;
   favorites: string[];
   legacySessionNotice: string | null;
@@ -89,6 +100,12 @@ interface AuthContextType {
   signUpWithEmail: (email: string, password: string, displayName?: string) => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
+  updateMyUserProfile: (input: UserSelfEditablePayload) => Promise<void>;
+  syncOwnProfileAtomic: (params: {
+    userPatch?: UserSelfEditablePayload;
+    workerId?: string | null;
+    workerPatch?: WorkerSelfEditablePayload;
+  }) => Promise<void>;
   toggleFavorite: (project: Project) => Promise<void>;
   isFavorite: (projectId: string) => boolean;
 }
@@ -105,6 +122,8 @@ const AuthContext = createContext<AuthContextType>({
   sessionStatus: 'loading',
   profileError: null,
   permissions: [],
+  explicitGrantedPermissions: [],
+  revokedPermissions: [],
   hasPermission: () => false,
   favorites: [],
   legacySessionNotice: null,
@@ -115,6 +134,8 @@ const AuthContext = createContext<AuthContextType>({
   signUpWithEmail: async () => {},
   resetPassword: async () => {},
   signOut: async () => {},
+  updateMyUserProfile: async () => {},
+  syncOwnProfileAtomic: async () => {},
   toggleFavorite: async () => {},
   isFavorite: () => false,
 });
@@ -387,6 +408,71 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setProfileMissing(false);
   };
 
+  const updateMyUserProfile = async (input: UserSelfEditablePayload) => {
+    if (!user) throw new Error('Vous devez être connecté pour modifier votre profil.');
+    if (sessionStatus !== 'active') {
+      throw new Error('Votre compte doit être actif pour modifier votre profil.');
+    }
+    const check = buildUserSelfUpdatePayload(input as Record<string, unknown>);
+    if (!check.ok) {
+      throw new Error(check.error);
+    }
+    const cleanPayload = omitUndefined(check.payload);
+    if (Object.keys(cleanPayload).length === 0) return;
+
+    await updateDoc(doc(db, 'users', user.uid), {
+      ...cleanPayload,
+      updatedAt: serverTimestamp(),
+    });
+  };
+
+  /**
+   * Atomically updates `users/{uid}` and (when linked & owned) `musala_workers/{workerId}`
+   * inside a single Firestore writeBatch so both collections commit or roll back together.
+   */
+  const syncOwnProfileAtomic = async (params: {
+    userPatch?: UserSelfEditablePayload;
+    workerId?: string | null;
+    workerPatch?: WorkerSelfEditablePayload;
+  }) => {
+    if (!user) throw new Error('Vous devez être connecté pour modifier votre profil.');
+    if (sessionStatus !== 'active') {
+      throw new Error('Votre compte doit être actif pour modifier votre profil.');
+    }
+
+    const batch = writeBatch(db);
+    let hasWrites = false;
+
+    if (params.userPatch && Object.keys(params.userPatch).length > 0) {
+      const uCheck = buildUserSelfUpdatePayload(params.userPatch as Record<string, unknown>);
+      if (!uCheck.ok) throw new Error(uCheck.error || 'Données de profil utilisateur invalides.');
+      const cleanUser = omitUndefined(uCheck.payload);
+      if (Object.keys(cleanUser).length > 0) {
+        batch.update(doc(db, 'users', user.uid), {
+          ...cleanUser,
+          updatedAt: serverTimestamp(),
+        });
+        hasWrites = true;
+      }
+    }
+
+    if (params.workerId && params.workerPatch && Object.keys(params.workerPatch).length > 0) {
+      const wCheck = buildWorkerSelfUpdatePayload(params.workerPatch as Record<string, unknown>);
+      if (!wCheck.ok) throw new Error(wCheck.error || 'Données de profil travailleur invalides.');
+      const cleanWorker = omitUndefined(wCheck.payload);
+      if (Object.keys(cleanWorker).length > 0) {
+        batch.update(doc(db, 'musala_workers', params.workerId), {
+          ...cleanWorker,
+          updatedAt: serverTimestamp(),
+        });
+        hasWrites = true;
+      }
+    }
+
+    if (!hasWrites) return;
+    await batch.commit();
+  };
+
   const isFavorite = (projectId: string) => favorites.includes(projectId);
 
   const toggleFavorite = async (project: Project) => {
@@ -431,6 +517,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sessionStatus,
         profileError,
         permissions,
+        explicitGrantedPermissions: customPermissions?.granted || [],
+        revokedPermissions: customPermissions?.revoked || [],
         hasPermission,
         favorites,
         legacySessionNotice,
@@ -441,6 +529,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signUpWithEmail,
         resetPassword,
         signOut,
+        updateMyUserProfile,
+        syncOwnProfileAtomic,
         toggleFavorite,
         isFavorite,
       }}

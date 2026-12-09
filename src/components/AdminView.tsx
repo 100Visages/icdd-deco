@@ -73,12 +73,16 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     isAdmin,
     isPrimaryOwner,
     ownerAdminDocExists,
+    sessionStatus,
     loading: authLoading,
     adminCheckLoading,
     signOut,
   } = useAuth();
 
-  const isAdminUnlocked = Boolean(user && isAdmin);
+  // Primary owner UID stays immune to accidental lockout; secondary admins MUST have an active profile
+  const isAdminUnlocked = Boolean(
+    user && isAdmin && (isPrimaryOwner || sessionStatus === 'active')
+  );
 
   const [activeModule, setActiveModule] = useState<AdminModuleId>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -216,25 +220,35 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
           <div className="space-y-2">
             <h2 className="text-xl font-extrabold text-white">Accès Administrateur Restreint</h2>
             <p className="text-xs text-slate-300 leading-relaxed">
-              {user
+              {sessionStatus === 'suspended' || sessionStatus === 'inactive'
+                ? `Votre compte est actuellement ${sessionStatus === 'suspended' ? 'suspendu' : 'désactivé'}. L’accès à l’administration est bloqué côté serveur.`
+                : user
                 ? "Votre compte n’est pas autorisé à accéder à l’administration ICDD.company. L’accès est vérifié côté serveur via votre UID Firebase."
                 : "Veuillez vous connecter avec un compte administrateur autorisé."}
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-2">
-            {!user && (
+            {!user ? (
               <button
                 type="button"
                 onClick={() => onNavigate('connexion')}
-                className="px-5 py-2.5 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-semibold transition"
+                className="px-5 py-2.5 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-semibold transition cursor-pointer"
               >
                 Se connecter
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate('profil')}
+                className="px-5 py-2.5 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-semibold transition cursor-pointer"
+              >
+                Mon profil
               </button>
             )}
             <button
               type="button"
               onClick={() => onNavigate('accueil')}
-              className="px-5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-slate-200 inline-flex items-center justify-center gap-1.5"
+              className="px-5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> Retour au site
             </button>

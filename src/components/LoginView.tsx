@@ -20,16 +20,20 @@ import { useAuth } from '../context/AuthContext';
 import { getFirebaseAuthErrorMessage } from '../lib/firebase';
 import { ICDD_PROJECTS } from '../data/projects';
 import { Project, NavTab } from '../types';
+import { MusalaInternalSpace } from '../utils/profileAccess';
+import { UniversalProfileView } from './profile/UniversalProfileView';
 
 interface LoginViewProps {
   onOpenQuoteModal?: () => void;
   onNavigate?: (tab: NavTab) => void;
+  onOpenMusalaSpace?: (space: MusalaInternalSpace) => void;
   onSelectProject?: (project: Project) => void;
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({
   onOpenQuoteModal,
   onNavigate,
+  onOpenMusalaSpace,
   onSelectProject,
 }) => {
   const { 
@@ -217,164 +221,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         {/* ========================================================= */}
-        {/* STATE A: UTILISATEUR CONNECTÉ (Mon Compte & Favoris)       */}
+        {/* STATE A: UTILISATEUR CONNECTÉ -> Profil Universel ICDD     */}
         {/* ========================================================= */}
         {user ? (
-          <div className="space-y-7">
-
-            {/* Profil épuré sans boîte épaisse */}
-            <div className="pb-6 border-b border-white/10 flex items-center gap-4">
-              {user.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName || 'Utilisateur'}
-                  className="w-14 h-14 rounded-full object-cover border border-white/25 flex-shrink-0"
-                  referrerPolicy="no-referrer"
-                />
-              ) : (
-                <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#005EA6] to-[#00D7FF] text-white flex items-center justify-center text-xl font-bold flex-shrink-0">
-                  {user.displayName ? user.displayName.charAt(0).toUpperCase() : user.email?.charAt(0).toUpperCase() || <UserIcon className="w-6 h-6" />}
-                </div>
-              )}
-
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex items-center gap-3 flex-wrap">
-                  <span className="font-bold text-lg sm:text-xl text-white truncate">
-                    {user.displayName || 'Client ICDD'}
-                  </span>
-                  <span className="text-xs font-medium text-emerald-400 inline-flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Connecté</span>
-                  </span>
-                </div>
-
-                {user.email && (
-                  <p className="text-xs sm:text-sm text-slate-300 truncate">
-                    {user.email}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Ligne compacte d'informations essentielles */}
-            <div className="pb-6 border-b border-white/10 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs sm:text-sm text-slate-300">
-              <span className="tabular-nums">
-                <strong className="font-bold text-white">{favorites.length}</strong>{' '}
-                {favorites.length > 1 ? 'projets sauvegardés' : 'projet sauvegardé'}
-              </span>
-              <span aria-hidden="true" className="text-white/25">·</span>
-              <span>
-                Devis en ligne : <strong className="font-semibold text-emerald-400">Actif</strong>
-              </span>
-              <span aria-hidden="true" className="text-white/25">·</span>
-              <span className="text-slate-400">Assistance WhatsApp 6j/7</span>
-            </div>
-
-            {/* Réalisations favorites dans le flux */}
-            {favoriteProjects.length > 0 ? (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-4">
-                  <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                    <Bookmark className="w-4 h-4 text-sky-400 fill-sky-400" />
-                    <span>Vos réalisations favorites ({favoriteProjects.length})</span>
-                  </h2>
-                  {onNavigate && (
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('realisations')}
-                      className="text-xs text-sky-300 hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Voir la galerie →
-                    </button>
-                  )}
-                </div>
-
-                <div className="space-y-2.5">
-                  {favoriteProjects.map((p) => (
-                    <div
-                      key={p.id}
-                      onClick={() => {
-                        if (onSelectProject) onSelectProject(p);
-                        else if (onNavigate) onNavigate('realisations');
-                      }}
-                      className="flex items-center gap-4 p-3 rounded-2xl bg-slate-950/45 hover:bg-slate-900/70 backdrop-blur-md border border-white/10 hover:border-sky-400/40 transition-all cursor-pointer group"
-                    >
-                      <img
-                        src={p.coverImage}
-                        alt={p.title}
-                        className="w-14 h-14 rounded-xl object-cover flex-shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="text-sm font-bold text-white truncate group-hover:text-sky-300 transition-colors">
-                          {p.title}
-                        </div>
-                        <div className="text-xs text-slate-300 truncate">
-                          {p.category} · {p.location} ({p.area} m²)
-                        </div>
-                      </div>
-                      <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-sky-300 transition-colors flex-shrink-0" />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="py-4 space-y-2">
-                <p className="text-sm text-slate-200 font-medium">
-                  Aucun projet sauvegardé pour l'instant
-                </p>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Parcourez la section Réalisations et cliquez sur l'icône marque-page pour retrouver vos décors préférés ici.
-                </p>
-                {onNavigate && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('realisations')}
-                    className="pt-1 text-xs font-semibold text-sky-300 hover:text-white transition-colors cursor-pointer inline-flex items-center gap-1"
-                  >
-                    <span>Explorer les réalisations ICDD →</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Boutons d'action simplifiés en bas de page */}
-            <div className="pt-4 border-t border-white/10 space-y-4">
-              {onOpenQuoteModal && (
-                <button
-                  type="button"
-                  onClick={onOpenQuoteModal}
-                  className="w-full sm:w-auto sm:min-w-[320px] py-3 px-6 rounded-2xl bg-gradient-to-r from-[#005EA6] to-[#0077c8] hover:from-[#006ec4] text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-[#005EA6]/25 flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-98 border border-sky-400/35"
-                >
-                  <PhoneCall className="w-4 h-4 text-sky-200" />
-                  <span>Calculer un devis avec mes coordonnées</span>
-                </button>
-              )}
-
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1">
-                {onNavigate && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('admin')}
-                    className="py-1.5 text-xs font-medium text-emerald-400/90 hover:text-emerald-300 flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Accéder à l'Espace Administrateur ICDD</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="py-1.5 text-xs font-medium text-slate-400 hover:text-rose-300 flex items-center gap-1.5 cursor-pointer transition-colors"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Se déconnecter</span>
-                </button>
-              </div>
-            </div>
-
-          </div>
+          <UniversalProfileView
+            embedded
+            onNavigate={(tab) => onNavigate?.(tab)}
+            onOpenMusalaSpace={(space) => {
+              if (onOpenMusalaSpace) onOpenMusalaSpace(space);
+              else onNavigate?.('musala');
+            }}
+            onOpenQuoteModal={onOpenQuoteModal}
+            onSelectProject={onSelectProject}
+          />
         ) : (
           /* ========================================================= */
           /* STATE B: UTILISATEUR DÉCONNECTÉ (Formulaire Email / Pass)  */

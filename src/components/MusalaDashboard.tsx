@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ShieldCheck,
   ArrowLeft,
@@ -7,10 +7,15 @@ import {
   CheckCircle2,
   KeyRound,
   Ban,
+  User as UserIcon,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { NavTab, UserRole } from '../types';
 import { ROLE_LABELS } from '../utils/musalaHelpers';
+import {
+  MusalaInternalSpace,
+  resolveAuthorizedMusalaSpaces,
+} from '../utils/profileAccess';
 import { AdminWorkspace } from './musala/AdminWorkspace';
 import { ProjectManagerWorkspace } from './musala/ProjectManagerWorkspace';
 import { CustomerManagerWorkspace } from './musala/CustomerManagerWorkspace';
@@ -19,14 +24,52 @@ import { WorkerWorkspace } from './musala/WorkerWorkspace';
 
 interface MusalaDashboardProps {
   onNavigate: (tab: NavTab) => void;
+  requestedSpace?: MusalaInternalSpace | null;
+  onSpaceChange?: (space: MusalaInternalSpace, replace?: boolean) => void;
 }
 
-type InternalSpace = 'admin' | 'project_manager' | 'customer_manager' | 'team_lead' | 'worker';
-
-export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({ onNavigate }) => {
-  const { user, userProfile, isAdmin, sessionStatus, profileError } = useAuth();
-  const [adminViewAs, setAdminViewAs] = useState<InternalSpace>('admin');
+export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
+  onNavigate,
+  requestedSpace = null,
+  onSpaceChange,
+}) => {
+  const { user, userProfile, isAdmin, isPrimaryOwner, sessionStatus, profileError, permissions } = useAuth();
+  const [selectedSpace, setSelectedSpace] = useState<MusalaInternalSpace>('worker');
+  const [deniedSpaceNotice, setDeniedSpaceNotice] = useState<string | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
+
+  const access = useMemo(
+    () =>
+      resolveAuthorizedMusalaSpaces({
+        userProfile,
+        sessionStatus,
+        isAdmin,
+        isPrimaryOwner,
+        permissions,
+      }),
+    [userProfile, sessionStatus, isAdmin, isPrimaryOwner, permissions]
+  );
+
+  useEffect(() => {
+    if (!access.canAccessMusala || !access.defaultSpace) return;
+    if (requestedSpace) {
+      if (access.spaces.some((s) => s.id === requestedSpace)) {
+        setSelectedSpace(requestedSpace);
+        setDeniedSpaceNotice(null);
+        onSpaceChange?.(requestedSpace, true);
+      } else {
+        setSelectedSpace(access.defaultSpace);
+        setDeniedSpaceNotice(
+          `L’espace « ${ROLE_LABELS[requestedSpace] || requestedSpace} » n’est pas autorisé pour votre compte. Redirection vers votre espace autorisé.`
+        );
+        onSpaceChange?.(access.defaultSpace, true);
+      }
+    } else if (!access.spaces.some((s) => s.id === selectedSpace)) {
+      setSelectedSpace(access.defaultSpace);
+      setDeniedSpaceNotice(null);
+      onSpaceChange?.(access.defaultSpace, true);
+    }
+  }, [access, requestedSpace]);
 
   const showNotification = (msg: string) => {
     setNotification(msg);
@@ -101,12 +144,20 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({ onNavigate }) 
           <p className="text-xs text-slate-300 leading-relaxed">
             Votre accès à Musala est actuellement restreint. Contactez la direction ICDD pour toute réactivation.
           </p>
-          <button
-            onClick={() => onNavigate('accueil')}
-            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-white/15 cursor-pointer"
-          >
-            Retour à l’accueil
-          </button>
+          <div className="flex justify-center gap-2">
+            <button
+              onClick={() => onNavigate('profil')}
+              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-white/15 cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <UserIcon className="w-3.5 h-3.5" /> Mon profil
+            </button>
+            <button
+              onClick={() => onNavigate('accueil')}
+              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-white/15 cursor-pointer"
+            >
+              Retour à l’accueil
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -158,12 +209,12 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({ onNavigate }) 
               Votre compte est un compte <strong>Client</strong>. Pour suivre votre commande ou chantier, utilisez la page dédiée <code className="text-sky-300">/musala/client</code> avec l’identifiant secret transmis par ICDD.
             </p>
           </div>
-          <div className="flex justify-center gap-3">
+          <div className="flex flex-wrap justify-center gap-3">
             <button
-              onClick={() => onNavigate('accueil')}
-              className="px-4 py-2.5 rounded-xl bg-slate-900 text-slate-200 text-xs font-bold border border-white/15 cursor-pointer"
+              onClick={() => onNavigate('profil')}
+              className="px-4 py-2.5 rounded-xl bg-slate-900 text-slate-200 text-xs font-bold border border-white/15 cursor-pointer inline-flex items-center gap-1.5"
             >
-              Accueil
+              <UserIcon className="w-3.5 h-3.5" /> Mon profil
             </button>
             <button
               onClick={() => onNavigate('musala_client')}
@@ -177,7 +228,9 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({ onNavigate }) 
     );
   }
 
-  const activeSpace: InternalSpace = isAdmin ? adminViewAs : (effectiveRole as InternalSpace);
+  const activeSpace: MusalaInternalSpace = access.spaces.some((s) => s.id === selectedSpace)
+    ? selectedSpace
+    : access.defaultSpace || (effectiveRole as MusalaInternalSpace);
 
   return (
     <div id="musala-view-container" className="w-full h-full pt-24 sm:pt-28 pb-16 px-4 sm:px-6 md:px-10 overflow-y-auto text-white">
@@ -207,6 +260,14 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({ onNavigate }) 
               {ROLE_LABELS[effectiveRole]}
             </span>
             <button
+              onClick={() => onNavigate('profil')}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold border border-white/15 cursor-pointer flex items-center gap-1.5"
+              title="Revenir à votre profil personnel ICDD"
+            >
+              <UserIcon className="w-3.5 h-3.5 text-[#00D7FF]" />
+              <span>Mon profil</span>
+            </button>
+            <button
               onClick={() => onNavigate('musala_client')}
               className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-white/15 cursor-pointer flex items-center gap-1.5"
             >
@@ -225,33 +286,48 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({ onNavigate }) 
           </div>
         </div>
 
-        {/* Owner / Admin Workspace Switcher (owner also acts as PM / can supervise every space) */}
-        {isAdmin && (
+        {/* Workspace Switcher — strictly lists ONLY spaces authorized by server-backed role/permissions */}
+        {access.spaces.length > 1 && (
           <div className="flex items-center gap-2 flex-wrap p-3 rounded-2xl bg-slate-950/70 border border-white/10 text-xs">
             <span className="text-slate-400 font-bold uppercase text-[10px] tracking-wider px-2">
               Espace actif :
             </span>
-            {(
-              [
-                ['admin', 'Administration centrale'],
-                ['project_manager', 'Project Manager'],
-                ['customer_manager', 'Responsable Client'],
-                ['team_lead', 'Chef d’équipe'],
-                ['worker', 'Travailleur'],
-              ] as const
-            ).map(([key, label]) => (
+            {access.spaces.map((sp) => (
               <button
-                key={key}
-                onClick={() => setAdminViewAs(key)}
+                key={sp.id}
+                onClick={() => {
+                  setSelectedSpace(sp.id);
+                  setDeniedSpaceNotice(null);
+                  onSpaceChange?.(sp.id, false);
+                }}
                 className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-colors ${
-                  adminViewAs === key
+                  activeSpace === sp.id
                     ? 'bg-sky-500/30 border border-sky-400/60 text-white'
                     : 'bg-slate-900/70 hover:bg-slate-800 text-slate-300 border border-white/10'
                 }`}
               >
-                {label}
+                {sp.label}
               </button>
             ))}
+          </div>
+        )}
+
+        {deniedSpaceNotice && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-amber-100 text-xs font-semibold flex items-center justify-between gap-3"
+          >
+            <span className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>{deniedSpaceNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setDeniedSpaceNotice(null)}
+              className="text-amber-200 hover:text-white text-[11px] font-bold cursor-pointer shrink-0"
+            >
+              Fermer
+            </button>
           </div>
         )}
 

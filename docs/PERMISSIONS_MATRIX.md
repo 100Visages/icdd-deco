@@ -30,16 +30,17 @@
 | `app_settings/catalog_meta` | get | get | get | get | get | get | R/W | R/W |
 | `app_settings/counters` | — | — | get | get | get/W | get | R/W | R/W |
 | `app_settings/musala_config` | — | — | get | get | get | get | R uniquement | **R/W (Owner)** |
-| `users` | — | — | Own R / `displayName` | Own R / `displayName` | Own R / `displayName` | Own R / `displayName` | R/C/U (non-admin) | R/C/U |
+| `users` | — | — | Own R / profil perso (actif) | Own R / profil perso (actif) | Own R / profil perso (actif) | Own R / profil perso (actif) | R/C/U (non-admin) | R/C/U |
 | `admins` | — | — | Own get | Own get | Own get | Own get | get | **list/C/U (Owner)** |
 | `musala_user_permissions` | — | — | Own get | Own get | Own get | Own get | R uniquement | **R/C/U/D (Owner)** |
-| `musala_workers` | — | — | Own (`userId`) | R | R | R/C/U | R/C/U/D | R/C/U/D |
-| `musala_teams` | — | — | R | R | R | R/C/U | R/C/U/D | R/C/U/D |
+| `musala_workers` | — | — | Own R / **self-update borné** (`userId`) | R (+ own self-update) | R (+ own self-update) | R/C/U | R/C/U/D | R/C/U/D |
+| `musala_position_requests` | — | — | Own R / C (`pending`) | Own R / C (`pending`) | Own R / C (`pending`) | Own R / C (`pending`) | R / U (`approved`/`rejected`) | R / U (`approved`/`rejected`) |
+| `musala_teams` | — | — | **Own `memberIds`** R | **Own `leadUid`** R | R | R/C/U | R/C/U/D | R/C/U/D |
 | `musala_orders` | — | — | — | — | R/C/U | R + **U conversion seul.** | R/C/U/D | R/C/U/D |
 | `musala_projects` | — | — | Assigned R | Assigned R | R + `stages` publish | R/C/U | R/C/U/D | R/C/U/D |
 | `musala_assignments` | — | — | Own R + statut exécution | **Own `teamLeadUid`** R + vérif. | R | R/C/U | R/C/U/D | R/C/U/D |
-| `musala_tasks` | — | — | Own R + statut (no approve) | **Own `teamLeadUid`** R/C/U (no approve) | — | R/C/U (no self-approve) | R/C/U/D | R/C/U/D |
-| `musala_progress_reports` | — | — | Own R/C/resubmit | **Own `teamLeadUid`** R + verify (Step 1) | — | R + validate (Step 2) | R/C/U/D | R/C/U/D |
+| `musala_tasks` | — | — | Own R + statut (no approve) | **Own `teamLeadUid`** R/C (no approve)/U | — | R/C/U (no self-approve) | R/C/U/D | R/C/U/D |
+| `musala_progress_reports` | — | — | Own R/C/resubmit (**champs figés**) | **Own `teamLeadUid`** R + verify (Step 1) | — | R + validate (Step 2) | R/C/U/D | R/C/U/D |
 | `musala_worker_reviews` | — | **C AFTER_MISSION strict** | Own (`workerId`) R | — | R | R/C (`internal`) | R/C/U (mod.)/D | R/C/U (mod.)/D |
 | `musala_project_media` | — | — | `worker_authorized`/`client_approved` | `worker_authorized`/`client_approved` | R/C/U | R/C/U | R/C/U/D | R/C/U/D |
 | `musala_client_access` | — | get by hash (active + unexpired) | — | — | R/C/U | R | R/C/U/D | R/C/U/D |
@@ -55,3 +56,4 @@
 4. **Isolation inter-équipes** : le `team_lead` est strictement borné à `teamLeadUid == request.auth.uid` sur `musala_assignments`, `musala_tasks` et `musala_progress_reports`.
 5. **AFTER_MISSION serveur** : un avis client n'est accepté que si la mission existe, a le statut `validated` ou `closed`, correspond au `workerId` et appartient à la commande/projet du jeton actif et non expiré (`expiresAtTs > request.time`).
 6. **Journaux d'audit immuables** : `update` et `delete` sont interdits (`if false`), `actorId` doit égaler `request.auth.uid`, et `actorRole` est validé côté serveur contre l'identité réelle de l'appelant.
+7. **Profils & demandes de poste bornés** : un utilisateur actif ne peut modifier que ses champs personnels autorisés (jamais `role`, `status`, `workerId`, `uid`, `email`). Un travailleur lié ne peut modifier que ses champs professionnels autorisés (jamais `functionTitle` officiel, `status`, `teamId`, `verifiedSkills`, salaire). Le poste officiel ne change que via approbation explicite d'un administrateur autorisé sur `musala_position_requests`. La suppression physique d'avatar (`deleteOwnAvatar`) est strictement confinée à `avatars/{uid}/...`.

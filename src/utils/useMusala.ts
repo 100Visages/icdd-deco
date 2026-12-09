@@ -26,6 +26,7 @@ import {
   MusalaNotification,
   MusalaOrder,
   MusalaPermission,
+  MusalaPositionRequest,
   MusalaProgressReport,
   MusalaProject,
   MusalaTask,
@@ -37,6 +38,13 @@ import {
 } from '../types/musala';
 import { generateSecretAccessToken, sha256Hex } from './musalaHelpers';
 import { omitUndefined } from './firestoreClean';
+import {
+  buildWorkerSelfUpdatePayload,
+  canApproveSpecificPositionRequest,
+  canReviewPositionRequests,
+  validatePositionRequestInput,
+  WorkerSelfEditablePayload,
+} from './profileAccess';
 
 const VALID_AUDIT_ROLES = new Set([
   'owner',
@@ -684,6 +692,80 @@ export function useMusalaWorkers(enabled = true) {
     return docId;
   };
 
+  /**
+   * Scoped self-update for an authenticated worker (or staff linked to a worker profile).
+   * Strictly strips forbidden fields (functionTitle, status, userId, teamId, salary, etc.)
+   * matching `isValidWorkerSelfUpdate` in firestore.rules.
+   */
+  const updateMyWorkerProfile = async (
+    workerId: string,
+    input: WorkerSelfEditablePayload
+  ) => {
+    if (!auth.currentUser) throw new Error('Non authentifié.');
+    const check = buildWorkerSelfUpdatePayload(input as Record<string, unknown>);
+    if (!check.ok) {
+      throw new Error(check.error);
+    }
+    const cleanPayload = omitUndefined(check.payload);
+    if (Object.keys(cleanPayload).length === 0) return;
+
+    await updateDoc(doc(db, 'musala_workers', workerId), {
+      ...cleanPayload,
+      updatedAt: serverTimestamp(),
+    });
+    await logMusalaActivity({
+      action: 'worker.profile_self_update',
+      resourceType: 'musala_workers',
+      resourceId: workerId,
+      details: `Mise à jour du profil travailleur (champs: ${Object.keys(cleanPayload).join(', ')})`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'worker',
+    });
+  };
+
+  /**
+   * Admin / authorized staff update of a worker's official position (`functionTitle`).
+   * Strictly logged in immutable `musala_activity_logs` and notified to the worker.
+   */
+  const updateWorkerOfficialPosition = async (params: {
+    workerId: string;
+    workerUid?: string;
+    workerName: string;
+    previousTitle: string;
+    newTitle: string;
+    newSpecialty?: string;
+    note?: string;
+  }) => {
+    const cleanTitle = params.newTitle.trim();
+    if (cleanTitle.length < 2 || cleanTitle.length > 120) {
+      throw new Error('Le poste officiel doit contenir entre 2 et 120 caractères.');
+    }
+    const patch: Record<string, unknown> = {
+      functionTitle: cleanTitle,
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof params.newSpecialty === 'string' && params.newSpecialty.trim()) {
+      patch.specialty = params.newSpecialty.trim().slice(0, 120);
+    }
+    await updateDoc(doc(db, 'musala_workers', params.workerId), patch);
+    await logMusalaActivity({
+      action: 'worker.official_position_update',
+      resourceType: 'musala_workers',
+      resourceId: params.workerId,
+      beforeSummary: params.previousTitle || 'Non défini',
+      afterSummary: cleanTitle,
+      details: `Poste officiel de ${params.workerName} modifié : "${params.previousTitle || '—'}" → "${cleanTitle}"${params.note ? ` (${params.note.slice(0, 200)})` : ''}`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+    });
+    if (params.workerUid) {
+      await sendMusalaNotification({
+        userId: params.workerUid,
+        title: 'Poste officiel ICDD mis à jour',
+        message: `Votre poste officiel est désormais : ${cleanTitle}.${params.note ? ` Note : ${params.note}` : ''}`,
+        type: 'validation',
+      });
+    }
+  };
+
   const deleteWorker = async (workerId: string) => {
     await deleteDoc(doc(db, 'musala_workers', workerId));
     await logMusalaActivity({
@@ -694,7 +776,234 @@ export function useMusalaWorkers(enabled = true) {
     });
   };
 
-  return { workers, loading, error, saveWorker, deleteWorker };
+  return {
+    workers,
+    loading,
+    error,
+    saveWorker,
+    updateMyWorkerProfile,
+    updateWorkerOfficialPosition,
+    deleteWorker,
+  };
+}
+
+// ============================================================================
+// POSITION / SPECIALTY CHANGE REQUESTS (Worker submits -> Admin approves/rejects)
+// ============================================================================
+export function useMusalaPositionRequests(enabled = true) {
+  const {
+    user,
+    userProfile,
+    isAdmin,
+    isPrimaryOwner,
+    explicitGrantedPermissions,
+    revokedPermissions,
+    sessionStatus,
+  } = useAuth();
+  const [requests, setRequests] = useState<MusalaPositionRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Strict 1:1 mirror of firestore.rules (isAdmin() || hasGrantedPermission('workers.update'))
+  // Prevents Project Managers from triggering an unauthorized collection-wide list query.
+  const canReviewAll = canReviewPositionRequests({
+    sessionStatus,
+    isAdmin,
+    isPrimaryOwner,
+    explicitGrantedPermissions,
+    revokedPermissions,
+  });
+
+  useEffect(() => {
+    if (!enabled || sessionStatus !== 'active' || !user) {
+      setRequests([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    const colRef = collection(db, 'musala_position_requests');
+    const q = canReviewAll
+      ? query(colRef, limit(150))
+      : query(colRef, where('workerUid', '==', user.uid), limit(50));
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const list: MusalaPositionRequest[] = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MusalaPositionRequest, 'id'>),
+        }));
+        list.sort((a, b) => {
+          const ta = (a.createdAt as Timestamp | undefined)?.toMillis?.() || 0;
+          const tb = (b.createdAt as Timestamp | undefined)?.toMillis?.() || 0;
+          return tb - ta;
+        });
+        setRequests(list);
+        setError(null);
+        setLoading(false);
+      },
+      (err) => {
+        setError(logListenerError(err, OperationType.LIST, 'musala_position_requests'));
+        setRequests([]);
+        setLoading(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [enabled, sessionStatus, user?.uid, canReviewAll]);
+
+  const submitPositionRequest = async (params: {
+    worker: MusalaWorker;
+    requestedFunctionTitle: string;
+    requestedSpecialty?: string;
+    reason: string;
+  }) => {
+    if (!auth.currentUser) throw new Error('Non authentifié.');
+    if (params.worker.userId !== auth.currentUser.uid) {
+      throw new Error('Vous ne pouvez soumettre une demande que pour votre propre fiche travailleur.');
+    }
+    const validation = validatePositionRequestInput({
+      currentFunctionTitle: params.worker.functionTitle || '',
+      requestedFunctionTitle: params.requestedFunctionTitle,
+      requestedSpecialty: params.requestedSpecialty,
+      reason: params.reason,
+    });
+    if (!validation.ok) {
+      throw new Error(validation.error);
+    }
+
+    const reqId = `preq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const docData = omitUndefined({
+      id: reqId,
+      workerId: params.worker.id,
+      workerUid: auth.currentUser.uid,
+      workerName: (params.worker.fullName || userProfile?.displayName || 'Travailleur').slice(0, 120),
+      workerProfessionalId: (params.worker.professionalId || '').slice(0, 60),
+      currentFunctionTitle: (params.worker.functionTitle || '').slice(0, 120),
+      requestedFunctionTitle: validation.requestedFunctionTitle,
+      ...(validation.requestedSpecialty
+        ? { requestedSpecialty: validation.requestedSpecialty }
+        : {}),
+      reason: validation.reason,
+      status: 'pending' as const,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(doc(db, 'musala_position_requests', reqId), docData);
+    await logMusalaActivity({
+      action: 'worker.position_request_create',
+      resourceType: 'musala_position_requests',
+      resourceId: reqId,
+      beforeSummary: params.worker.functionTitle || 'Non défini',
+      afterSummary: validation.requestedFunctionTitle,
+      details: `Demande de changement de poste soumise par ${params.worker.fullName} : "${params.worker.functionTitle || '—'}" → "${validation.requestedFunctionTitle}"`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'worker',
+    });
+    return reqId;
+  };
+
+  const reviewPositionRequest = async (
+    req: MusalaPositionRequest,
+    decision: 'approved' | 'rejected',
+    reviewNote: string = ''
+  ) => {
+    if (!auth.currentUser) throw new Error('Non authentifié.');
+    const guard = canApproveSpecificPositionRequest({
+      callerUid: auth.currentUser.uid,
+      sessionStatus,
+      isAdmin,
+      isPrimaryOwner,
+      explicitGrantedPermissions,
+      revokedPermissions,
+      requestWorkerUid: req.workerUid,
+      requestStatus: req.status,
+    });
+    if (!guard.ok) {
+      throw new Error('error' in guard ? guard.error : 'Action non autorisée.');
+    }
+
+    const reviewerUid = auth.currentUser.uid;
+    const reviewerName = (
+      userProfile?.displayName ||
+      auth.currentUser.displayName ||
+      auth.currentUser.email ||
+      'Administrateur'
+    ).slice(0, 120);
+    const cleanNote = reviewNote.trim().slice(0, 1000);
+    const nowIso = new Date().toISOString();
+
+    const reqRef = doc(db, 'musala_position_requests', req.id);
+    const workerRef = doc(db, 'musala_workers', req.workerId);
+
+    // Atomic transaction: guarantees request status transition + official functionTitle update
+    // commit or roll back together and prevents concurrent double-review.
+    await runTransaction(db, async (tx) => {
+      const liveSnap = await tx.get(reqRef);
+      if (!liveSnap.exists()) {
+        throw new Error('Demande de changement de poste introuvable.');
+      }
+      const liveData = liveSnap.data() as MusalaPositionRequest;
+      if (liveData.status !== 'pending') {
+        throw new Error('Cette demande a déjà été traitée par un autre administrateur.');
+      }
+
+      tx.update(reqRef, {
+        status: decision,
+        reviewedByUid: reviewerUid,
+        reviewedByName: reviewerName,
+        reviewNote: cleanNote,
+        reviewedAt: nowIso,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (decision === 'approved') {
+        const workerPatch: Record<string, unknown> = {
+          functionTitle: liveData.requestedFunctionTitle.slice(0, 120),
+          updatedAt: serverTimestamp(),
+        };
+        if (liveData.requestedSpecialty?.trim()) {
+          workerPatch.specialty = liveData.requestedSpecialty.trim().slice(0, 120);
+        }
+        tx.update(workerRef, workerPatch);
+      }
+    });
+
+    await logMusalaActivity({
+      action: decision === 'approved' ? 'worker.position_request_approve' : 'worker.position_request_reject',
+      resourceType: 'musala_position_requests',
+      resourceId: req.id,
+      beforeSummary: req.currentFunctionTitle || 'Non défini',
+      afterSummary: decision === 'approved' ? req.requestedFunctionTitle : `Refusé (${req.requestedFunctionTitle})`,
+      details: `Demande ${req.id} de ${req.workerName} ${decision === 'approved' ? 'approuvée' : 'refusée'}${cleanNote ? ` — Motif : ${cleanNote}` : ''}`,
+      actorRole: isPrimaryOwner ? 'owner' : isAdmin ? 'admin' : userProfile?.role || 'staff',
+    });
+
+    await sendMusalaNotification({
+      userId: req.workerUid,
+      title:
+        decision === 'approved'
+          ? 'Demande de poste approuvée'
+          : 'Demande de poste refusée',
+      message:
+        decision === 'approved'
+          ? `Votre poste officiel chez ICDD a été mis à jour : ${req.requestedFunctionTitle}.${cleanNote ? ` Commentaire : ${cleanNote}` : ''}`
+          : `Votre demande pour le poste "${req.requestedFunctionTitle}" n’a pas été retenue.${cleanNote ? ` Motif : ${cleanNote}` : ''}`,
+      type: decision === 'approved' ? 'validation' : 'general',
+    });
+  };
+
+  return {
+    requests,
+    loading,
+    error,
+    canReviewAll,
+    submitPositionRequest,
+    reviewPositionRequest,
+  };
 }
 
 // ============================================================================

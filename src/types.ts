@@ -1,4 +1,4 @@
-export type NavTab = 'accueil' | 'realisations' | 'services' | 'shop' | 'contact' | 'connexion' | 'admin' | 'musala' | 'musala_client';
+export type NavTab = 'accueil' | 'realisations' | 'services' | 'shop' | 'contact' | 'connexion' | 'profil' | 'admin' | 'musala' | 'musala_client';
 
 export type RealisationCategory = 'Tous' | 'Appartements' | 'Chambres' | 'Bureaux' | 'Cuisines' | 'Portes' | 'Décoration' | 'Staff';
 
@@ -270,6 +270,14 @@ export interface UserProfile {
   uid: string;
   email: string;
   displayName: string;
+  firstName?: string;
+  lastName?: string;
+  phone?: string;
+  photoUrl?: string;
+  photoStoragePath?: string;
+  bio?: string;
+  preferredContact?: 'whatsapp' | 'phone' | 'email';
+  emailNotifications?: boolean;
   role: UserRole;
   status: UserProfileStatus;
   workerId: string | null;

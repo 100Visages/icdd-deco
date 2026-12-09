@@ -15,6 +15,7 @@ import {
   Send,
   Star,
   Upload,
+  User as UserIcon,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -23,12 +24,14 @@ import { MissionStatus, TaskStatus } from '../../types/musala';
 import {
   useMusalaAssignments,
   useMusalaNotifications,
+  useMusalaPositionRequests,
   useMusalaReports,
   useMusalaReviews,
   useMusalaTasks,
   useMusalaTeams,
   useMusalaWorkers,
 } from '../../utils/useMusala';
+import { WorkerProfilePanel } from './WorkerProfilePanel';
 import {
   MISSION_STATUS_LABELS,
   REPORT_STATUS_LABELS,
@@ -57,7 +60,8 @@ type WorkerSection =
   | 'skills'
   | 'reports'
   | 'reviews'
-  | 'history';
+  | 'history'
+  | 'profile';
 
 const TASK_TONE: Record<TaskStatus, BadgeTone> = {
   pending: 'neutral',
@@ -86,14 +90,15 @@ const MISSION_TONE: Record<MissionStatus, BadgeTone> = {
 const REPORTS_PAGE_SIZE = 6;
 
 export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) => {
-  const { user, userProfile } = useAuth();
-  const { workers } = useMusalaWorkers(true);
+  const { user, userProfile, isAdmin } = useAuth();
+  const { workers, updateMyWorkerProfile } = useMusalaWorkers(true);
   const { teams } = useMusalaTeams(true);
   const { assignments, updateAssignmentStatus } = useMusalaAssignments(true);
   const { tasks, updateTaskStatus } = useMusalaTasks(true);
   const { reports, saveReport } = useMusalaReports(true);
   const { reviews } = useMusalaReviews(true);
   const { notifications, markAsRead } = useMusalaNotifications(true);
+  const { requests: positionRequests, submitPositionRequest } = useMusalaPositionRequests(true);
 
   const [section, setSection] = useState<WorkerSection>('home');
   const [taskFilter, setTaskFilter] = useState<'open' | 'all' | 'blocked' | 'approved'>('open');
@@ -112,8 +117,14 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
   const [repAfterUrl, setRepAfterUrl] = useState('');
   const [uploadingSlot, setUploadingSlot] = useState<'before' | 'after' | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [headerAvatarError, setHeaderAvatarError] = useState(false);
 
-  const myProfile = workers.find((w) => w.userId === user?.uid) || workers[0] || null;
+  // Strictly bind to Firebase Auth UID (fallback to first worker ONLY in admin supervision mode)
+  const myProfile =
+    workers.find((w) => w.userId === user?.uid) || (isAdmin ? workers[0] || null : null);
+  const pendingPositionReqCount = positionRequests.filter(
+    (r) => r.workerUid === user?.uid && r.status === 'pending'
+  ).length;
   const primaryTeam = teams.find((t) => t.id === myProfile?.teamId) || null;
   const currentMissions = assignments.filter((a) => !['validated', 'closed'].includes(a.status));
   const pastMissions = assignments.filter((a) => ['validated', 'closed'].includes(a.status));
@@ -215,17 +226,22 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
       {/* Identity Card (no financial/admin exposure) */}
       <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/85 border border-white/12 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <img
-            src={
-              myProfile?.photoUrl ||
-              user?.photoURL ||
-              'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120'
-            }
-            alt={myProfile?.fullName || 'Profil travailleur'}
-            loading="lazy"
-            className="w-12 h-12 rounded-2xl object-cover border border-[#00D7FF]/45 shrink-0"
-            referrerPolicy="no-referrer"
-          />
+          {!headerAvatarError && (myProfile?.photoUrl || userProfile?.photoUrl || user?.photoURL) ? (
+            <img
+              src={myProfile?.photoUrl || userProfile?.photoUrl || user?.photoURL || ''}
+              alt={myProfile?.fullName || userProfile?.displayName || 'Profil travailleur'}
+              loading="lazy"
+              className="w-12 h-12 rounded-2xl object-cover border border-[#00D7FF]/45 shrink-0 bg-slate-800"
+              referrerPolicy="no-referrer"
+              onError={() => setHeaderAvatarError(true)}
+            />
+          ) : (
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#005EA6] to-[#00D7FF]/80 text-white flex items-center justify-center text-base font-black border border-[#00D7FF]/45 shrink-0">
+              {(myProfile?.fullName || userProfile?.displayName || user?.email || 'T')
+                .charAt(0)
+                .toUpperCase()}
+            </div>
+          )}
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-base font-extrabold text-white truncate">
@@ -265,14 +281,15 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
         activeId={section}
         onSelect={(id) => setSection(id as WorkerSection)}
         items={[
-          { id: 'home', label: 'Accueil', icon: Home, badge: unreadNotifs.length },
+          { id: 'home', label: 'Mon activité', icon: Home, badge: unreadNotifs.length },
           { id: 'missions', label: 'Mes missions', icon: Compass, badge: currentMissions.length },
           { id: 'tasks', label: 'Mes tâches', icon: CheckSquare, badge: openTasks.length },
           { id: 'reports', label: 'Mes rapports', icon: FileText, badge: reports.length },
           { id: 'team', label: 'Mon équipe', icon: Users },
           { id: 'skills', label: 'Compétences', icon: Award },
-          { id: 'reviews', label: 'Évaluations', icon: Star, badge: visibleReviews.length },
+          { id: 'reviews', label: 'Mes évaluations', icon: Star, badge: visibleReviews.length },
           { id: 'history', label: 'Historique', icon: History },
+          { id: 'profile', label: 'Mon profil', icon: UserIcon, badge: pendingPositionReqCount || undefined },
         ]}
       />
 
@@ -910,6 +927,21 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
             )}
           </SectionCard>
         </div>
+      )}
+
+      {/* I. MON PROFIL PROFESSIONNEL */}
+      {section === 'profile' && (
+        <WorkerProfilePanel
+          worker={myProfile}
+          primaryTeam={primaryTeam}
+          allTeams={teams}
+          assignments={assignments}
+          reviews={reviews}
+          positionRequests={positionRequests}
+          onUpdateMyWorkerProfile={updateMyWorkerProfile}
+          onSubmitPositionRequest={submitPositionRequest}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

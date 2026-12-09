@@ -64,14 +64,20 @@ export interface MusalaWorker {
   professionalId: string; // e.g. ICDD-W-0025 (identification only, NEVER for auth)
   userId?: string; // Linked Firebase Auth UID
   fullName: string;
+  firstName?: string;
+  lastName?: string;
   photoUrl: string;
-  functionTitle: string;
-  specialty: string;
+  photoStoragePath?: string; // Relative object path inside Supabase Storage (e.g. avatars/{uid}/...)
+  functionTitle: string; // Official ICDD position — editable ONLY by authorized admin/PM
+  specialty: string; // Legacy / official specialty label
+  declaredSpecialty?: string; // Self-declared specialty by the worker (distinct from official functionTitle)
+  bio?: string; // Professional presentation / description edited by worker
   skills: string[];
   verifiedSkills?: string[];
   skillLevel?: SkillLevel;
   qualifications?: string[];
   experienceYears?: number;
+  availability?: 'available' | 'busy' | 'on_leave';
   phone: string;
   email: string;
   address?: string;
@@ -81,6 +87,41 @@ export interface MusalaWorker {
   primaryTeamName?: string;
   primaryTeamLeadName?: string;
   teamHistory?: MusalaTeamHistoryEntry[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export const OFFICIAL_WORKER_POSITIONS = [
+  'Électricien',
+  'Technicien frigoriste',
+  'Technicien en climatisation',
+  'Menuisier',
+  'Peintre',
+  'Décorateur',
+  'Plombier',
+  'Staffeur / Plâtrier',
+  'Carreleur',
+  'Technicien polyvalent',
+  'Chef d’équipe',
+] as const;
+
+export type PositionRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface MusalaPositionRequest {
+  id: string;
+  workerId: string;
+  workerUid: string; // Firebase Auth UID of the worker submitting the request
+  workerName: string;
+  workerProfessionalId: string;
+  currentFunctionTitle: string;
+  requestedFunctionTitle: string;
+  requestedSpecialty?: string;
+  reason: string;
+  status: PositionRequestStatus;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  reviewNote?: string;
+  reviewedAt?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

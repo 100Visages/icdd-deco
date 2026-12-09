@@ -15,50 +15,26 @@
 import * as crypto from 'node:crypto';
 import { onRequest } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
+import {
+  applyCors,
+  evaluateRateLimitWindow,
+  hashToken,
+  isExpired,
+  isMissionEligibleForReview,
+  isValidSecretTokenFormat,
+  validateMediaDeleteParams,
+  validateOwnAvatarDeleteParams,
+  validateReviewRatings,
+} from './security';
 
 admin.initializeApp();
 
 const FIRESTORE_DATABASE_ID =
   process.env.FIRESTORE_DATABASE_ID || 'ai-studio-1c0cc689-9396-4fba-8f1b-137c2ffa04f7';
 const PRIMARY_OWNER_UID = 'YBucWrahPPeh39nqcEaBd1ipVic2';
-const ALLOWED_BUCKETS = new Set(['icdd-storage', 'avatars', 'products', 'realisations']);
 
 const db = admin.firestore();
 db.settings({ databaseId: FIRESTORE_DATABASE_ID });
-
-function getAllowedOrigins(): string[] {
-  const raw = process.env.ALLOWED_ORIGINS || '';
-  return raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-function applyCors(req: { headers: Record<string, string | string[] | undefined> }, res: { setHeader: (k: string, v: string) => void }): boolean {
-  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-  const allowlist = getAllowedOrigins();
-  if (origin && allowlist.includes(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-  }
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  res.setHeader('Cache-Control', 'no-store');
-  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
-  if (!origin) return true;
-  if (allowlist.length === 0) return !isProd;
-  return allowlist.includes(origin);
-}
-
-function hashToken(rawToken: string): { hmacHash: string | null; legacySha256: string } {
-  const clean = rawToken.trim();
-  const pepper = process.env.CLIENT_PORTAL_PEPPER || '';
-  const legacySha256 = crypto.createHash('sha256').update(clean, 'utf8').digest('hex');
-  const hmacHash = pepper
-    ? crypto.createHmac('sha256', pepper).update(clean, 'utf8').digest('hex')
-    : null;
-  return { hmacHash, legacySha256 };
-}
 
 function getClientIpHash(req: { ip?: string; headers: Record<string, string | string[] | undefined> }): string {
   const fwd = req.headers['x-forwarded-for'];
@@ -67,41 +43,31 @@ function getClientIpHash(req: { ip?: string; headers: Record<string, string | st
 }
 
 /**
- * Firestore-backed sliding-window rate limiter (10 failures / 15 min per IP+order).
+ * Firestore-backed sliding-window rate limiter (10 attempts / 15 min per key).
  */
 async function checkRateLimit(bucketKey: string): Promise<{ allowed: boolean; retryAfterSec?: number }> {
   const ref = db.collection('_server_rate_limits').doc(bucketKey);
   const now = Date.now();
-  const windowMs = 15 * 60 * 1000;
-  const maxAttempts = 10;
 
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
-    const data = snap.exists ? snap.data() : null;
-    const windowStart = Number(data?.windowStart || 0);
-    const count = Number(data?.count || 0);
+    const data = snap.exists ? (snap.data() as { windowStart?: number; count?: number }) : null;
+    const decision = evaluateRateLimitWindow(data, now);
 
-    if (now - windowStart > windowMs) {
-      tx.set(ref, { windowStart: now, count: 1, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
-      return { allowed: true };
+    if (!decision.allowed) {
+      return { allowed: false, retryAfterSec: decision.retryAfterSec };
     }
-    if (count >= maxAttempts) {
-      const retryAfterSec = Math.max(1, Math.ceil((windowStart + windowMs - now) / 1000));
-      return { allowed: false, retryAfterSec };
-    }
-    tx.update(ref, { count: count + 1, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    tx.set(
+      ref,
+      {
+        windowStart: decision.nextWindowStart,
+        count: decision.nextCount,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
     return { allowed: true };
   });
-}
-
-function isExpired(docData: admin.firestore.DocumentData): boolean {
-  if (docData.expiresAtTs && typeof docData.expiresAtTs.toMillis === 'function') {
-    return docData.expiresAtTs.toMillis() < Date.now();
-  }
-  if (typeof docData.expiresAt === 'string' && docData.expiresAt) {
-    return new Date(docData.expiresAt).getTime() < Date.now();
-  }
-  return false;
 }
 
 // ============================================================================
@@ -125,7 +91,7 @@ export const clientPortalLookup = onRequest({ region: 'europe-west1' }, async (r
   const expectedOrderCode =
     typeof req.body?.orderCode === 'string' ? req.body.orderCode.trim().toUpperCase() : '';
 
-  if (secretToken.length < 12 || secretToken.length > 200) {
+  if (!isValidSecretTokenFormat(secretToken)) {
     res.status(400).json({ error: "Identifiant d'accès secret invalide." });
     return;
   }
@@ -249,13 +215,10 @@ export const submitClientReview = onRequest({ region: 'europe-west1' }, async (r
     return;
   }
 
-  const keys = ['overall', 'quality', 'professionalism', 'punctuality', 'communication', 'compliance'] as const;
-  for (const k of keys) {
-    const v = Number(ratings[k]);
-    if (!Number.isFinite(v) || v < 1 || v > 5) {
-      res.status(400).json({ error: `Note invalide pour ${k} (1 à 5).` });
-      return;
-    }
+  const ratingCheck = validateReviewRatings(ratings);
+  if (!ratingCheck.ok) {
+    res.status(400).json({ error: ratingCheck.error });
+    return;
   }
 
   const { hmacHash, legacySha256 } = hashToken(secretToken);
@@ -276,16 +239,9 @@ export const submitClientReview = onRequest({ region: 'europe-west1' }, async (r
     return;
   }
   const mission = missionSnap.data()!;
-  if (!['validated', 'closed'].includes(mission.status)) {
-    res.status(403).json({ error: 'Cette mission ne peut être évaluée qu’après validation technique.' });
-    return;
-  }
-  if (mission.workerId !== workerId) {
-    res.status(403).json({ error: 'Travailleur non rattaché à cette mission.' });
-    return;
-  }
-  if (mission.orderId !== access.orderId && (!access.projectId || mission.projectId !== access.projectId)) {
-    res.status(403).json({ error: 'Cette mission ne correspond pas à votre commande.' });
+  const eligibility = isMissionEligibleForReview(mission, access, workerId);
+  if (!eligibility.ok) {
+    res.status(403).json({ error: eligibility.error });
     return;
   }
 
@@ -384,18 +340,12 @@ export const deleteSupabaseMedia = onRequest({ region: 'europe-west1' }, async (
     return;
   }
 
-  const { mediaId, bucket, objectPath } = req.body || {};
-  if (
-    typeof mediaId !== 'string' ||
-    typeof bucket !== 'string' ||
-    typeof objectPath !== 'string' ||
-    !ALLOWED_BUCKETS.has(bucket) ||
-    objectPath.includes('..') ||
-    objectPath.startsWith('/')
-  ) {
-    res.status(400).json({ error: 'Paramètres de média invalides.' });
+  const parsed = validateMediaDeleteParams(req.body);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
     return;
   }
+  const { mediaId, bucket, objectPath } = parsed;
 
   const supabaseUrl = process.env.SUPABASE_URL;
   const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -433,6 +383,94 @@ export const deleteSupabaseMedia = onRequest({ region: 'europe-west1' }, async (
     resourceType: 'musala_project_media',
     resourceId: mediaId,
     details: `Suppression physique Supabase (${bucket}/${objectPath}) + métadonnée Firestore`,
+    result: 'success',
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  res.status(200).json({ ok: true });
+});
+
+// ============================================================================
+// 4. POST /deleteOwnAvatar (Authenticated user deletes ONLY avatars/{uid}/...)
+// ============================================================================
+export const deleteOwnAvatar = onRequest({ region: 'europe-west1' }, async (req, res) => {
+  if (!applyCors(req, res)) {
+    res.status(403).json({ error: 'Origin not allowed' });
+    return;
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).send('');
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+  const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!idToken) {
+    res.status(401).json({ error: 'Missing Bearer token' });
+    return;
+  }
+
+  let uid = '';
+  try {
+    const decoded = await admin.auth().verifyIdToken(idToken);
+    uid = decoded.uid;
+  } catch {
+    res.status(401).json({ error: 'Invalid Firebase ID token' });
+    return;
+  }
+
+  // Block suspended / inactive accounts from invoking storage deletion
+  const userSnap = await db.collection('users').doc(uid).get();
+  if (userSnap.exists && userSnap.data()?.status !== 'active' && uid !== PRIMARY_OWNER_UID) {
+    res.status(403).json({ error: 'Compte inactif ou suspendu.' });
+    return;
+  }
+
+  const parsed = validateOwnAvatarDeleteParams(uid, req.body);
+  if (!parsed.ok) {
+    res.status(403).json({ error: parsed.error });
+    return;
+  }
+
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !supabaseServiceKey) {
+    res.status(503).json({ error: 'Configuration serveur Supabase manquante.' });
+    return;
+  }
+
+  const endpoint = `${supabaseUrl.replace(/\/$/, '')}/storage/v1/object/${encodeURIComponent(parsed.bucket)}/${parsed.objectPath
+    .split('/')
+    .map(encodeURIComponent)
+    .join('/')}`;
+
+  const delResp = await fetch(endpoint, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${supabaseServiceKey}`,
+      apikey: supabaseServiceKey,
+    },
+  });
+
+  if (!delResp.ok && delResp.status !== 404) {
+    res.status(502).json({ error: `Suppression Supabase échouée (${delResp.status}).` });
+    return;
+  }
+
+  const logId = `srv_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  await db.collection('musala_activity_logs').doc(logId).set({
+    id: logId,
+    actorId: uid,
+    actorName: String(userSnap.data()?.displayName || 'Utilisateur').slice(0, 120),
+    actorRole: uid === PRIMARY_OWNER_UID ? 'owner' : String(userSnap.data()?.role || 'staff'),
+    action: 'profile.avatar_delete_physical',
+    resourceType: 'users',
+    resourceId: uid,
+    details: `Suppression physique de la photo de profil (${parsed.bucket}/${parsed.objectPath})`,
     result: 'success',
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
   });

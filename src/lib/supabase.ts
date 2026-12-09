@@ -23,7 +23,8 @@ export async function uploadFileToSupabase(
   file: File, 
   preferredBucket: string = 'icdd-storage',
   folder: string = 'media'
-): Promise<{ url: string; source: 'supabase' | 'fallback' }> {
+): Promise<{ url: string; source: 'supabase' | 'fallback'; bucket?: string; objectPath?: string }> {
+  const MAX_FALLBACK_BYTES = 300 * 1024;
   const fileExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
   const cleanName = file.name.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 30);
   const fileName = `${folder}/${Date.now()}_${cleanName}.${fileExt}`;
@@ -56,7 +57,12 @@ export async function uploadFileToSupabase(
           .getPublicUrl(data.path);
 
         if (publicData?.publicUrl) {
-          return { url: publicData.publicUrl, source: 'supabase' };
+          return {
+            url: publicData.publicUrl,
+            source: 'supabase',
+            bucket: bucketName,
+            objectPath: data.path,
+          };
         }
       }
     } catch {
@@ -64,12 +70,19 @@ export async function uploadFileToSupabase(
     }
   }
 
-  // Graceful fallback to client-side data URL so existing admin creation is not blocked
-  return new Promise((resolve) => {
+  if (file.size > MAX_FALLBACK_BYTES) {
+    throw new Error(
+      `Échec du téléversement Supabase et fichier trop volumineux (${Math.round(file.size / 1024)} Ko > 300 Ko) pour le repli aperçu local.`
+    );
+  }
+
+  // Graceful fallback to client-side data URL so small local previews remain unblocked
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onloadend = () => {
       resolve({ url: reader.result as string, source: 'fallback' });
     };
+    reader.onerror = () => reject(new Error('Impossible de lire le fichier localement.'));
     reader.readAsDataURL(file);
   });
 }
@@ -85,4 +98,31 @@ export async function checkSupabaseStorageConnection(): Promise<{ connected: boo
   } catch (err: any) {
     return { connected: false, buckets: [], message: err?.message || 'Erreur de connexion' };
   }
+}
+
+/**
+ * Dedicated profile photo uploader bound to a Firebase Auth UID (`avatars/{uid}/...`).
+ * Enforces strict MIME (JPG, PNG, WEBP) and size (2 Mo max) checks before uploading.
+ */
+export async function uploadUserAvatar(
+  file: File,
+  uid: string
+): Promise<{ url: string; source: 'supabase' | 'fallback'; bucket?: string; objectPath: string }> {
+  if (!uid || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+    throw new Error('Identifiant utilisateur invalide pour le téléversement.');
+  }
+  const { validateAvatarFile } = await import('../utils/profileAccess');
+  const check = validateAvatarFile(file);
+  if (!check.ok) {
+    throw new Error(check.error);
+  }
+
+  const cleanUidFolder = `avatars/${uid}`;
+  const res = await uploadFileToSupabase(file, 'avatars', cleanUidFolder);
+  return {
+    url: res.url,
+    source: res.source,
+    bucket: res.bucket,
+    objectPath: res.objectPath || '',
+  };
 }

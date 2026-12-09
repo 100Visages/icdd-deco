@@ -1,5 +1,5 @@
 /**
- * Firestore Security Rules — Automated Emulator Test Suite (12 Scenarios / 8 Roles)
+ * Firestore Security Rules — Automated Emulator Test Suite (20 Scenarios / 8 Roles)
  *
  * IMPORTANT:
  * - Aligned strictly with exact collection & field names in `firestore.rules`.
@@ -420,6 +420,285 @@ describe('ICDD + Musala Firestore Security Rules (12 Scenarios)', () => {
         text: 'Avancement corrigé 55%',
         progressPercentage: 55,
         status: 'pending',
+      })
+    );
+  });
+
+  it('13. Worker can self-update ONLY authorized profile fields on own musala_workers doc', async () => {
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    await assertSucceeds(
+      updateDoc(doc(workerADb, 'musala_workers', WORKER_A_ID), {
+        phone: '+243897000111',
+        declaredSpecialty: 'Climatisation split',
+        bio: 'Spécialiste froid et électricité résidentielle.',
+        skills: ['Froid', 'Électricité'],
+        photoStoragePath: `avatars/${WORKER_A_UID}/avatar_1.jpg`,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    // Reject cross-user avatar path in photoStoragePath
+    await assertFails(
+      updateDoc(doc(workerADb, 'musala_workers', WORKER_A_ID), {
+        photoStoragePath: `avatars/${WORKER_B_UID}/stolen.jpg`,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('14. Worker CANNOT modify official functionTitle, status, salary, userId, or another worker profile', async () => {
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    await assertFails(
+      updateDoc(doc(workerADb, 'musala_workers', WORKER_A_ID), {
+        functionTitle: 'Chef d’équipe',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(workerADb, 'musala_workers', WORKER_A_ID), {
+        salary: 5000,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(workerADb, 'musala_workers', WORKER_A_ID), {
+        status: 'inactive',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(workerADb, 'musala_workers', WORKER_A_ID), {
+        userId: WORKER_B_UID,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(workerADb, 'musala_workers', WORKER_B_ID), {
+        phone: '+243999999999',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('15. Position change request: Worker submits pending, CANNOT self-approve; Admin approves', async () => {
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+
+    // Worker cannot create an already-approved request
+    await assertFails(
+      setDoc(doc(workerADb, 'musala_position_requests', 'preq_spoof'), {
+        id: 'preq_spoof',
+        workerId: WORKER_A_ID,
+        workerUid: WORKER_A_UID,
+        workerName: 'Worker A',
+        workerProfessionalId: 'ICDD-W-0001',
+        currentFunctionTitle: 'Peintre',
+        requestedFunctionTitle: 'Chef d’équipe',
+        reason: 'Tentative d auto-approbation directe.',
+        status: 'approved',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Worker submits valid pending request
+    await assertSucceeds(
+      setDoc(doc(workerADb, 'musala_position_requests', 'preq_valid'), {
+        id: 'preq_valid',
+        workerId: WORKER_A_ID,
+        workerUid: WORKER_A_UID,
+        workerName: 'Worker A',
+        workerProfessionalId: 'ICDD-W-0001',
+        currentFunctionTitle: 'Peintre',
+        requestedFunctionTitle: 'Décorateur',
+        reason: 'Expérience validée sur 10 chantiers de décoration intérieure.',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Worker CANNOT self-approve
+    await assertFails(
+      updateDoc(doc(workerADb, 'musala_position_requests', 'preq_valid'), {
+        status: 'approved',
+        reviewedByUid: WORKER_A_UID,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Another worker CANNOT read Worker A request
+    const workerBDb = testEnv.authenticatedContext(WORKER_B_UID).firestore();
+    await assertFails(getDoc(doc(workerBDb, 'musala_position_requests', 'preq_valid')));
+
+    // Primary owner / admin approves
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'musala_position_requests', 'preq_valid'), {
+        status: 'approved',
+        reviewedByUid: OWNER_UID,
+        reviewedByName: 'Propriétaire',
+        reviewNote: 'Approuvé suite aux évaluations.',
+        reviewedAt: '2026-12-08T10:00:00Z',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('16. Universal users/{uid} profile allows authorized personal updates but blocks role/status escalation', async () => {
+    const clientDb = testEnv.authenticatedContext(PUBLIC_CLIENT_UID).firestore();
+    await assertSucceeds(
+      updateDoc(doc(clientDb, 'users', PUBLIC_CLIENT_UID), {
+        displayName: 'Client Nom Mis à Jour',
+        phone: '+243897123456',
+        preferredContact: 'whatsapp',
+        emailNotifications: false,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(clientDb, 'users', PUBLIC_CLIENT_UID), {
+        role: 'worker',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(clientDb, 'users', PUBLIC_CLIENT_UID), {
+        role: 'admin',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(clientDb, 'users', PUBLIC_CLIENT_UID), {
+        workerId: WORKER_A_ID,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('17. Suspended user CANNOT self-update profile or re-activate account', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', 'uid_suspended'), {
+        uid: 'uid_suspended',
+        email: 'suspended@icdd.company',
+        displayName: 'Compte Suspendu',
+        role: 'worker',
+        status: 'suspended',
+        workerId: null,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+    });
+    const suspDb = testEnv.authenticatedContext('uid_suspended').firestore();
+    await assertFails(
+      updateDoc(doc(suspDb, 'users', 'uid_suspended'), {
+        displayName: 'Tentative modif',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(suspDb, 'users', 'uid_suspended'), {
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+  it('18. Demoted former worker (role=client) CANNOT self-update old musala_workers doc', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', 'uid_demoted_worker'), {
+        uid: 'uid_demoted_worker',
+        email: 'demoted@icdd.company',
+        displayName: 'Ancien Travailleur',
+        role: 'client',
+        status: 'active',
+        workerId: 'w_demoted',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'musala_workers', 'w_demoted'), {
+        id: 'w_demoted',
+        userId: 'uid_demoted_worker',
+        fullName: 'Ancien Travailleur',
+        phone: '+243800000001',
+        functionTitle: 'Peintre',
+        status: 'active',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+    });
+    const demotedDb = testEnv.authenticatedContext('uid_demoted_worker').firestore();
+    await assertFails(
+      updateDoc(doc(demotedDb, 'musala_workers', 'w_demoted'), {
+        phone: '+243899999999',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('19. Secondary admin with users/{uid}.status == suspended loses isAdmin() privileges', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', SECONDARY_ADMIN_UID), {
+        uid: SECONDARY_ADMIN_UID,
+        email: 'sec@icdd.company',
+        displayName: 'Admin Secondaire Suspendu',
+        role: 'admin',
+        status: 'suspended',
+        workerId: null,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+    });
+    const suspSecAdminDb = testEnv.authenticatedContext(SECONDARY_ADMIN_UID).firestore();
+    await assertFails(getDoc(doc(suspSecAdminDb, 'musala_orders', 'ord_1')));
+  });
+
+  it('20. Secondary admin CANNOT self-approve own musala_position_requests document', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', SECONDARY_ADMIN_UID), {
+        uid: SECONDARY_ADMIN_UID,
+        email: 'sec@icdd.company',
+        displayName: 'Admin Secondaire Actif',
+        role: 'admin',
+        status: 'active',
+        workerId: 'w_sec_admin',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'musala_position_requests', 'preq_sec_self'), {
+        id: 'preq_sec_self',
+        workerId: 'w_sec_admin',
+        workerUid: SECONDARY_ADMIN_UID,
+        workerName: 'Admin Secondaire Actif',
+        workerProfessionalId: 'ICDD-W-0099',
+        currentFunctionTitle: 'Coordinateur',
+        requestedFunctionTitle: 'Directeur Technique',
+        reason: 'Tentative d auto-approbation par un administrateur secondaire.',
+        status: 'pending',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+    });
+    const secAdminDb = testEnv.authenticatedContext(SECONDARY_ADMIN_UID).firestore();
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+
+    await assertFails(
+      updateDoc(doc(secAdminDb, 'musala_position_requests', 'preq_sec_self'), {
+        status: 'approved',
+        reviewedByUid: SECONDARY_ADMIN_UID,
+        reviewedByName: 'Admin Secondaire Actif',
+        reviewNote: 'Auto-validé',
+        reviewedAt: '2026-12-08T12:00:00Z',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Primary Owner can still process it
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'musala_position_requests', 'preq_sec_self'), {
+        status: 'rejected',
+        reviewedByUid: OWNER_UID,
+        reviewedByName: 'Propriétaire',
+        reviewNote: 'Refusé par la direction.',
+        reviewedAt: '2026-12-08T12:05:00Z',
+        updatedAt: serverTimestamp(),
       })
     );
   });

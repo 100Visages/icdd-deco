@@ -13,6 +13,12 @@ import { LoginView } from './components/LoginView';
 import { AdminView } from './components/AdminView';
 import { MusalaDashboard } from './components/MusalaDashboard';
 import { ClientPortalView } from './components/musala/ClientPortalView';
+import { UniversalProfileView } from './components/profile/UniversalProfileView';
+import {
+  buildRoutePath,
+  MusalaInternalSpace,
+  parseAppRoute,
+} from './utils/profileAccess';
 import { ProjectDetailModal } from './components/ProjectDetailModal';
 import { QuoteEstimatorModal } from './components/QuoteEstimatorModal';
 import icddDecoBg from './assets/realisations/icdd_realisation_19.jpg';
@@ -28,41 +34,64 @@ const TAB_BACKGROUNDS: Record<NavTab, string> = {
   shop: icddDecoShop,
   contact: icddDecoContact,
   connexion: icddDecoBg,
+  profil: icddDecoBg,
   admin: icddDecoBg,
   musala: icddDecoBg,
   musala_client: icddDecoBg,
 };
 
-function getInitialTabFromUrl(): NavTab {
-  if (typeof window === 'undefined') return 'accueil';
-  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
-  if (path === '/musala/client') return 'musala_client';
-  if (path === '/musala') return 'musala';
-  return 'accueil';
+function getInitialRoute() {
+  if (typeof window === 'undefined') {
+    return { tab: 'accueil' as NavTab, requestedSpace: null as MusalaInternalSpace | null };
+  }
+  return parseAppRoute(window.location.pathname);
 }
 
 export default function App() {
-  const [activeTab, setActiveTabState] = useState<NavTab>(getInitialTabFromUrl);
+  const initialRoute = getInitialRoute();
+  const [activeTab, setActiveTabState] = useState<NavTab>(initialRoute.tab);
+  const [requestedMusalaSpace, setRequestedMusalaSpace] = useState<MusalaInternalSpace | null>(
+    initialRoute.requestedSpace
+  );
 
-  const setActiveTab = (tab: NavTab) => {
-    setActiveTabState(tab);
+  const syncHistory = (tab: NavTab, space?: MusalaInternalSpace | null, replace = false) => {
     try {
-      const targetPath =
-        tab === 'musala_client'
-          ? '/musala/client'
-          : tab === 'musala'
-          ? '/musala'
-          : '/';
+      const targetPath = buildRoutePath(tab, space);
       if (window.location.pathname !== targetPath) {
-        window.history.pushState(null, '', targetPath);
+        if (replace) window.history.replaceState(null, '', targetPath);
+        else window.history.pushState(null, '', targetPath);
       }
     } catch {
       // Ignore iframe history API restrictions
     }
   };
 
+  const setActiveTab = (tab: NavTab) => {
+    setActiveTabState(tab);
+    if (tab !== 'musala') {
+      setRequestedMusalaSpace(null);
+      syncHistory(tab, null);
+    } else {
+      syncHistory(tab, requestedMusalaSpace);
+    }
+  };
+
+  const handleOpenMusalaSpace = (space: MusalaInternalSpace) => {
+    setRequestedMusalaSpace(space);
+    setActiveTabState('musala');
+    syncHistory('musala', space);
+  };
+
+  const handleMusalaSpaceResolved = (space: MusalaInternalSpace, replace = false) => {
+    syncHistory('musala', space, replace);
+  };
+
   useEffect(() => {
-    const onPopState = () => setActiveTabState(getInitialTabFromUrl());
+    const onPopState = () => {
+      const next = getInitialRoute();
+      setActiveTabState(next.tab);
+      setRequestedMusalaSpace(next.requestedSpace);
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
@@ -229,6 +258,16 @@ export default function App() {
             <LoginView
               onOpenQuoteModal={() => handleOpenQuoteModal()}
               onNavigate={(tab) => setActiveTab(tab)}
+              onOpenMusalaSpace={handleOpenMusalaSpace}
+              onSelectProject={handleOpenProject}
+            />
+          )}
+
+          {activeTab === 'profil' && (
+            <UniversalProfileView
+              onNavigate={(tab) => setActiveTab(tab)}
+              onOpenMusalaSpace={handleOpenMusalaSpace}
+              onOpenQuoteModal={() => handleOpenQuoteModal()}
               onSelectProject={handleOpenProject}
             />
           )}
@@ -242,6 +281,8 @@ export default function App() {
           {activeTab === 'musala' && (
             <MusalaDashboard
               onNavigate={(tab) => setActiveTab(tab)}
+              requestedSpace={requestedMusalaSpace}
+              onSpaceChange={handleMusalaSpaceResolved}
             />
           )}
 
