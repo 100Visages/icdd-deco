@@ -16,6 +16,9 @@ import {
   Archive,
   Edit3,
   Eye,
+  CalendarCheck2,
+  ClipboardCheck,
+  ShieldAlert,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -28,14 +31,22 @@ import {
 } from '../../types/musala';
 import {
   useMusalaAssignments,
+  useMusalaConstats,
   useMusalaOrders,
   useMusalaProjects,
   useMusalaReports,
   useMusalaReviews,
+  useMusalaStaffDirectory,
   useMusalaTasks,
   useMusalaTeams,
   useMusalaWorkers,
 } from '../../utils/useMusala';
+import { useMusalaSettings } from '../../utils/useAdminGovernance';
+import {
+  evaluateOrderConversionReadiness,
+  TeamLeadCandidate,
+  validateTeamLeadCandidate,
+} from '../../utils/musalaCoreLogic';
 import {
   generateMissionCode,
   generateProjectCode,
@@ -46,6 +57,7 @@ import {
   REPORT_STATUS_LABELS,
 } from '../../utils/musalaHelpers';
 import { ConfirmModal } from '../shared/ConfirmModal';
+import { ModalShell, StatusBadge } from '../shared/ui';
 import {
   EditMissionModal,
   EditProjectModal,
@@ -61,18 +73,38 @@ interface ProjectManagerWorkspaceProps {
 
 export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = ({ onNotify }) => {
   const { user, userProfile, isAdmin } = useAuth();
-  const { orders, markOrderConverted } = useMusalaOrders(true);
+  const { orders, convertOrderToProjectAtomic } = useMusalaOrders(true);
   const { projects, saveProject, deleteProject } = useMusalaProjects(true);
-  const { workers, saveWorker, deleteWorker } = useMusalaWorkers(true);
-  const { teams, saveTeam, deleteTeam } = useMusalaTeams(true);
-  const { assignments, saveAssignment, updateAssignmentStatus } = useMusalaAssignments(true);
+  const { workers, saveWorkerWithTeamSync, deleteWorker } = useMusalaWorkers(true);
+  const { teams, saveTeamWithMemberSync, deleteTeam } = useMusalaTeams(true);
+  const { assignments, saveAssignmentWithSync, updateAssignmentStatus } = useMusalaAssignments(true);
   const { tasks } = useMusalaTasks(true);
   const { reports, validateReport } = useMusalaReports(true);
   const { reviews } = useMusalaReviews(true);
+  const {
+    constats,
+    assignConstatTechnician,
+    validateConstat,
+  } = useMusalaConstats(true);
+  const { directory: staffDirectory } = useMusalaStaffDirectory(true);
+  const { settings } = useMusalaSettings(true);
 
-  const [tab, setTab] = useState<'dashboard' | 'projects' | 'missions' | 'teams' | 'workers' | 'reports'>('dashboard');
+  const [tab, setTab] = useState<
+    'dashboard' | 'constats' | 'projects' | 'missions' | 'teams' | 'workers' | 'reports'
+  >('dashboard');
   const [validationNote, setValidationNote] = useState<Record<string, string>>({});
-  const [conversionReason, setConversionReason] = useState('Validation manuelle propriétaire / Project Manager');
+  const [conversionReason, setConversionReason] = useState(
+    'Validation manuelle propriétaire / Project Manager'
+  );
+  const [derogationOrders, setDerogationOrders] = useState<Record<string, boolean>>({});
+  const [previewOrder, setPreviewOrder] = useState<MusalaOrder | null>(null);
+  const [convertingOrderId, setConvertingOrderId] = useState<string | null>(null);
+
+  // D1 Constat technician selection state
+  const [constatWorkerPick, setConstatWorkerPick] = useState<Record<string, string>>({});
+  const [constatReasonInput, setConstatReasonInput] = useState<Record<string, string>>({});
+  const [constatValNote, setConstatValNote] = useState<Record<string, string>>({});
+
   const [editingProject, setEditingProject] = useState<MusalaProject | null>(null);
   const [detailProject, setDetailProject] = useState<MusalaProject | null>(null);
   const [editingWorker, setEditingWorker] = useState<MusalaWorker | null>(null);
@@ -105,20 +137,50 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const [wSkills, setWSkills] = useState('Peinture, Staff');
   const [wTeamId, setWTeamId] = useState('');
 
-  // New team form (Model BOTH)
+  // New team form (Model BOTH — real Team Lead UID selector)
   const [tName, setTName] = useState('');
   const [tType, setTType] = useState<TeamType>('permanent');
   const [tDept, setTDept] = useState('Décoration');
-  const [tLeadName, setTLeadName] = useState('');
+  const [tLeadUid, setTLeadUid] = useState('');
   const [tProjectId, setTProjectId] = useState('');
 
-  // New mission assignment form (by professional ID)
+  // New mission assignment form (by professional ID + optional project stage)
   const [mTitle, setMTitle] = useState('');
   const [mProjectId, setMProjectId] = useState('');
+  const [mStageId, setMStageId] = useState('');
   const [mWorkerRef, setMWorkerRef] = useState('');
   const [mTempTeamId, setMTempTeamId] = useState('');
   const [mDue, setMDue] = useState(new Date(Date.now() + 10 * 86400000).toISOString().split('T')[0]);
   const [mInstructions, setMInstructions] = useState('');
+
+  // Authenticated Team Lead candidates (from PII-free staff directory + current PM/Admin fallback)
+  const leadCandidates = useMemo<TeamLeadCandidate[]>(() => {
+    const map = new Map<string, TeamLeadCandidate>();
+    for (const s of staffDirectory) {
+      if (s.status === 'active' && ['admin', 'project_manager', 'team_lead'].includes(s.role)) {
+        map.set(s.uid, {
+          uid: s.uid,
+          displayName: s.displayName || s.uid,
+          role: s.role,
+          status: s.status,
+          workerId: s.workerId,
+        });
+      }
+    }
+    // Always include current authenticated supervisor so PM/Admin is selectable even before directory sync
+    if (user) {
+      if (!map.has(user.uid)) {
+        map.set(user.uid, {
+          uid: user.uid,
+          displayName: userProfile?.displayName || user.displayName || 'Project Manager',
+          role: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+          status: userProfile?.status || 'active',
+          workerId: userProfile?.workerId ?? null,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [staffDirectory, user, userProfile, isAdmin]);
 
   const kpis = useMemo(() => {
     const activeWorkerIds = new Set(
@@ -148,50 +210,26 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   );
 
   const handleConvertOrder = async (ord: MusalaOrder) => {
-    if (!user) return;
+    if (!user || convertingOrderId) return;
+    setConvertingOrderId(ord.id);
     try {
-      const pCode = generateProjectCode(projects.length);
-      const projId = `proj_${Date.now()}`;
-      const newProj: MusalaProject = {
-        id: projId,
-        projectCode: pCode,
-        name: `${ord.serviceType} — ${ord.clientName}`,
-        description: ord.description || `Projet issu de la commande ${ord.orderCode}`,
-        clientId: ord.id,
-        clientName: ord.clientName,
-        location: ord.siteLocation,
-        serviceType: ord.serviceType,
-        status: 'planning',
-        priority: 'normal',
-        startDate: new Date().toISOString().split('T')[0],
-        targetEndDate: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
-        managerId: user.uid,
-        managerName: userProfile?.displayName || user.displayName || 'Project Manager',
-        teamIds: [],
-        assignedUids: [user.uid],
-        stages: [
-          { id: 'st_1', order: 1, name: 'Préparation & Plans', description: 'Validation technique', status: 'in_progress', publishedToClient: false, dueDate: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0] },
-          { id: 'st_2', order: 2, name: 'Exécution terrain', description: 'Travaux principaux', status: 'pending', publishedToClient: false, dueDate: new Date(Date.now() + 20 * 86400000).toISOString().split('T')[0] },
-          { id: 'st_3', order: 3, name: 'Finitions & Réception', description: 'Contrôle qualité interne', status: 'pending', publishedToClient: false, dueDate: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0] },
-        ],
-        activeStageId: 'st_1',
-        progressPercentage: 10,
-        sourceOrderId: ord.id,
-        sourceOrderCode: ord.orderCode,
-      };
-      await saveProject(newProj);
-      await markOrderConverted(ord.id, ord.orderCode, {
-        convertedProjectId: projId,
-        convertedProjectCode: pCode,
-        convertedByUid: user.uid,
-        convertedByName: userProfile?.displayName || user.displayName || 'Project Manager',
-        conversionReason,
+      const orderConstatIds = constats.filter((c) => c.orderId === ord.id).map((c) => c.id);
+      const res = await convertOrderToProjectAtomic({
+        orderId: ord.id,
+        reason: conversionReason,
+        allowDerogation: Boolean(derogationOrders[ord.id]),
+        constatIds: orderConstatIds,
       });
-      onNotify(`Commande ${ord.orderCode} convertie en projet ${pCode}.`);
+      onNotify(
+        `Commande ${ord.orderCode} convertie atomiquement en projet ${res.projectCode}${res.derogationUsed ? ' (avec dérogation motivée)' : ''}.`
+      );
+      setPreviewOrder(null);
       setTab('projects');
     } catch (err) {
       console.error(err);
-      onNotify('Erreur lors de la conversion de la commande.');
+      onNotify(err instanceof Error ? err.message : 'Erreur lors de la conversion de la commande.');
+    } finally {
+      setConvertingOrderId(null);
     }
   };
 
@@ -249,62 +287,69 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const handleCreateWorker = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!wName.trim()) return;
-    const team = teams.find((t) => t.id === wTeamId);
-    const proId = generateWorkerCode(workers.length);
-    const worker: MusalaWorker = {
-      id: `w_${Date.now()}`,
-      professionalId: proId,
-      fullName: wName.trim(),
-      photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
-      functionTitle: wTitle.trim(),
-      specialty: wSpec.trim(),
-      skills: wSkills.split(',').map((s) => s.trim()).filter(Boolean),
-      verifiedSkills: [],
-      skillLevel: 'intermediaire',
-      phone: wPhone.trim() || '+243',
-      email: wEmail.trim() || '',
-      status: 'active',
-      hireDate: new Date().toISOString().split('T')[0],
-      ...(team
-        ? {
-            teamId: team.id,
-            primaryTeamName: team.name,
-            primaryTeamLeadName: team.leadName,
-          }
-        : {}),
-      teamHistory: team
-        ? [{ teamId: team.id, teamCode: team.teamCode, teamName: team.name, type: 'permanent', startDate: new Date().toISOString().split('T')[0] }]
-        : [],
-    };
-    await saveWorker(worker);
-    setWName('');
-    setWPhone('');
-    setWEmail('');
-    onNotify(`Travailleur ${proId} enregistré.`);
+    try {
+      const team = teams.find((t) => t.id === wTeamId);
+      const proId = generateWorkerCode(workers.length);
+      const worker: MusalaWorker = {
+        id: `w_${Date.now()}`,
+        professionalId: proId,
+        fullName: wName.trim(),
+        photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+        functionTitle: wTitle.trim(),
+        specialty: wSpec.trim(),
+        skills: wSkills.split(',').map((s) => s.trim()).filter(Boolean),
+        verifiedSkills: [],
+        skillLevel: 'intermediaire',
+        phone: wPhone.trim() || '+243',
+        email: wEmail.trim() || '',
+        status: 'active',
+        hireDate: new Date().toISOString().split('T')[0],
+        ...(team ? { teamId: team.id } : {}),
+        teamHistory: [],
+      };
+      await saveWorkerWithTeamSync(worker, null, teams);
+      setWName('');
+      setWPhone('');
+      setWEmail('');
+      setWTeamId('');
+      onNotify(`Travailleur ${proId} enregistré et synchronisé.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur lors de la création du travailleur.');
+    }
   };
 
   const handleCreateTeam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tName.trim()) return;
-    const code = generateTeamCode(teams.length);
-    const team: MusalaTeam = {
-      id: `team_${Date.now()}`,
-      teamCode: code,
-      name: tName.trim(),
-      type: tType,
-      status: 'active',
-      leadId: user?.uid || '',
-      leadUid: user?.uid || '',
-      leadName: tLeadName.trim() || userProfile?.displayName || 'Chef d’équipe',
-      memberIds: [],
-      department: tDept.trim(),
-      description: tType === 'permanent' ? 'Équipe habituelle permanente ICDD' : 'Équipe temporaire de chantier',
-      ...(tType === 'temporary' && tProjectId ? { projectId: tProjectId } : {}),
-    };
-    await saveTeam(team);
-    setTName('');
-    setTLeadName('');
-    onNotify(`Équipe ${code} (${tType === 'permanent' ? 'habituelle' : 'temporaire'}) créée.`);
+    const candidate = leadCandidates.find((c) => c.uid === (tLeadUid || user?.uid || ''));
+    const check = validateTeamLeadCandidate(candidate);
+    if (!check.ok) {
+      onNotify('error' in check ? check.error : 'Sélectionnez un chef d’équipe authentifié valide.');
+      return;
+    }
+    try {
+      const code = generateTeamCode(teams.length);
+      const team: MusalaTeam = {
+        id: `team_${Date.now()}`,
+        teamCode: code,
+        name: tName.trim(),
+        type: tType,
+        status: 'active',
+        leadId: check.leadUid,
+        leadUid: check.leadUid,
+        leadName: check.leadName,
+        memberIds: [],
+        department: tDept.trim(),
+        description: tType === 'permanent' ? 'Équipe habituelle permanente ICDD' : 'Équipe temporaire de chantier',
+        ...(tType === 'temporary' && tProjectId ? { projectId: tProjectId } : {}),
+      };
+      await saveTeamWithMemberSync(team, [], workers, teams);
+      setTName('');
+      setTLeadUid('');
+      onNotify(`Équipe ${code} (${tType === 'permanent' ? 'habituelle' : 'temporaire'}) créée — Chef : ${check.leadName}.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur lors de la création de l’équipe.');
+    }
   };
 
   const handleAssignMission = async (e: React.FormEvent) => {
@@ -337,6 +382,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       projectId: mProjectId,
       projectCode: proj?.projectCode,
       projectName: proj?.name,
+      ...(mStageId ? { stageId: mStageId } : {}),
       orderId: proj?.sourceOrderId,
       orderCode: proj?.sourceOrderCode,
       workerId: worker.id,
@@ -356,37 +402,27 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       assignedBy: user.uid,
       assignedByName: userProfile?.displayName || user.displayName || 'Project Manager',
     };
-    await saveAssignment(assignment);
 
-    // Keep project.assignedUids synchronized for Firestore RBAC read rules
-    if (proj && worker.userId && !(proj.assignedUids || []).includes(worker.userId)) {
-      await saveProject({
-        ...proj,
-        assignedUids: [...(proj.assignedUids || []), worker.userId],
+    try {
+      await saveAssignmentWithSync({
+        assignment,
+        worker,
+        project: proj,
+        tempTeam,
+        isReassignment: false,
       });
+      setMTitle('');
+      setMInstructions('');
+      setMStageId('');
+      onNotify(`Mission ${missionCode} affectée à ${worker.professionalId} (${worker.fullName}).`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur lors de l’affectation de la mission.');
     }
-
-    // Append temporary team entry to worker history without altering primary permanent team (Model BOTH)
-    if (tempTeam) {
-      const nextHist = [
-        ...(worker.teamHistory || []),
-        {
-          teamId: tempTeam.id,
-          teamCode: tempTeam.teamCode,
-          teamName: tempTeam.name,
-          type: 'temporary' as const,
-          projectId: proj?.id,
-          missionCode,
-          startDate: new Date().toISOString().split('T')[0],
-        },
-      ];
-      await saveWorker({ ...worker, teamHistory: nextHist });
-    }
-
-    setMTitle('');
-    setMInstructions('');
-    onNotify(`Mission ${missionCode} affectée à ${worker.professionalId} (${worker.fullName}).`);
   };
+
+  const pendingConstatsCount = constats.filter(
+    (c) => c.status === 'proposed' || c.status === 'completed'
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -394,6 +430,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-white/10">
         {[
           { id: 'dashboard', label: 'Tableau de bord PM', icon: BarChart3 },
+          { id: 'constats', label: `Constats D1 (${pendingConstatsCount})`, icon: CalendarCheck2 },
           { id: 'projects', label: `Projets (${projects.length})`, icon: Briefcase },
           { id: 'missions', label: `Missions & Affectations (${assignments.length})`, icon: Compass },
           { id: 'teams', label: `Équipes BOTH (${teams.length})`, icon: Layers },
@@ -452,43 +489,270 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
             ))}
           </div>
 
-          {/* Manual Order -> Project Conversion */}
+          {/* Manual Order -> Project Conversion (Atomic & Rule-Enforced) */}
           <div className="p-5 rounded-2xl bg-slate-950/80 border border-white/15 space-y-3 text-xs">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <h3 className="font-black text-white flex items-center gap-2">
-                <ArrowRightLeft className="w-4 h-4 text-sky-300" />
-                <span>Conversion manuelle Commande → Projet ({convertibleOrders.length})</span>
-              </h3>
+              <div>
+                <h3 className="font-black text-white flex items-center gap-2">
+                  <ArrowRightLeft className="w-4 h-4 text-sky-300" />
+                  <span>Conversion manuelle Commande → Projet ({convertibleOrders.length})</span>
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Règle active :{' '}
+                  <strong className="text-sky-300">
+                    {settings.orderToProjectRule === 'deposit_required_manual'
+                      ? 'Acompte requis + validation PM (ou dérogation motivée)'
+                      : 'Décision manuelle PM'}
+                  </strong>
+                </p>
+              </div>
               <input
                 type="text"
                 value={conversionReason}
                 onChange={(e) => setConversionReason(e.target.value)}
-                placeholder="Motif de la décision de conversion"
+                placeholder="Motif de la décision de conversion *"
                 className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white text-[11px] sm:w-80"
               />
             </div>
             {convertibleOrders.length === 0 ? (
               <p className="text-slate-400">Aucune commande en attente de conversion.</p>
             ) : (
-              <div className="space-y-2">
-                {convertibleOrders.map((ord) => (
-                  <div key={ord.id} className="p-3 rounded-xl bg-slate-900/70 border border-white/10 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="font-mono text-sky-300 font-bold mr-2">{ord.orderCode}</span>
-                      <span className="font-bold text-white">{ord.clientName}</span>
-                      <span className="text-slate-400 ml-2">• {ORDER_STATUS_LABELS[ord.status]}</span>
-                    </div>
-                    <button
-                      onClick={() => handleConvertOrder(ord)}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+              <div className="space-y-2.5">
+                {convertibleOrders.map((ord) => {
+                  const readiness = evaluateOrderConversionReadiness(ord, settings, constats);
+                  const needsDerogation = !readiness.eligibleWithoutDerogation;
+                  const allowDerog = Boolean(derogationOrders[ord.id]);
+                  return (
+                    <div
+                      key={ord.id}
+                      className="p-3.5 rounded-xl bg-slate-900/70 border border-white/10 space-y-2"
                     >
-                      Convertir en projet
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-mono text-sky-300 font-bold mr-2">{ord.orderCode}</span>
+                          <span className="font-bold text-white">{ord.clientName}</span>
+                          <span className="text-slate-400 ml-2">
+                            • {ord.serviceType} • {ord.siteLocation} • {ORDER_STATUS_LABELS[ord.status]}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusBadge tone={readiness.constatCompleted ? 'success' : 'neutral'}>
+                            Constat {readiness.constatCompleted ? '✓' : '—'}
+                          </StatusBadge>
+                          <StatusBadge tone={readiness.quoteAccepted ? 'success' : 'neutral'}>
+                            Devis {readiness.quoteAccepted ? '✓' : '—'}
+                          </StatusBadge>
+                          <StatusBadge tone={readiness.depositPaid ? 'success' : 'warning'}>
+                            Acompte {readiness.depositPaid ? '✓' : 'En attente'}
+                          </StatusBadge>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewOrder(ord)}
+                            className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-200 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Détails
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              convertingOrderId === ord.id || (needsDerogation && !allowDerog)
+                            }
+                            onClick={() => handleConvertOrder(ord)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-bold cursor-pointer"
+                          >
+                            {convertingOrderId === ord.id ? 'Conversion...' : 'Convertir en projet'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {needsDerogation && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] text-amber-200">
+                          <span className="flex items-center gap-1.5">
+                            <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            {readiness.blockingReasons[0]}
+                          </span>
+                          <label className="flex items-center gap-1.5 cursor-pointer text-amber-100 font-semibold">
+                            <input
+                              type="checkbox"
+                              checked={allowDerog}
+                              onChange={(e) =>
+                                setDerogationOrders((prev) => ({
+                                  ...prev,
+                                  [ord.id]: e.target.checked,
+                                }))
+                              }
+                            />
+                            Autoriser une dérogation tracée (motif ≥ 10 car. requis)
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* DECISION D1: CONSTATS TERRAIN (PM selects/validates technician) */}
+      {tab === 'constats' && (
+        <div className="space-y-4 text-xs">
+          <div className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-1">
+            <h3 className="font-black text-white flex items-center gap-2">
+              <CalendarCheck2 className="w-4 h-4 text-sky-300" />
+              <span>Visites de constat (Décision D1 — Affectation technicien par le PM)</span>
+            </h3>
+            <p className="text-slate-400">
+              La Responsable Client propose le créneau (Mar/Jeu/Sam) et le besoin technique. Vous sélectionnez le technicien selon ses compétences et sa disponibilité, puis validez son compte-rendu terrain.
+            </p>
+          </div>
+
+          {constats.length === 0 ? (
+            <div className="p-8 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-slate-400">
+              Aucun constat proposé pour le moment.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {constats.map((cst) => {
+                const selectedWid = constatWorkerPick[cst.id] ?? cst.assignedWorkerId ?? '';
+                const assignableWorkers = workers.filter((w) => w.status === 'active' && Boolean(w.userId));
+                return (
+                  <div
+                    key={cst.id}
+                    className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-sky-300 font-black">{cst.constatCode}</span>
+                          <span className="font-mono text-[11px] text-slate-400">Cmd {cst.orderCode}</span>
+                          <StatusBadge
+                            tone={
+                              cst.status === 'validated'
+                                ? 'success'
+                                : cst.status === 'completed'
+                                ? 'accent'
+                                : cst.status === 'proposed'
+                                ? 'warning'
+                                : 'info'
+                            }
+                          >
+                            {cst.status}
+                          </StatusBadge>
+                        </div>
+                        <div className="font-bold text-white text-sm mt-1">
+                          {cst.serviceType} · {cst.siteLocation}
+                        </div>
+                        <div className="text-slate-400 text-[11px]">
+                          Créneau proposé : <strong className="text-slate-200">{cst.dayLabel} {cst.proposedDate}</strong> ({cst.timeSlot}) · Par {cst.proposedByName}
+                        </div>
+                      </div>
+                      {cst.assignedWorkerName && (
+                        <StatusBadge tone="info">
+                          Technicien : {cst.assignedWorkerName} ({cst.assignedWorkerProfessionalId})
+                        </StatusBadge>
+                      )}
+                    </div>
+
+                    <p className="p-3 rounded-xl bg-slate-900/70 border border-white/10 text-slate-200">
+                      {cst.technicalBrief}
+                    </p>
+
+                    {(cst.measurements || cst.observations) && (
+                      <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 space-y-1 text-emerald-100">
+                        <div className="font-bold text-emerald-300">Compte-rendu technicien :</div>
+                        {cst.measurements && <div>Mesures : {cst.measurements}</div>}
+                        {cst.observations && <div>Observations : {cst.observations}</div>}
+                      </div>
+                    )}
+
+                    {cst.status !== 'validated' && cst.status !== 'cancelled' && (
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+                        <select
+                          value={selectedWid}
+                          onChange={(e) =>
+                            setConstatWorkerPick((prev) => ({ ...prev, [cst.id]: e.target.value }))
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white min-w-[230px]"
+                        >
+                          <option value="">-- Choisir technicien (UID actif requis) --</option>
+                          {assignableWorkers.map((w) => {
+                            const activeCount = assignments.filter(
+                              (a) => a.workerId === w.id && !['validated', 'closed'].includes(a.status)
+                            ).length;
+                            return (
+                              <option key={w.id} value={w.id}>
+                                {w.professionalId} · {w.fullName} ({w.specialty || w.functionTitle} · {activeCount} mission(s))
+                              </option>
+                            );
+                          })}
+                        </select>
+                        <input
+                          placeholder="Motif / note d’affectation..."
+                          value={constatReasonInput[cst.id] || ''}
+                          onChange={(e) =>
+                            setConstatReasonInput((prev) => ({ ...prev, [cst.id]: e.target.value }))
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white flex-1 min-w-[180px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const w = workers.find((x) => x.id === selectedWid);
+                            if (!w) {
+                              onNotify('Sélectionnez un technicien actif lié à un compte Firebase.');
+                              return;
+                            }
+                            try {
+                              await assignConstatTechnician({
+                                constat: cst,
+                                worker: w,
+                                reason: constatReasonInput[cst.id],
+                              });
+                              onNotify(`Technicien ${w.fullName} affecté au constat ${cst.constatCode}.`);
+                            } catch (err) {
+                              onNotify(err instanceof Error ? err.message : 'Erreur d’affectation.');
+                            }
+                          }}
+                          className="px-3.5 py-1.5 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold cursor-pointer"
+                        >
+                          {cst.assignedWorkerId ? 'Réaffecter technicien' : 'Valider & affecter'}
+                        </button>
+                      </div>
+                    )}
+
+                    {cst.status === 'completed' && (
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+                        <input
+                          placeholder="Note de validation technique constat..."
+                          value={constatValNote[cst.id] || ''}
+                          onChange={(e) =>
+                            setConstatValNote((prev) => ({ ...prev, [cst.id]: e.target.value }))
+                          }
+                          className="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            validateConstat({
+                              constat: cst,
+                              note: constatValNote[cst.id],
+                            })
+                              .then(() => onNotify(`Constat ${cst.constatCode} validé.`))
+                              .catch((err) => onNotify(err instanceof Error ? err.message : 'Erreur validation.'))
+                          }
+                          className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <ClipboardCheck className="w-3.5 h-3.5" /> Valider constat
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -612,15 +876,38 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         <div className="space-y-5 text-xs">
           <form onSubmit={handleAssignMission} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-3">
             <div className="font-black text-white">Créer une mission & affecter un travailleur (par identifiant ex: ICDD-W-0001)</div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2">
               <input required placeholder="Intitulé de la mission *" value={mTitle} onChange={(e) => setMTitle(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-              <select required value={mProjectId} onChange={(e) => setMProjectId(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white">
+              <select
+                required
+                value={mProjectId}
+                onChange={(e) => {
+                  const pid = e.target.value;
+                  setMProjectId(pid);
+                  const proj = projects.find((p) => p.id === pid);
+                  setMStageId(proj?.activeStageId || proj?.stages?.[0]?.id || '');
+                }}
+                className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+              >
                 <option value="">-- Projet * --</option>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.projectCode || p.id} • {p.name}</option>)}
               </select>
+              <select
+                value={mStageId}
+                onChange={(e) => setMStageId(e.target.value)}
+                disabled={!mProjectId}
+                className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white disabled:opacity-50"
+              >
+                <option value="">-- Étape (optionnel) --</option>
+                {(projects.find((p) => p.id === mProjectId)?.stages || []).map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.order}. {st.name}
+                  </option>
+                ))}
+              </select>
               <input required list="workers-datalist" placeholder="ID pro ou nom (ICDD-W-...) *" value={mWorkerRef} onChange={(e) => setMWorkerRef(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
               <datalist id="workers-datalist">
-                {workers.map((w) => <option key={w.id} value={w.professionalId || w.id}>{w.fullName} ({w.status})</option>)}
+                {workers.filter((w) => w.status === 'active').map((w) => <option key={w.id} value={w.professionalId || w.id}>{w.fullName} ({w.status})</option>)}
               </datalist>
               <select value={mTempTeamId} onChange={(e) => setMTempTeamId(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white">
                 <option value="">-- Équipe temp. (optionnel) --</option>
@@ -653,7 +940,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     type="button"
                     onClick={() => setEditingMission(a)}
                     className="p-1.5 rounded-lg bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
-                    title="Modifier la mission"
+                    title="Modifier / Réaffecter la mission"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                   </button>
@@ -690,7 +977,19 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
               <option value="temporary">Équipe temporaire (chantier)</option>
             </select>
             <input placeholder="Spécialité / département" value={tDept} onChange={(e) => setTDept(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <input placeholder="Nom du Team Lead" value={tLeadName} onChange={(e) => setTLeadName(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
+            <select
+              required
+              value={tLeadUid}
+              onChange={(e) => setTLeadUid(e.target.value)}
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+            >
+              <option value="">-- Chef d’équipe (UID) * --</option>
+              {leadCandidates.map((c) => (
+                <option key={c.uid} value={c.uid}>
+                  {c.displayName} ({c.role})
+                </option>
+              ))}
+            </select>
             <button type="submit" className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-extrabold cursor-pointer">Créer équipe</button>
             {tType === 'temporary' && (
               <select value={tProjectId} onChange={(e) => setTProjectId(e.target.value)} className="sm:col-span-5 px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white">
@@ -720,7 +1019,12 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     <button
                       type="button"
                       onClick={() =>
-                        saveTeam({ ...t, status: t.status === 'archived' ? 'active' : 'archived' }).then(() =>
+                        saveTeamWithMemberSync(
+                          { ...t, status: t.status === 'archived' ? 'active' : 'archived' },
+                          t.memberIds || [],
+                          workers,
+                          teams
+                        ).then(() =>
                           onNotify(t.status === 'archived' ? 'Équipe réactivée.' : 'Équipe archivée.')
                         )
                       }
@@ -814,9 +1118,23 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     <button
                       type="button"
                       onClick={() =>
-                        saveWorker({ ...w, status: w.status === 'inactive' ? 'active' : 'inactive' }).then(() =>
-                          onNotify(w.status === 'inactive' ? 'Travailleur réactivé.' : 'Travailleur désactivé / archivé (historique préservé).')
+                        saveWorkerWithTeamSync(
+                          {
+                            ...w,
+                            status: w.status === 'inactive' ? 'active' : 'inactive',
+                            teamId: w.status === 'inactive' ? w.teamId : '',
+                          },
+                          w.teamId,
+                          teams
                         )
+                          .then(() =>
+                            onNotify(
+                              w.status === 'inactive'
+                                ? 'Travailleur réactivé.'
+                                : 'Travailleur désactivé / archivé (historique préservé).'
+                            )
+                          )
+                          .catch((err) => onNotify(err instanceof Error ? err.message : 'Erreur statut.'))
                       }
                       className="p-1 rounded bg-white/5 hover:bg-amber-500/20 text-slate-300 cursor-pointer"
                       title={w.status === 'inactive' ? 'Réactiver' : 'Désactiver / Archiver'}
@@ -960,8 +1278,8 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
           worker={editingWorker}
           permanentTeams={teams.filter((t) => t.type !== 'temporary' && t.status !== 'archived')}
           onSave={async (updated) => {
-            await saveWorker(updated);
-            onNotify(`Fiche ${updated.professionalId || updated.fullName} mise à jour.`);
+            await saveWorkerWithTeamSync(updated, editingWorker.teamId, teams);
+            onNotify(`Fiche ${updated.professionalId || updated.fullName} mise à jour et synchronisée.`);
           }}
           onClose={() => setEditingWorker(null)}
         />
@@ -982,9 +1300,10 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
           workers={workers}
           assignments={assignments}
           projects={projects}
-          onSave={async (updated) => {
-            await saveTeam(updated);
-            onNotify(`Équipe ${updated.teamCode || updated.name} mise à jour.`);
+          leadCandidates={leadCandidates}
+          onSave={async (updated, prevIds) => {
+            await saveTeamWithMemberSync(updated, prevIds, workers, teams);
+            onNotify(`Équipe ${updated.teamCode || updated.name} mise à jour et synchronisée.`);
           }}
           onClose={() => setEditingTeam(null)}
         />
@@ -993,12 +1312,86 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       {editingMission && (
         <EditMissionModal
           mission={editingMission}
-          onSave={async (updated) => {
-            await saveAssignment(updated);
-            onNotify(`Mission ${updated.missionCode} mise à jour.`);
+          workers={workers}
+          teams={teams}
+          project={projects.find((p) => p.id === editingMission.projectId)}
+          onSave={async ({ updated, nextWorker, nextTempTeam, isReassignment, reason }) => {
+            await saveAssignmentWithSync({
+              assignment: updated,
+              worker: nextWorker,
+              project: projects.find((p) => p.id === updated.projectId),
+              tempTeam: nextTempTeam,
+              isReassignment,
+              reason,
+            });
+            onNotify(
+              isReassignment
+                ? `Mission ${updated.missionCode} réaffectée à ${nextWorker.fullName}.`
+                : `Mission ${updated.missionCode} mise à jour.`
+            );
           }}
           onClose={() => setEditingMission(null)}
         />
+      )}
+
+      {previewOrder && (
+        <ModalShell
+          title={`Détail pré-conversion — ${previewOrder.orderCode}`}
+          subtitle={`${previewOrder.clientName} · ${previewOrder.siteLocation}`}
+          onClose={() => setPreviewOrder(null)}
+          maxWidth="xl"
+        >
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
+                <div className="text-[10px] text-slate-400 uppercase">Prestation & Catégorie</div>
+                <div className="font-bold text-white mt-0.5">
+                  {previewOrder.serviceType} ({previewOrder.category})
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
+                <div className="text-[10px] text-slate-400 uppercase">Statut & Référence devis</div>
+                <div className="font-bold text-sky-300 mt-0.5">
+                  {ORDER_STATUS_LABELS[previewOrder.status]} {previewOrder.quoteReference ? `· ${previewOrder.quoteReference}` : ''}
+                </div>
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
+              <div className="text-[10px] text-slate-400 uppercase mb-1">Description technique</div>
+              <p className="text-slate-200 leading-relaxed">{previewOrder.description || '—'}</p>
+            </div>
+            {constats.filter((c) => c.orderId === previewOrder.id).length > 0 && (
+              <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10 space-y-1.5">
+                <div className="text-[10px] text-sky-300 uppercase font-bold">Constats terrain liés</div>
+                {constats
+                  .filter((c) => c.orderId === previewOrder.id)
+                  .map((c) => (
+                    <div key={c.id} className="text-slate-300">
+                      <span className="font-mono text-sky-300">{c.constatCode}</span> · {c.dayLabel} {c.proposedDate} ·{' '}
+                      <strong>{c.status}</strong> {c.measurements ? `— Mesures : ${c.measurements}` : ''}
+                    </div>
+                  ))}
+              </div>
+            )}
+            <div className="pt-2 border-t border-white/10 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPreviewOrder(null)}
+                className="px-4 py-2 rounded-xl bg-white/5 text-slate-300 font-semibold cursor-pointer"
+              >
+                Fermer
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConvertOrder(previewOrder)}
+                disabled={convertingOrderId === previewOrder.id}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+              >
+                Convertir en projet
+              </button>
+            </div>
+          </div>
+        </ModalShell>
       )}
 
       <ConfirmModal

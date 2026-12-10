@@ -181,6 +181,87 @@ export interface ConstatAppointment {
   updatedAt: string;
 }
 
+export interface MusalaStaffDirectoryEntry {
+  uid: string;
+  displayName: string;
+  role: 'admin' | 'project_manager' | 'customer_manager' | 'team_lead' | 'worker' | 'client';
+  status: 'active' | 'inactive' | 'suspended';
+  workerId: string | null;
+  updatedAt?: unknown;
+}
+
+export type ConstatStatus =
+  | 'proposed'
+  | 'assigned'
+  | 'rescheduled'
+  | 'completed'
+  | 'validated'
+  | 'cancelled';
+
+export interface ConstatAssignmentHistoryEntry {
+  date: string;
+  workerId: string;
+  workerProfessionalId?: string;
+  workerUid: string;
+  workerName: string;
+  assignedByUid: string;
+  assignedByName: string;
+  reason?: string;
+}
+
+/**
+ * Decision D1 isolated technical site-visit record (`musala_constats`).
+ * Strictly separated from `musala_orders` commercial/financial/PII data so field
+ * technicians only see technical instructions, site location, and schedule.
+ */
+export interface MusalaConstat {
+  id: string;
+  constatCode: string; // e.g. ICDD-V-2026-001
+  orderId: string;
+  orderCode: string;
+  siteLocation: string;
+  serviceType: string;
+  category: string;
+  technicalBrief: string;
+  proposedDate: string; // YYYY-MM-DD (Mardi, Jeudi, Samedi)
+  dayLabel: 'Mardi' | 'Jeudi' | 'Samedi';
+  timeSlot: string;
+  proposedByUid: string;
+  proposedByName: string;
+  assignedWorkerId?: string;
+  assignedWorkerProfessionalId?: string;
+  assignedWorkerUid?: string;
+  assignedWorkerName?: string;
+  assignedByUid?: string;
+  assignedByName?: string;
+  assignedAt?: string;
+  assignmentHistory?: ConstatAssignmentHistoryEntry[];
+  status: ConstatStatus;
+  measurements?: string;
+  observations?: string;
+  mediaUrls?: string[];
+  completedAt?: string;
+  completedByUid?: string;
+  validatedByUid?: string;
+  validatedByName?: string;
+  validatedAt?: string;
+  validationNote?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface MusalaOrderPaymentEntry {
+  id: string;
+  date: string;
+  amount: number;
+  currency: string;
+  method?: string;
+  reference?: string;
+  recordedByUid?: string;
+  recordedByName?: string;
+  note?: string;
+}
+
 export interface MusalaOrder {
   id: string;
   orderCode: string; // e.g. ICDD-C-2026-015
@@ -206,6 +287,10 @@ export interface MusalaOrder {
   acceptedAmount?: number;
   depositAmount?: number;
   depositPaid?: boolean;
+  depositRequiredPercent?: number;
+  quoteAccepted?: boolean;
+  constatValidated?: boolean;
+  paymentHistory?: MusalaOrderPaymentEntry[];
   currency?: string;
   status: MusalaOrderStatus;
   // Site visit (constat)
@@ -217,6 +302,8 @@ export interface MusalaOrder {
   convertedByName?: string;
   convertedAt?: string;
   conversionReason?: string;
+  conversionDerogation?: boolean;
+  conversionRuleApplied?: 'manual_pm_only' | 'deposit_required_manual';
   // Active client portal access reference (never stores plaintext secret)
   activeAccessTokenHash?: string | null;
   accessIssuedAt?: string;
@@ -274,8 +361,33 @@ export interface MusalaProject {
   activeStageId: string;
   progressPercentage: number;
   sourceQuoteId?: string;
+  sourceDirectOrderId?: string;
   sourceOrderId?: string;
   sourceOrderCode?: string;
+  quoteReference?: string;
+  mediaUrls?: string[];
+  constatSummary?: {
+    constatId?: string;
+    date: string;
+    dayLabel?: string;
+    workerName?: string;
+    measurements?: string;
+    observations?: string;
+    validated?: boolean;
+  };
+  commercialReadiness?: {
+    constatCompleted: boolean;
+    quoteAccepted: boolean;
+    depositPaid: boolean;
+  };
+  conversionMeta?: {
+    convertedAt: string;
+    convertedByUid: string;
+    convertedByName: string;
+    conversionReason: string;
+    ruleApplied: 'manual_pm_only' | 'deposit_required_manual';
+    derogationUsed: boolean;
+  };
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -294,6 +406,18 @@ export type MissionStatus =
   | 'verified'
   | 'validated'
   | 'closed';
+
+export interface MusalaAssignmentHistoryEntry {
+  date: string;
+  workerId: string;
+  workerProfessionalId?: string;
+  workerUid: string;
+  workerName: string;
+  temporaryTeamId?: string;
+  assignedByUid: string;
+  assignedByName: string;
+  reason?: string;
+}
 
 export interface MusalaAssignment {
   id: string;
@@ -325,6 +449,7 @@ export interface MusalaAssignment {
   estimatedDuration?: string;
   status: MissionStatus;
   eligibleForClientReview?: boolean; // True only after 'validated' / 'closed'
+  assignmentHistory?: MusalaAssignmentHistoryEntry[];
   assignedAt?: unknown;
   assignedBy: string;
   assignedByName?: string;
@@ -556,7 +681,7 @@ export interface MusalaNotification {
   title: string;
   message: string;
   read: boolean;
-  type: 'task' | 'report' | 'project' | 'validation' | 'order' | 'mission' | 'review' | 'general';
+  type: 'task' | 'report' | 'project' | 'validation' | 'order' | 'mission' | 'review' | 'constat' | 'general';
   createdAt?: unknown;
 }
 
@@ -592,6 +717,7 @@ export interface MusalaSettings {
   constatDays: ('Mardi' | 'Jeudi' | 'Samedi' | 'Lundi' | 'Mercredi' | 'Vendredi')[];
   defaultClientTokenDays: number;
   orderToProjectRule: 'manual_pm_only' | 'deposit_required_manual';
+  defaultDepositPercent?: number;
   idPrefixes: {
     worker: string;
     team: string;

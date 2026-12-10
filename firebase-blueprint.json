@@ -406,23 +406,32 @@
     },
     "MusalaProject": {
       "title": "MusalaProject",
-      "description": "Musala construction or interior design project",
+      "description": "Musala construction or interior design project (strictly isolated from client PII and order financial figures)",
       "type": "object",
       "properties": {
+        "projectCode": { "type": "string", "maxLength": 64 },
         "name": { "type": "string", "maxLength": 200 },
         "clientId": { "type": "string", "maxLength": 128 },
-        "status": { "type": "string", "enum": ["planning", "prep", "in_progress", "inspection", "completed", "archived"] }
+        "sourceOrderId": { "type": "string", "maxLength": 128 },
+        "sourceOrderCode": { "type": "string", "maxLength": 64 },
+        "quoteReference": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["planning", "prep", "in_progress", "inspection", "completed", "delayed", "archived"] },
+        "assignedUids": { "type": "array" },
+        "teamIds": { "type": "array" }
       },
       "required": ["name", "clientId", "status"]
     },
     "MusalaAssignment": {
       "title": "MusalaAssignment",
-      "description": "Project assignment for staff",
+      "description": "Project mission assignment for staff with reassignment history",
       "type": "object",
       "properties": {
         "projectId": { "type": "string", "maxLength": 128 },
+        "stageId": { "type": "string", "maxLength": 128 },
         "userId": { "type": "string", "maxLength": 128 },
-        "role": { "type": "string", "enum": ["project_manager", "team_lead", "worker"] }
+        "workerId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["project_manager", "team_lead", "worker"] },
+        "assignmentHistory": { "type": "array" }
       },
       "required": ["projectId", "userId", "role"]
     },
@@ -507,17 +516,57 @@
     },
     "MusalaOrder": {
       "title": "MusalaOrder",
-      "description": "Commercial client order separate from operational project, including Mardi/Jeudi/Samedi site visit scheduling",
+      "description": "Commercial client order separate from operational project, including Mardi/Jeudi/Samedi site visit scheduling and conversion tracking",
       "type": "object",
       "properties": {
         "orderCode": { "type": "string", "maxLength": 64 },
         "clientName": { "type": "string", "maxLength": 120 },
         "clientPhone": { "type": "string", "maxLength": 50 },
         "siteLocation": { "type": "string", "maxLength": 200 },
-        "serviceType": { "type": "string", "maxLength": 120 },
-        "status": { "type": "string", "maxLength": 64 }
+        "serviceType": { "type": "string", "maxLength": 150 },
+        "status": { "type": "string", "maxLength": 64 },
+        "quoteAccepted": { "type": "boolean" },
+        "depositPaid": { "type": "boolean" },
+        "constatValidated": { "type": "boolean" },
+        "convertedProjectId": { "type": "string", "maxLength": 128 },
+        "convertedProjectCode": { "type": "string", "maxLength": 64 },
+        "conversionDerogation": { "type": "boolean" }
       },
       "required": ["orderCode", "clientName", "clientPhone", "siteLocation", "serviceType", "status"]
+    },
+    "MusalaConstat": {
+      "title": "MusalaConstat",
+      "description": "Decision D1 isolated site-visit technical record (CM proposes, PM assigns active technician, technician reports without access to client PII or finances)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "constatCode": { "type": "string", "maxLength": 64 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderCode": { "type": "string", "maxLength": 64 },
+        "siteLocation": { "type": "string", "maxLength": 200 },
+        "serviceType": { "type": "string", "maxLength": 150 },
+        "technicalBrief": { "type": "string", "maxLength": 2000 },
+        "proposedDate": { "type": "string", "maxLength": 32 },
+        "dayLabel": { "type": "string", "enum": ["Mardi", "Jeudi", "Samedi"] },
+        "status": { "type": "string", "enum": ["proposed", "assigned", "rescheduled", "completed", "validated", "cancelled"] },
+        "assignedWorkerUid": { "type": "string", "maxLength": 128 },
+        "measurements": { "type": "string", "maxLength": 2000 },
+        "observations": { "type": "string", "maxLength": 2000 }
+      },
+      "required": ["id", "constatCode", "orderId", "orderCode", "siteLocation", "serviceType", "proposedDate", "dayLabel", "status"]
+    },
+    "MusalaStaffDirectory": {
+      "title": "MusalaStaffDirectory",
+      "description": "PII-free authenticated staff lookup for PM Team Lead selection",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["client", "worker", "team_lead", "customer_manager", "project_manager", "admin"] },
+        "status": { "type": "string", "enum": ["active", "inactive", "suspended"] },
+        "workerId": { "type": ["string", "null"], "maxLength": 128 }
+      },
+      "required": ["uid", "displayName", "role", "status", "workerId"]
     },
     "MusalaWorkerReview": {
       "title": "MusalaWorkerReview",
@@ -621,6 +670,14 @@
     "/musala_orders/{orderId}": {
       "schema": "MusalaOrder",
       "description": "Commercial client orders separated from operational projects"
+    },
+    "/musala_constats/{constatId}": {
+      "schema": "MusalaConstat",
+      "description": "Decision D1 isolated site visits (zero client PII or financial data)"
+    },
+    "/musala_staff_directory/{uid}": {
+      "schema": "MusalaStaffDirectory",
+      "description": "PII-free authenticated staff directory for PM Team Lead selection"
     },
     "/musala_worker_reviews/{reviewId}": {
       "schema": "MusalaWorkerReview",

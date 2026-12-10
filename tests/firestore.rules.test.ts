@@ -45,6 +45,8 @@ const LEAD_A_UID = 'lead_a_uid';
 const LEAD_B_UID = 'lead_b_uid';
 const WORKER_A_UID = 'worker_a_uid';
 const WORKER_A_ID = 'w_1';
+const WORKER_B_UID = 'worker_b_uid';
+const WORKER_B_ID = 'w_2';
 const PUBLIC_CLIENT_UID = 'client_user_1';
 
 const VALID_TOKEN_HASH = 'a'.repeat(64);
@@ -109,8 +111,28 @@ beforeEach(async () => {
     await seedUser(LEAD_A_UID, 'team_lead');
     await seedUser(LEAD_B_UID, 'team_lead');
     await seedUser(WORKER_A_UID, 'worker', 'active', WORKER_A_ID);
+    await seedUser(WORKER_B_UID, 'worker', 'active', WORKER_B_ID);
     await seedUser(SUSPENDED_STAFF_UID, 'project_manager', 'suspended');
     await seedUser(PUBLIC_CLIENT_UID, 'client');
+
+    await setDoc(doc(db, 'musala_workers', WORKER_A_ID), {
+      id: WORKER_A_ID,
+      userId: WORKER_A_UID,
+      professionalId: 'ICDD-W-0001',
+      fullName: 'Worker A',
+      functionTitle: 'Peintre',
+      phone: '+243800000001',
+      status: 'active',
+    });
+    await setDoc(doc(db, 'musala_workers', WORKER_B_ID), {
+      id: WORKER_B_ID,
+      userId: WORKER_B_UID,
+      professionalId: 'ICDD-W-0002',
+      fullName: 'Worker B',
+      functionTitle: 'Maçon',
+      phone: '+243800000002',
+      status: 'active',
+    });
 
     await setDoc(doc(db, 'musala_teams', 'team_a'), {
       id: 'team_a',
@@ -136,10 +158,27 @@ beforeEach(async () => {
     });
 
     await setDoc(doc(db, 'musala_orders', 'ord_1'), {
+      id: 'ord_1',
       orderCode: 'ICDD-C-2026-001',
       status: 'ready_for_project',
       clientName: 'Client Secret',
       clientPhone: '+243999000111',
+      siteLocation: 'Gombe',
+      serviceType: 'Rénovation',
+      ownerUid: CM_UID,
+      receivedDate: '2026-12-01',
+      exchangeHistory: [{ date: '2026-12-01', author: 'CM', note: 'Créée' }],
+    });
+
+    await setDoc(doc(db, 'musala_projects', 'proj_1'), {
+      id: 'proj_1',
+      projectCode: 'ICDD-P-2026-001',
+      name: 'Projet Gombe 1',
+      clientId: 'ord_1',
+      status: 'in_progress',
+      managerId: PM_UID,
+      assignedUids: [PM_UID, LEAD_A_UID, WORKER_A_UID],
+      teamIds: ['team_a'],
     });
 
     await setDoc(doc(db, 'musala_assignments', 'asg_validated'), {
@@ -250,9 +289,10 @@ describe('ICDD + Musala Firestore Security Rules (12 Scenarios)', () => {
     await assertFails(getDoc(doc(suspStaffDb, 'musala_orders', 'ord_1')));
   });
 
-  it('4. Project Manager can ONLY update the 8 conversion fields on musala_orders', async () => {
+  it('4. Project Manager can ONLY perform one-time conversion on musala_orders (cannot tamper financials or double-convert)', async () => {
     const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
-    await assertFails(updateDoc(doc(pmDb, 'musala_orders', 'ord_1'), { clientPhone: '+000' }));
+    await assertFails(updateDoc(doc(pmDb, 'musala_orders', 'ord_1'), { clientPhone: '+000', updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(pmDb, 'musala_orders', 'ord_1'), { estimatedAmount: 999999, updatedAt: serverTimestamp() }));
     await assertSucceeds(
       updateDoc(doc(pmDb, 'musala_orders', 'ord_1'), {
         status: 'project_created',
@@ -262,7 +302,25 @@ describe('ICDD + Musala Firestore Security Rules (12 Scenarios)', () => {
         convertedByName: 'PM 1',
         convertedAt: new Date().toISOString(),
         conversionReason: 'Validé',
-        updatedAt: new Date().toISOString(),
+        conversionDerogation: false,
+        conversionRuleApplied: 'manual_pm_only',
+        exchangeHistory: [
+          { date: '2026-12-01', author: 'CM', note: 'Créée' },
+          { date: '2026-12-09', author: 'PM 1', note: 'Convertie' },
+        ],
+        updatedAt: serverTimestamp(),
+      })
+    );
+    // Concurrent / duplicate second conversion must be rejected
+    await assertFails(
+      updateDoc(doc(pmDb, 'musala_orders', 'ord_1'), {
+        status: 'project_created',
+        convertedProjectId: 'proj_2',
+        convertedProjectCode: 'ICDD-P-2026-002',
+        convertedByUid: PM_UID,
+        convertedByName: 'PM 1',
+        conversionReason: 'Double conversion',
+        updatedAt: serverTimestamp(),
       })
     );
   });
@@ -701,5 +759,193 @@ describe('ICDD + Musala Firestore Security Rules (12 Scenarios)', () => {
         updatedAt: serverTimestamp(),
       })
     );
+  });
+
+  it('21. Hardened musala_orders rejects arbitrary shadow fields and unauthorized financial tampering', async () => {
+    const cmDb = testEnv.authenticatedContext(CM_UID).firestore();
+    // Reject create with unallowlisted shadow field
+    await assertFails(
+      setDoc(doc(cmDb, 'musala_orders', 'ord_shadow'), {
+        id: 'ord_shadow',
+        orderCode: 'ICDD-C-2026-099',
+        clientName: 'Client Test',
+        clientPhone: '+243800000100',
+        siteLocation: 'Ngaliema',
+        serviceType: 'Peinture',
+        status: 'new_request',
+        ownerUid: CM_UID,
+        receivedDate: '2026-12-09',
+        evilBypassField: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    // Valid CM order create succeeds
+    await assertSucceeds(
+      setDoc(doc(cmDb, 'musala_orders', 'ord_valid'), {
+        id: 'ord_valid',
+        orderCode: 'ICDD-C-2026-101',
+        clientName: 'Client Valide',
+        clientPhone: '+243800000101',
+        siteLocation: 'Ngaliema',
+        serviceType: 'Peinture',
+        status: 'new_request',
+        ownerUid: CM_UID,
+        receivedDate: '2026-12-09',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('22. Progress report create enforces valid existing projectId, assigned membership, and blocks forged UIDs', async () => {
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    const workerBDb = testEnv.authenticatedContext(WORKER_B_UID).firestore();
+
+    // Nonexistent projectId rejected
+    await assertFails(
+      setDoc(doc(workerADb, 'musala_progress_reports', 'rep_bad_proj'), {
+        id: 'rep_bad_proj',
+        projectId: 'proj_nonexistent',
+        workerUid: WORKER_A_UID,
+        text: 'Rapport fictif',
+        progressPercentage: 20,
+        status: 'pending',
+        submittedAt: serverTimestamp(),
+      })
+    );
+
+    // Unassigned worker B rejected on proj_1
+    await assertFails(
+      setDoc(doc(workerBDb, 'musala_progress_reports', 'rep_unassigned'), {
+        id: 'rep_unassigned',
+        projectId: 'proj_1',
+        workerUid: WORKER_B_UID,
+        text: 'Tentative intrusion',
+        progressPercentage: 10,
+        status: 'pending',
+        submittedAt: serverTimestamp(),
+      })
+    );
+
+    // Assigned worker A succeeds on proj_1 + mission asg_in_progress
+    await assertSucceeds(
+      setDoc(doc(workerADb, 'musala_progress_reports', 'rep_valid_a'), {
+        id: 'rep_valid_a',
+        projectId: 'proj_1',
+        missionId: 'asg_in_progress',
+        workerUid: WORKER_A_UID,
+        teamLeadUid: LEAD_A_UID,
+        text: 'Enduit murs terminé à 60%',
+        progressPercentage: 60,
+        status: 'pending',
+        submittedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('23. Decision D1 musala_constats isolates visits per assigned technician and blocks musala_orders access', async () => {
+    const cmDb = testEnv.authenticatedContext(CM_UID).firestore();
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    const workerBDb = testEnv.authenticatedContext(WORKER_B_UID).firestore();
+
+    // CM proposes constat (valid Mardi)
+    await assertSucceeds(
+      setDoc(doc(cmDb, 'musala_constats', 'cst_1'), {
+        id: 'cst_1',
+        constatCode: 'ICDD-V-2026-001',
+        orderId: 'ord_1',
+        orderCode: 'ICDD-C-2026-001',
+        siteLocation: 'Gombe',
+        serviceType: 'Rénovation',
+        category: 'Salon',
+        technicalBrief: 'Mesures murs salon',
+        proposedDate: '2026-12-08',
+        dayLabel: 'Mardi',
+        timeSlot: '10:00',
+        proposedByUid: CM_UID,
+        proposedByName: 'CM 1',
+        status: 'proposed',
+        assignmentHistory: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // PM assigns Worker A
+    await assertSucceeds(
+      updateDoc(doc(pmDb, 'musala_constats', 'cst_1'), {
+        assignedWorkerId: WORKER_A_ID,
+        assignedWorkerProfessionalId: 'ICDD-W-0001',
+        assignedWorkerUid: WORKER_A_UID,
+        assignedWorkerName: 'Worker A',
+        assignedByUid: PM_UID,
+        assignedByName: 'PM 1',
+        assignedAt: '2026-12-08T08:00:00Z',
+        status: 'assigned',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Worker A reads own constat & submits report, CANNOT read musala_orders
+    await assertSucceeds(getDoc(doc(workerADb, 'musala_constats', 'cst_1')));
+    await assertFails(getDoc(doc(workerADb, 'musala_orders', 'ord_1')));
+    await assertFails(getDoc(doc(workerBDb, 'musala_constats', 'cst_1')));
+
+    await assertSucceeds(
+      updateDoc(doc(workerADb, 'musala_constats', 'cst_1'), {
+        measurements: '12m x 4m',
+        observations: 'Mur sain',
+        status: 'completed',
+        completedAt: '2026-12-08T11:00:00Z',
+        completedByUid: WORKER_A_UID,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // PM validates completed constat
+    await assertSucceeds(
+      updateDoc(doc(pmDb, 'musala_constats', 'cst_1'), {
+        status: 'validated',
+        validatedByUid: PM_UID,
+        validatedByName: 'PM 1',
+        validatedAt: '2026-12-08T14:00:00Z',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('24. musala_staff_directory is readable by Admin/PM ONLY and strictly rejects PII fields', async () => {
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+
+    // Admin cannot store PII email inside musala_staff_directory
+    await assertFails(
+      setDoc(doc(ownerDb, 'musala_staff_directory', LEAD_A_UID), {
+        uid: LEAD_A_UID,
+        displayName: 'Lead A',
+        role: 'team_lead',
+        status: 'active',
+        workerId: null,
+        email: 'pii@leak.com',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'musala_staff_directory', LEAD_A_UID), {
+        uid: LEAD_A_UID,
+        displayName: 'Lead A',
+        role: 'team_lead',
+        status: 'active',
+        workerId: null,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(getDoc(doc(pmDb, 'musala_staff_directory', LEAD_A_UID)));
+    await assertFails(getDoc(doc(workerADb, 'musala_staff_directory', LEAD_A_UID)));
   });
 });

@@ -46,7 +46,14 @@ interface AdminWorkspaceProps {
 
 export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
   const { user, isPrimaryOwner } = useAuth();
-  const { users, userPermissions, loading: usersLoading, updateUserRoleAndStatus, saveUserPermissions } = useMusalaUsers(true);
+  const {
+    users,
+    userPermissions,
+    loading: usersLoading,
+    updateUserRoleAndStatus,
+    syncStaffDirectoryFromUsers,
+    saveUserPermissions,
+  } = useMusalaUsers(true);
   const { orders } = useMusalaOrders(true);
   const { projects } = useMusalaProjects(true);
   const { workers, updateWorkerOfficialPosition } = useMusalaWorkers(true);
@@ -294,15 +301,33 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h2 className="text-base font-black text-white">Comptes internes, rôles & statuts</h2>
-            <div className="relative w-full sm:w-72">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Rechercher nom, email, rôle..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
-              />
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await syncStaffDirectoryFromUsers(users);
+                    onNotify(`Annuaire PM synchronisé (${users.length} comptes).`);
+                  } catch (err) {
+                    console.error(err);
+                    onNotify('Erreur lors de la synchronisation de l’annuaire.');
+                  }
+                }}
+                disabled={usersLoading || users.length === 0}
+                className="px-3 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-200 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Synchroniser annuaire PM
+              </button>
+              <div className="relative flex-1 sm:w-72">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Rechercher nom, email, rôle..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                />
+              </div>
             </div>
           </div>
 

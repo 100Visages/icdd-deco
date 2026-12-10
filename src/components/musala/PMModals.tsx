@@ -20,6 +20,7 @@ import {
   REPORT_STATUS_LABELS,
   TASK_STATUS_LABELS,
 } from '../../utils/musalaHelpers';
+import { TeamLeadCandidate, validateTeamLeadCandidate } from '../../utils/musalaCoreLogic';
 import { ModalShell, StatusBadge } from '../shared/ui';
 
 // ============================================================================
@@ -198,7 +199,32 @@ export const ProjectDetailModal: React.FC<{
               <p className="text-slate-400 pt-1">
                 Chef de projet : <strong className="text-white">{project.managerName}</strong>
                 {project.sourceOrderCode && <> · Commande source : <strong className="text-sky-300 font-mono">{project.sourceOrderCode}</strong></>}
+                {project.quoteReference && <> · Réf. devis : <strong className="text-slate-200 font-mono">{project.quoteReference}</strong></>}
               </p>
+              {project.conversionMeta && (
+                <p className="text-[11px] text-slate-400">
+                  Converti le {project.conversionMeta.convertedAt.slice(0, 10)} par{' '}
+                  <strong className="text-slate-200">{project.conversionMeta.convertedByName}</strong>
+                  {project.conversionMeta.derogationUsed && (
+                    <span className="ml-1.5 text-amber-300 font-semibold">(avec dérogation motivée)</span>
+                  )}
+                  {' — '}« {project.conversionMeta.conversionReason} »
+                </p>
+              )}
+              {project.constatSummary && (
+                <div className="mt-2 pt-2 border-t border-white/10 text-[11px] space-y-0.5">
+                  <div className="text-sky-300 font-semibold">
+                    Constat technique ({project.constatSummary.dayLabel} {project.constatSummary.date})
+                    {project.constatSummary.workerName ? ` · ${project.constatSummary.workerName}` : ''}
+                  </div>
+                  {project.constatSummary.measurements && (
+                    <div className="text-slate-300">Mesures : {project.constatSummary.measurements}</div>
+                  )}
+                  {project.constatSummary.observations && (
+                    <div className="text-slate-300">Observations : {project.constatSummary.observations}</div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -519,23 +545,25 @@ export const WorkerDetailModal: React.FC<{
 };
 
 // ============================================================================
-// EDIT TEAM MODAL (BOTH Model + Member selector with active-mission conflict badge)
+// EDIT TEAM MODAL (BOTH Model + Real Authenticated Team Lead + Member selector)
 // ============================================================================
 export const EditTeamModal: React.FC<{
   team: MusalaTeam;
   workers: MusalaWorker[];
   assignments: MusalaAssignment[];
   projects: MusalaProject[];
-  onSave: (updated: MusalaTeam) => Promise<void>;
+  leadCandidates: TeamLeadCandidate[];
+  onSave: (updated: MusalaTeam, previousMemberIds: string[]) => Promise<void>;
   onClose: () => void;
-}> = ({ team, workers, assignments, projects, onSave, onClose }) => {
+}> = ({ team, workers, assignments, projects, leadCandidates, onSave, onClose }) => {
   const [name, setName] = useState(team.name);
   const [type, setType] = useState<TeamType>(team.type);
   const [department, setDepartment] = useState(team.department);
-  const [leadName, setLeadName] = useState(team.leadName);
+  const [leadUid, setLeadUid] = useState(team.leadUid || team.leadId || '');
   const [status, setStatus] = useState<MusalaTeam['status']>(team.status);
   const [projectId, setProjectId] = useState(team.projectId || '');
   const [memberIds, setMemberIds] = useState<string[]>(team.memberIds || []);
+  const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const activeWorkerIds = new Set(
@@ -551,20 +579,36 @@ export const EditTeamModal: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    setError(null);
+
+    const candidate = leadCandidates.find((c) => c.uid === leadUid);
+    const check = validateTeamLeadCandidate(candidate);
+    if (!check.ok) {
+      setError('error' in check ? check.error : 'Chef d’équipe invalide.');
+      return;
+    }
+
     setSaving(true);
     try {
       const { projectId: _p, ...base } = team;
-      await onSave({
-        ...base,
-        name: name.trim(),
-        type,
-        department: department.trim(),
-        leadName: leadName.trim(),
-        status,
-        memberIds,
-        ...(type === 'temporary' && projectId ? { projectId } : {}),
-      });
+      await onSave(
+        {
+          ...base,
+          name: name.trim(),
+          type,
+          department: department.trim(),
+          leadId: check.leadUid,
+          leadUid: check.leadUid,
+          leadName: check.leadName,
+          status,
+          memberIds,
+          ...(type === 'temporary' && projectId ? { projectId } : {}),
+        },
+        team.memberIds || []
+      );
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la mise à jour de l’équipe.');
     } finally {
       setSaving(false);
     }
@@ -578,6 +622,11 @@ export const EditTeamModal: React.FC<{
       maxWidth="xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+        {error && (
+          <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200">
+            {error}
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-slate-300 mb-1 font-medium">Nom de l’équipe *</label>
@@ -595,8 +644,20 @@ export const EditTeamModal: React.FC<{
             <input value={department} onChange={(e) => setDepartment(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1 font-medium">Chef d’équipe (Team Lead)</label>
-            <input value={leadName} onChange={(e) => setLeadName(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
+            <label className="block text-slate-300 mb-1 font-medium">Chef d’équipe (UID authentifié) *</label>
+            <select
+              required
+              value={leadUid}
+              onChange={(e) => setLeadUid(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white"
+            >
+              <option value="">-- Sélectionner un chef d’équipe --</option>
+              {leadCandidates.map((c) => (
+                <option key={c.uid} value={c.uid}>
+                  {c.displayName} ({c.role})
+                </option>
+              ))}
+            </select>
           </div>
           <div>
             <label className="block text-slate-300 mb-1 font-medium">Statut</label>
@@ -627,18 +688,30 @@ export const EditTeamModal: React.FC<{
               workers.map((w) => {
                 const checked = memberIds.includes(w.id);
                 const busy = activeWorkerIds.has(w.id);
+                const otherPermanent =
+                  type === 'permanent' && w.teamId && w.teamId !== team.id
+                    ? w.primaryTeamName || w.teamId
+                    : null;
                 return (
                   <label key={w.id} className="flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-white/5 cursor-pointer">
                     <span className="flex items-center gap-2 min-w-0">
                       <input type="checkbox" checked={checked} onChange={() => toggleMember(w.id)} />
                       <span className="font-mono text-sky-300 text-[10px]">{w.professionalId}</span>
                       <span className="text-white truncate">{w.fullName}</span>
+                      {w.status !== 'active' && (
+                        <StatusBadge tone="danger">{w.status}</StatusBadge>
+                      )}
                     </span>
-                    {busy && (
-                      <StatusBadge tone="warning">
-                        <AlertTriangle className="w-2.5 h-2.5" /> Mission active
-                      </StatusBadge>
-                    )}
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      {otherPermanent && (
+                        <StatusBadge tone="info">Actuel : {otherPermanent}</StatusBadge>
+                      )}
+                      {busy && (
+                        <StatusBadge tone="warning">
+                          <AlertTriangle className="w-2.5 h-2.5" /> Mission active
+                        </StatusBadge>
+                      )}
+                    </span>
                   </label>
                 );
               })
@@ -658,34 +731,66 @@ export const EditTeamModal: React.FC<{
 };
 
 // ============================================================================
-// EDIT MISSION MODAL
+// EDIT MISSION MODAL (with stage selection, reassignment & assignmentHistory)
 // ============================================================================
 export const EditMissionModal: React.FC<{
   mission: MusalaAssignment;
-  onSave: (updated: MusalaAssignment) => Promise<void>;
+  workers: MusalaWorker[];
+  teams: MusalaTeam[];
+  project?: MusalaProject;
+  onSave: (params: {
+    updated: MusalaAssignment;
+    nextWorker: MusalaWorker;
+    nextTempTeam?: MusalaTeam;
+    isReassignment: boolean;
+    reason?: string;
+  }) => Promise<void>;
   onClose: () => void;
-}> = ({ mission, onSave, onClose }) => {
+}> = ({ mission, workers, teams, project, onSave, onClose }) => {
   const [title, setTitle] = useState(mission.title);
   const [dueDate, setDueDate] = useState(mission.dueDate);
   const [status, setStatus] = useState<MissionStatus>(mission.status);
+  const [stageId, setStageId] = useState(mission.stageId || '');
+  const [workerId, setWorkerId] = useState(mission.workerId);
+  const [tempTeamId, setTempTeamId] = useState(mission.temporaryTeamId || '');
+  const [reason, setReason] = useState('');
   const [instructions, setInstructions] = useState(mission.instructions || mission.description || '');
+  const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const isReassignment = workerId !== mission.workerId || tempTeamId !== (mission.temporaryTeamId || '');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    setError(null);
+    const nextWorker = workers.find((w) => w.id === workerId);
+    if (!nextWorker) {
+      setError('Sélectionnez un travailleur valide.');
+      return;
+    }
+    const nextTempTeam = teams.find((t) => t.id === tempTeamId);
     setSaving(true);
     try {
       await onSave({
-        ...mission,
-        title: title.trim(),
-        dueDate,
-        status,
-        eligibleForClientReview: status === 'validated' || status === 'closed',
-        instructions: instructions.trim(),
-        description: instructions.trim() || title.trim(),
+        updated: {
+          ...mission,
+          title: title.trim(),
+          dueDate,
+          status,
+          ...(stageId ? { stageId } : {}),
+          eligibleForClientReview: status === 'validated' || status === 'closed',
+          instructions: instructions.trim(),
+          description: instructions.trim() || title.trim(),
+        },
+        nextWorker,
+        nextTempTeam,
+        isReassignment,
+        reason: reason.trim() || undefined,
       });
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la mise à jour de la mission.');
     } finally {
       setSaving(false);
     }
@@ -693,17 +798,58 @@ export const EditMissionModal: React.FC<{
 
   return (
     <ModalShell
-      title="Modifier la mission"
+      title="Modifier / Réaffecter la mission"
       subtitle={`${mission.missionCode} · ${mission.workerName} (${mission.workerProfessionalId})`}
       onClose={onClose}
-      maxWidth="lg"
+      maxWidth="xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+        {error && (
+          <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200">
+            {error}
+          </div>
+        )}
         <div>
           <label className="block text-slate-300 mb-1 font-medium">Intitulé *</label>
           <input required value={title} onChange={(e) => setTitle(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-slate-300 mb-1 font-medium">Travailleur affecté *</label>
+            <select value={workerId} onChange={(e) => setWorkerId(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white">
+              {workers
+                .filter((w) => w.status === 'active' || w.id === mission.workerId)
+                .map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.professionalId} · {w.fullName} ({w.status})
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1 font-medium">Équipe temporaire</label>
+            <select value={tempTeamId} onChange={(e) => setTempTeamId(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white">
+              <option value="">— Aucune —</option>
+              {teams.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.teamCode} · {t.name} ({t.type})
+                </option>
+              ))}
+            </select>
+          </div>
+          {project && project.stages.length > 0 && (
+            <div>
+              <label className="block text-slate-300 mb-1 font-medium">Étape projet liée</label>
+              <select value={stageId} onChange={(e) => setStageId(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white">
+                <option value="">— Toute étape —</option>
+                {project.stages.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.order}. {st.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label className="block text-slate-300 mb-1 font-medium">Échéance</label>
             <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
@@ -716,11 +862,32 @@ export const EditMissionModal: React.FC<{
               ))}
             </select>
           </div>
+          {isReassignment && (
+            <div>
+              <label className="block text-amber-300 mb-1 font-medium">Motif de réaffectation</label>
+              <input
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Disponibilité, compétence requise..."
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-amber-500/30 text-white"
+              />
+            </div>
+          )}
         </div>
         <div>
           <label className="block text-slate-300 mb-1 font-medium">Instructions techniques</label>
           <textarea rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
         </div>
+        {mission.assignmentHistory && mission.assignmentHistory.length > 0 && (
+          <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10 space-y-1">
+            <div className="text-[10px] uppercase font-bold text-slate-400">Historique des affectations</div>
+            {mission.assignmentHistory.map((h, i) => (
+              <div key={`${h.date}-${i}`} className="text-[11px] text-slate-300">
+                <span className="font-mono text-sky-300">{h.date}</span> · {h.workerName} ({h.workerProfessionalId || h.workerId}) — {h.reason || 'Affectation'}
+              </div>
+            ))}
+          </div>
+        )}
         <div className="pt-3 border-t border-white/10 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-slate-300 font-semibold cursor-pointer">Annuler</button>
           <button type="submit" disabled={saving} className="px-5 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50">

@@ -17,12 +17,14 @@ import {
   Upload,
   User as UserIcon,
   Users,
+  CalendarCheck2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { uploadFileToSupabase } from '../../lib/supabase';
 import { MissionStatus, TaskStatus } from '../../types/musala';
 import {
   useMusalaAssignments,
+  useMusalaConstats,
   useMusalaNotifications,
   useMusalaPositionRequests,
   useMusalaReports,
@@ -55,6 +57,7 @@ interface WorkerWorkspaceProps {
 type WorkerSection =
   | 'home'
   | 'team'
+  | 'constats'
   | 'missions'
   | 'tasks'
   | 'skills'
@@ -99,12 +102,19 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
   const { reviews } = useMusalaReviews(true);
   const { notifications, markAsRead } = useMusalaNotifications(true);
   const { requests: positionRequests, submitPositionRequest } = useMusalaPositionRequests(true);
+  const { constats, submitConstatReport } = useMusalaConstats(true);
 
   const [section, setSection] = useState<WorkerSection>('home');
   const [taskFilter, setTaskFilter] = useState<'open' | 'all' | 'blocked' | 'approved'>('open');
   const [blockingTaskId, setBlockingTaskId] = useState<string | null>(null);
   const [blockerReason, setBlockerReason] = useState('');
   const [reportsPage, setReportsPage] = useState(1);
+
+  // Scoped D1 constat form state (per constat ID)
+  const [constatMeas, setConstatMeas] = useState<Record<string, string>>({});
+  const [constatObs, setConstatObs] = useState<Record<string, string>>({});
+  const [constatPhotoUrl, setConstatPhotoUrl] = useState<Record<string, string>>({});
+  const [submittingConstatId, setSubmittingConstatId] = useState<string | null>(null);
 
   // Report submission form
   const [repMissionId, setRepMissionId] = useState('');
@@ -125,7 +135,14 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
   const pendingPositionReqCount = positionRequests.filter(
     (r) => r.workerUid === user?.uid && r.status === 'pending'
   ).length;
-  const primaryTeam = teams.find((t) => t.id === myProfile?.teamId) || null;
+  const primaryTeam =
+    teams.find((t) => t.id === myProfile?.teamId) ||
+    teams.find((t) => t.type === 'permanent' && Boolean(myProfile?.id) && (t.memberIds || []).includes(myProfile!.id)) ||
+    null;
+  const myConstats = constats.filter((c) => (isAdmin ? true : c.assignedWorkerUid === user?.uid));
+  const pendingConstatsCount = myConstats.filter(
+    (c) => c.status === 'assigned' || c.status === 'rescheduled'
+  ).length;
   const currentMissions = assignments.filter((a) => !['validated', 'closed'].includes(a.status));
   const pastMissions = assignments.filter((a) => ['validated', 'closed'].includes(a.status));
   const openTasks = tasks.filter((t) => t.status !== 'approved');
@@ -178,14 +195,18 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
   const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !repText.trim()) return;
-    const mission = assignments.find((a) => a.id === repMissionId);
-    const resolvedTeamLeadUid = mission?.teamLeadUid || primaryTeam?.leadUid;
+    const mission = assignments.find((a) => a.id === repMissionId) || (assignments.length === 1 ? assignments[0] : undefined);
+    if (!mission?.projectId) {
+      onNotify('Sélectionnez une mission affectée à un projet avant de soumettre un rapport.');
+      return;
+    }
+    const resolvedTeamLeadUid = mission.teamLeadUid || primaryTeam?.leadUid;
     setSubmitting(true);
     try {
       await saveReport({
         id: `rep_${Date.now()}`,
-        projectId: mission?.projectId || 'general',
-        projectName: mission?.projectName || 'Chantier ICDD',
+        projectId: mission.projectId,
+        projectName: mission.projectName || 'Chantier ICDD',
         ...(mission?.id ? { missionId: mission.id } : {}),
         ...(mission?.missionCode ? { missionCode: mission.missionCode } : {}),
         workerId: myProfile?.id || userProfile?.workerId || user.uid,
@@ -275,13 +296,14 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
         </div>
       </div>
 
-      {/* Accessible 8-section nav */}
+      {/* Accessible nav */}
       <TabStrip
         ariaLabel="Navigation espace travailleur"
         activeId={section}
         onSelect={(id) => setSection(id as WorkerSection)}
         items={[
           { id: 'home', label: 'Mon activité', icon: Home, badge: unreadNotifs.length },
+          { id: 'constats', label: 'Mes constats', icon: CalendarCheck2, badge: pendingConstatsCount },
           { id: 'missions', label: 'Mes missions', icon: Compass, badge: currentMissions.length },
           { id: 'tasks', label: 'Mes tâches', icon: CheckSquare, badge: openTasks.length },
           { id: 'reports', label: 'Mes rapports', icon: FileText, badge: reports.length },
@@ -357,6 +379,127 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
               </div>
             )}
           </SectionCard>
+        </div>
+      )}
+
+      {/* B2. MES CONSTATS TERRAIN (Décision D1 — Isolation stricte, sans données financières/clients) */}
+      {section === 'constats' && (
+        <div className="space-y-3">
+          {myConstats.length === 0 ? (
+            <EmptyState
+              icon={<CalendarCheck2 className="w-5 h-5" />}
+              title="Aucune visite de constat affectée"
+              description="Lorsqu’un Project Manager vous affecte à un constat technique (Mardi/Jeudi/Samedi), les instructions du chantier apparaissent ici."
+            />
+          ) : (
+            myConstats.map((cst) => {
+              const editable = cst.status === 'assigned' || cst.status === 'rescheduled';
+              return (
+                <div
+                  key={cst.id}
+                  className="p-4 sm:p-5 rounded-2xl bg-slate-900/85 border border-white/12 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <StatusBadge tone="accent" mono>{cst.constatCode}</StatusBadge>
+                      <span className="font-bold text-white text-sm">
+                        {cst.serviceType} · {cst.siteLocation}
+                      </span>
+                    </div>
+                    <StatusBadge
+                      tone={
+                        cst.status === 'validated'
+                          ? 'success'
+                          : cst.status === 'completed'
+                          ? 'info'
+                          : 'warning'
+                      }
+                    >
+                      {cst.status}
+                    </StatusBadge>
+                  </div>
+
+                  <div className="text-[11px] text-slate-400">
+                    Créneau : <strong className="text-slate-100">{cst.dayLabel} {cst.proposedDate}</strong> ({cst.timeSlot}) · Réf. dossier : <span className="font-mono text-sky-300">{cst.orderCode}</span>
+                  </div>
+
+                  <p className="p-3 rounded-xl bg-slate-950/60 border border-white/[0.06] text-slate-200 leading-relaxed">
+                    {cst.technicalBrief}
+                  </p>
+
+                  {editable ? (
+                    <div className="space-y-2.5 pt-2 border-t border-white/[0.08]">
+                      <input
+                        placeholder="Mesures relevées sur site (surfaces m², dimensions...) *"
+                        value={constatMeas[cst.id] ?? cst.measurements ?? ''}
+                        onChange={(e) =>
+                          setConstatMeas((prev) => ({ ...prev, [cst.id]: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                      />
+                      <textarea
+                        rows={2}
+                        placeholder="Observations techniques, état des supports, contraintes d’accès... *"
+                        value={constatObs[cst.id] ?? cst.observations ?? ''}
+                        onChange={(e) =>
+                          setConstatObs((prev) => ({ ...prev, [cst.id]: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                      />
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="url"
+                          placeholder="Photo du site (URL optionnelle)"
+                          value={constatPhotoUrl[cst.id] ?? ''}
+                          onChange={(e) =>
+                            setConstatPhotoUrl((prev) => ({ ...prev, [cst.id]: e.target.value }))
+                          }
+                          className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={submittingConstatId === cst.id}
+                          onClick={async () => {
+                            setSubmittingConstatId(cst.id);
+                            try {
+                              await submitConstatReport({
+                                constat: cst,
+                                measurements: constatMeas[cst.id] ?? cst.measurements ?? '',
+                                observations: constatObs[cst.id] ?? cst.observations ?? '',
+                                mediaUrls: constatPhotoUrl[cst.id]?.trim()
+                                  ? [constatPhotoUrl[cst.id].trim()]
+                                  : cst.mediaUrls,
+                              });
+                              onNotify(`Compte-rendu constat ${cst.constatCode} transmis au PM et au Commercial.`);
+                            } catch (err) {
+                              onNotify(err instanceof Error ? err.message : 'Erreur lors de la soumission.');
+                            } finally {
+                              setSubmittingConstatId(null);
+                            }
+                          }}
+                          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          {submittingConstatId === cst.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5" />
+                          )}
+                          Soumettre le constat terrain
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    (cst.measurements || cst.observations) && (
+                      <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 text-[11px] space-y-1 text-emerald-100">
+                        {cst.measurements && <div>Mesures soumises : {cst.measurements}</div>}
+                        {cst.observations && <div>Observations : {cst.observations}</div>}
+                      </div>
+                    )
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
       )}
 

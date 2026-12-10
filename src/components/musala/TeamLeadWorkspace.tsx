@@ -90,7 +90,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
   const { teams } = useMusalaTeams(true);
   const { workers } = useMusalaWorkers(true);
   const { assignments, updateAssignmentStatus } = useMusalaAssignments(true);
-  const { tasks, saveTask, updateTaskStatus } = useMusalaTasks(true);
+  const { tasks, saveTaskWithValidation, updateTaskStatus } = useMusalaTasks(true);
   const { reports, verifyReport, saveReport } = useMusalaReports(true);
 
   const [tab, setTab] = useState<TeamLeadTab>('teams');
@@ -102,6 +102,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
   const [title, setTitle] = useState('');
   const [instructions, setInstructions] = useState('');
   const [projectId, setProjectId] = useState('');
+  const [stageId, setStageId] = useState('');
   const [workerId, setWorkerId] = useState('');
   const [dueDate, setDueDate] = useState(new Date(Date.now() + 5 * 86400000).toISOString().split('T')[0]);
   const [priority, setPriority] = useState<MusalaTask['priority']>('normal');
@@ -213,35 +214,51 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
     return reportHistory.slice(start, start + HISTORY_PAGE_SIZE);
   }, [reportHistory, historyPage]);
 
+  const selectedTaskProject = useMemo(
+    () => projects.find((p) => p.id === projectId),
+    [projects, projectId]
+  );
+
+  const handleSelectTaskProject = (nextProjId: string) => {
+    setProjectId(nextProjId);
+    const proj = projects.find((p) => p.id === nextProjId);
+    setStageId(proj?.activeStageId || proj?.stages?.[0]?.id || '');
+  };
+
   const handleDistributeTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !title.trim() || !projectId || !workerId) return;
     const worker = myWorkers.find((w) => w.id === workerId);
     if (!worker) return;
+    const resolvedStageId = stageId || selectedTaskProject?.activeStageId || selectedTaskProject?.stages?.[0]?.id || '';
     setSavingTask(true);
     try {
-      await saveTask({
-        id: `task_${Date.now()}`,
-        title: title.trim(),
-        description: instructions.trim() || 'Tâche distribuée par le chef d’équipe',
-        ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
-        projectId,
-        stageId: 'st_2',
-        assigneeId: worker.id,
-        assigneeUid: worker.userId || '',
-        assigneeProfessionalId: worker.professionalId,
-        assigneeName: worker.fullName,
-        teamLeadUid: user.uid,
-        priority,
-        dueDate,
-        status: 'pending',
-      });
+      await saveTaskWithValidation(
+        {
+          id: `task_${Date.now()}`,
+          title: title.trim(),
+          description: instructions.trim() || 'Tâche distribuée par le chef d’équipe',
+          ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
+          projectId,
+          stageId: resolvedStageId,
+          assigneeId: worker.id,
+          assigneeUid: worker.userId || '',
+          assigneeProfessionalId: worker.professionalId,
+          assigneeName: worker.fullName,
+          teamLeadUid: user.uid,
+          priority,
+          dueDate,
+          status: 'pending',
+        },
+        selectedTaskProject,
+        worker
+      );
       setTitle('');
       setInstructions('');
       onNotify(`Tâche distribuée à ${worker.fullName}.`);
     } catch (err) {
       console.error(err);
-      onNotify('Erreur lors de la distribution de la tâche.');
+      onNotify(err instanceof Error ? err.message : 'Erreur lors de la distribution de la tâche.');
     } finally {
       setSavingTask(false);
     }
@@ -271,12 +288,17 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
     e.preventDefault();
     if (!user || !ownText.trim()) return;
     const mission = myAssignments.find((a) => a.id === ownMissionId);
+    const resolvedProjectId = mission?.projectId || projects[0]?.id;
+    if (!resolvedProjectId) {
+      onNotify('Aucun projet actif rattaché pour ce rapport.');
+      return;
+    }
     const urls = [...ownPhotoUrls, ...(ownPhotoInput.trim() ? [ownPhotoInput.trim()] : [])];
     setSubmittingReport(true);
     try {
       await saveReport({
         id: `rep_${Date.now()}`,
-        projectId: mission?.projectId || projects[0]?.id || 'general',
+        projectId: resolvedProjectId,
         projectName: mission?.projectName || projects[0]?.name || 'Chantier ICDD',
         ...(mission?.id ? { missionId: mission.id } : {}),
         ...(mission?.missionCode ? { missionCode: mission.missionCode } : {}),
@@ -599,7 +621,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
             subtitle="Affectation directe à un travailleur de votre périmètre"
           >
             <form onSubmit={handleDistributeTask} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
                 <input
                   required
                   aria-label="Intitulé de la tâche"
@@ -612,13 +634,28 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                   required
                   aria-label="Projet concerné"
                   value={projectId}
-                  onChange={(e) => setProjectId(e.target.value)}
+                  onChange={(e) => handleSelectTaskProject(e.target.value)}
                   className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
                 >
                   <option value="">-- Projet * --</option>
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.projectCode ? `${p.projectCode} · ` : ''}{p.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  required
+                  aria-label="Étape du projet"
+                  value={stageId}
+                  onChange={(e) => setStageId(e.target.value)}
+                  disabled={!selectedTaskProject || selectedTaskProject.stages.length === 0}
+                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white disabled:opacity-50"
+                >
+                  <option value="">-- Étape du projet * --</option>
+                  {(selectedTaskProject?.stages || []).map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.order}. {st.name}
                     </option>
                   ))}
                 </select>

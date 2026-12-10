@@ -367,6 +367,177 @@ service cloud.firestore {
       );
     }
 
+    function isValidStaffDirectoryEntry(data, uid) {
+      return (
+        data.keys().hasAll(['uid', 'displayName', 'role', 'status', 'workerId', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'status', 'workerId', 'updatedAt']) &&
+        data.uid == uid &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager', 'admin'] &&
+        data.status in ['active', 'inactive', 'suspended'] &&
+        (data.workerId == null || (data.workerId is string && data.workerId.size() >= 1 && data.workerId.size() <= 128)) &&
+        data.updatedAt == request.time
+      );
+    }
+
+    function isValidConstatCreate(data, constatId) {
+      return (
+        data.keys().hasAll([
+          'id', 'constatCode', 'orderId', 'orderCode', 'siteLocation', 'serviceType',
+          'technicalBrief', 'proposedDate', 'dayLabel', 'timeSlot', 'proposedByUid',
+          'proposedByName', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'constatCode', 'orderId', 'orderCode', 'siteLocation', 'serviceType',
+          'category', 'technicalBrief', 'proposedDate', 'dayLabel', 'timeSlot',
+          'proposedByUid', 'proposedByName', 'assignedWorkerId', 'assignedWorkerProfessionalId',
+          'assignedWorkerUid', 'assignedWorkerName', 'assignedByUid', 'assignedByName',
+          'assignedAt', 'assignmentHistory', 'status', 'measurements', 'observations',
+          'mediaUrls', 'completedAt', 'completedByUid', 'validatedByUid',
+          'validatedByName', 'validatedAt', 'validationNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == constatId &&
+        data.constatCode is string && data.constatCode.size() >= 3 && data.constatCode.size() <= 64 &&
+        data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+        data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 64 &&
+        data.siteLocation is string && data.siteLocation.size() >= 1 && data.siteLocation.size() <= 200 &&
+        data.serviceType is string && data.serviceType.size() >= 1 && data.serviceType.size() <= 150 &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 100)) &&
+        data.technicalBrief is string && data.technicalBrief.size() <= 2000 &&
+        data.proposedDate is string && data.proposedDate.size() >= 8 && data.proposedDate.size() <= 32 &&
+        data.dayLabel in ['Mardi', 'Jeudi', 'Samedi'] &&
+        data.timeSlot is string && data.timeSlot.size() >= 1 && data.timeSlot.size() <= 64 &&
+        data.proposedByUid == request.auth.uid &&
+        data.proposedByName is string && data.proposedByName.size() <= 120 &&
+        data.status == 'proposed' &&
+        (!('assignmentHistory' in data) || (data.assignmentHistory is list && data.assignmentHistory.size() <= 50)) &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time
+      );
+    }
+
+    function isValidMusalaOrderShape(data) {
+      return (
+        data.keys().hasOnly([
+          'id', 'orderCode', 'clientName', 'clientPhone', 'clientEmail', 'clientAddress',
+          'siteLocation', 'preferredContact', 'serviceType', 'category', 'description',
+          'additionalNotes', 'mediaUrls', 'receivedDate', 'ownerUid', 'ownerName',
+          'quoteReference', 'estimatedAmount', 'acceptedAmount', 'depositAmount',
+          'depositRequiredPercent', 'depositPaid', 'quoteAccepted', 'constatValidated',
+          'paymentHistory', 'currency', 'status', 'sourceQuoteId', 'sourceDirectOrderId',
+          'constatAppointments', 'convertedProjectId', 'convertedProjectCode',
+          'convertedByUid', 'convertedByName', 'convertedAt', 'conversionReason',
+          'conversionDerogation', 'conversionRuleApplied', 'activeAccessTokenHash',
+          'accessIssuedAt', 'accessExpiresAt', 'accessRevokedAt', 'exchangeHistory',
+          'archived', 'createdAt', 'updatedAt'
+        ]) &&
+        data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 64 &&
+        data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+        data.clientPhone is string && data.clientPhone.size() <= 50 &&
+        data.status in [
+          'new_request', 'info_incomplete', 'constat_to_schedule', 'constat_scheduled',
+          'constat_completed', 'quote_preparing', 'quote_sent', 'awaiting_client',
+          'quote_accepted', 'deposit_pending', 'ready_for_project', 'project_created',
+          'cancelled', 'archived'
+        ] &&
+        (!('clientEmail' in data) || (data.clientEmail is string && data.clientEmail.size() <= 150)) &&
+        (!('clientAddress' in data) || (data.clientAddress is string && data.clientAddress.size() <= 250)) &&
+        (!('siteLocation' in data) || (data.siteLocation is string && data.siteLocation.size() <= 200)) &&
+        (!('serviceType' in data) || (data.serviceType is string && data.serviceType.size() <= 150)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 4000)) &&
+        (!('estimatedAmount' in data) || (data.estimatedAmount is number && data.estimatedAmount >= 0)) &&
+        (!('acceptedAmount' in data) || (data.acceptedAmount is number && data.acceptedAmount >= 0)) &&
+        (!('depositAmount' in data) || (data.depositAmount is number && data.depositAmount >= 0)) &&
+        (!('depositRequiredPercent' in data) || (data.depositRequiredPercent is number && data.depositRequiredPercent >= 0 && data.depositRequiredPercent <= 100)) &&
+        (!('depositPaid' in data) || data.depositPaid is bool) &&
+        (!('quoteAccepted' in data) || data.quoteAccepted is bool) &&
+        (!('constatValidated' in data) || data.constatValidated is bool) &&
+        (!('paymentHistory' in data) || (data.paymentHistory is list && data.paymentHistory.size() <= 100)) &&
+        (!('constatAppointments' in data) || (data.constatAppointments is list && data.constatAppointments.size() <= 50)) &&
+        (!('exchangeHistory' in data) || (data.exchangeHistory is list && data.exchangeHistory.size() <= 200)) &&
+        (!('mediaUrls' in data) || (data.mediaUrls is list && data.mediaUrls.size() <= 30)) &&
+        (!('conversionReason' in data) || (data.conversionReason is string && data.conversionReason.size() <= 500)) &&
+        (!('conversionDerogation' in data) || data.conversionDerogation is bool) &&
+        (!('conversionRuleApplied' in data) || data.conversionRuleApplied in ['manual_pm_only', 'deposit_required_manual'])
+      );
+    }
+
+    function isValidMusalaOrderCreate(data, orderId) {
+      return (
+        isValidMusalaOrderShape(data) &&
+        data.keys().hasAll([
+          'id', 'orderCode', 'clientName', 'clientPhone', 'siteLocation',
+          'serviceType', 'status', 'ownerUid', 'receivedDate'
+        ]) &&
+        data.id == orderId &&
+        data.siteLocation.size() >= 1 &&
+        data.serviceType.size() >= 1 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.receivedDate is string && data.receivedDate.size() >= 8 && data.receivedDate.size() <= 32 &&
+        (!('createdAt' in data) || data.createdAt == request.time) &&
+        (!('updatedAt' in data) || data.updatedAt == request.time)
+      );
+    }
+
+    function isValidMusalaTeam(data, teamId) {
+      return (
+        data.keys().hasAll(['id', 'teamCode', 'name', 'type', 'status', 'leadUid', 'leadName', 'memberIds']) &&
+        data.keys().hasOnly([
+          'id', 'teamCode', 'name', 'type', 'status', 'leadId', 'leadUid', 'leadName',
+          'memberIds', 'projectId', 'projectName', 'department', 'specialtyFocus',
+          'description', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == teamId &&
+        data.teamCode is string && data.teamCode.size() >= 3 && data.teamCode.size() <= 64 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.type in ['permanent', 'temporary'] &&
+        data.status in ['active', 'archived'] &&
+        data.leadUid is string && data.leadUid.size() >= 1 && data.leadUid.size() <= 128 &&
+        data.leadName is string && data.leadName.size() >= 1 && data.leadName.size() <= 120 &&
+        data.memberIds is list && data.memberIds.size() <= 200
+      );
+    }
+
+    function isValidProgressReportCreate(data, reportId) {
+      let projectPath = /databases/$(database)/documents/musala_projects/$(data.projectId);
+      return (
+        data.keys().hasAll(['id', 'projectId', 'workerUid', 'status', 'text', 'progressPercentage']) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'projectName', 'missionId', 'missionCode', 'workerId',
+          'workerUid', 'workerProfessionalId', 'workerName', 'teamLeadUid', 'reportDate',
+          'text', 'hoursSpent', 'materialsUsed', 'issuesReported', 'beforeMediaUrls',
+          'afterMediaUrls', 'mediaUrls', 'progressPercentage', 'status', 'submittedAt'
+        ]) &&
+        data.id == reportId &&
+        data.workerUid == request.auth.uid &&
+        data.status == 'pending' &&
+        data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 4000 &&
+        data.progressPercentage is number && data.progressPercentage >= 0 && data.progressPercentage <= 100 &&
+        (!('hoursSpent' in data) || (data.hoursSpent is number && data.hoursSpent >= 0 && data.hoursSpent <= 24)) &&
+        (!('submittedAt' in data) || data.submittedAt == request.time) &&
+        exists(projectPath) &&
+        (
+          isAdmin()
+          || isProjectManager()
+          || (get(projectPath).data.assignedUids is list && request.auth.uid in get(projectPath).data.assignedUids)
+        ) &&
+        (
+          !('missionId' in data)
+          || (
+            data.missionId is string &&
+            data.missionId.size() >= 1 &&
+            exists(/databases/$(database)/documents/musala_assignments/$(data.missionId)) &&
+            get(/databases/$(database)/documents/musala_assignments/$(data.missionId)).data.projectId == data.projectId &&
+            (
+              get(/databases/$(database)/documents/musala_assignments/$(data.missionId)).data.userId == request.auth.uid
+              || get(/databases/$(database)/documents/musala_assignments/$(data.missionId)).data.teamLeadUid == request.auth.uid
+            )
+          )
+        )
+      );
+    }
+
     // =========================================================================
     // COMMERCIAL & PUBLIC ICDD.COMPANY COLLECTIONS
     // =========================================================================
@@ -435,11 +606,11 @@ service cloud.firestore {
     match /app_settings/{settingId} {
       allow get: if settingId == 'catalog_meta' || isAdmin() || isActiveStaff();
       allow list: if isAdmin();
-      // Critical org settings strictly restricted to Primary Owner UID
+      // Critical org settings strictly restricted to Primary Owner UID; counters allow CM & PM transactions
       allow create, update: if isValidId(settingId) && (
         (settingId == 'musala_config' && isSignedIn() && isPrimaryOwnerUid(request.auth.uid))
         || (settingId == 'catalog_meta' && isAdmin())
-        || (settingId == 'counters' && (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.create')))
+        || (settingId == 'counters' && (isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.create') || hasGrantedPermission('projects.create')))
         || (settingId != 'musala_config' && settingId != 'catalog_meta' && settingId != 'counters' && isSignedIn() && isPrimaryOwnerUid(request.auth.uid))
       );
       allow delete: if false;
@@ -626,6 +797,13 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // PII-free staff directory for PM Team Lead selection (no email/phone/PII)
+    match /musala_staff_directory/{uid} {
+      allow get, list: if isAdmin() || isProjectManager() || hasGrantedPermission('teams.manage');
+      allow create, update: if isValidId(uid) && isAdmin() && isValidStaffDirectoryEntry(incoming(), uid);
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
     match /musala_teams/{teamId} {
       allow get: if isValidId(teamId) && (
         isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('teams.manage')
@@ -635,39 +813,115 @@ service cloud.firestore {
       allow list: if isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('teams.manage')
         || (isTeamLead() && resource.data.leadUid == request.auth.uid)
         || (isWorker() && currentUserDoc().workerId != null && resource.data.memberIds is list && currentUserDoc().workerId in resource.data.memberIds);
-      allow create, update: if isValidId(teamId) && (isAdmin() || isProjectManager() || hasGrantedPermission('teams.manage'));
+      allow create, update: if isValidId(teamId)
+        && (isAdmin() || isProjectManager() || hasGrantedPermission('teams.manage'))
+        && isValidMusalaTeam(incoming(), teamId);
       allow delete: if isValidId(teamId) && isAdmin();
     }
 
     // =========================================================================
-    // MUSALA ORDERS, PROJECTS, MISSIONS & TASKS
+    // MUSALA ORDERS, CONSTATS D1, PROJECTS, MISSIONS & TASKS
     // =========================================================================
     match /musala_orders/{orderId} {
       allow get: if isValidId(orderId) && (isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.read'));
       allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.read');
-      allow create: if isValidId(orderId) && (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.create'));
-      allow update: if isValidId(orderId) && (
-        isAdmin()
-        || isCustomerManager()
-        || hasGrantedPermission('orders.update')
-        // Project Manager may ONLY record order -> project conversion fields (cannot alter financials or tokens)
-        || (
-          isProjectManager()
+      allow create: if isValidId(orderId)
+        && (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.create'))
+        && isValidMusalaOrderCreate(incoming(), orderId);
+      allow update: if isValidId(orderId)
+        && isValidMusalaOrderShape(incoming())
+        && incoming().orderCode == existing().orderCode
+        && (!('id' in existing()) || incoming().id == existing().id)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.update'))
+            && (
+              !incoming().diff(existing()).affectedKeys().hasAny([
+                'estimatedAmount', 'acceptedAmount', 'depositAmount',
+                'depositRequiredPercent', 'depositPaid', 'paymentHistory', 'currency'
+              ])
+              || isAdmin()
+              || isCustomerManager()
+              || hasGrantedPermission('orders.financials')
+            )
+          )
+          // Project Manager may ONLY perform one-time atomic order -> project conversion (cannot alter financials or tokens)
+          || (
+            isProjectManager()
+            && existing().status != 'project_created'
+            && (!('convertedProjectId' in existing()) || existing().convertedProjectId == null)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'convertedProjectId',
+              'convertedProjectCode',
+              'convertedByUid',
+              'convertedByName',
+              'convertedAt',
+              'conversionReason',
+              'conversionDerogation',
+              'conversionRuleApplied',
+              'exchangeHistory',
+              'updatedAt'
+            ])
+            && incoming().status == 'project_created'
+            && incoming().convertedByUid == request.auth.uid
+            && incoming().convertedProjectId is string && incoming().convertedProjectId.size() >= 1
+            && incoming().convertedProjectCode is string && incoming().convertedProjectCode.size() >= 3
+            && (
+              !('exchangeHistory' in existing())
+              || !(existing().exchangeHistory is list)
+              || (incoming().exchangeHistory is list && incoming().exchangeHistory.size() >= existing().exchangeHistory.size())
+            )
+          )
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Decision D1 isolated site visits (Technicians read/report ONLY their assigned visits; zero PII/finances)
+    match /musala_constats/{constatId} {
+      allow get: if isValidId(constatId) && (
+        isAdmin() || isProjectManager() || isCustomerManager()
+        || (isActiveStaff() && existing().assignedWorkerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || isProjectManager() || isCustomerManager()
+        || (isActiveStaff() && resource.data.assignedWorkerUid == request.auth.uid);
+      allow create: if isValidId(constatId)
+        && (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.update'))
+        && isValidConstatCreate(incoming(), constatId);
+      allow update: if isValidId(constatId) && (
+        (
+          (isAdmin() || isProjectManager())
+          && incoming().orderId == existing().orderId
+          && incoming().orderCode == existing().orderCode
+          && incoming().proposedByUid == existing().proposedByUid
+          && incoming().updatedAt == request.time
+          && incoming().status in ['assigned', 'rescheduled', 'validated', 'cancelled']
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'status',
-            'convertedProjectId',
-            'convertedProjectCode',
-            'convertedByUid',
-            'convertedByName',
-            'convertedAt',
-            'conversionReason',
-            'updatedAt'
+            'assignedWorkerId', 'assignedWorkerProfessionalId', 'assignedWorkerUid',
+            'assignedWorkerName', 'assignedByUid', 'assignedByName', 'assignedAt',
+            'assignmentHistory', 'status', 'validatedByUid', 'validatedByName',
+            'validatedAt', 'validationNote', 'updatedAt'
           ])
-          && incoming().status == 'project_created'
-          && incoming().convertedByUid == request.auth.uid
+        )
+        || (
+          isActiveStaff()
+          && existing().assignedWorkerUid == request.auth.uid
+          && existing().status in ['assigned', 'rescheduled']
+          && incoming().status == 'completed'
+          && incoming().completedByUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'measurements', 'observations', 'mediaUrls', 'status',
+            'completedAt', 'completedByUid', 'updatedAt'
+          ])
+          && (!('measurements' in incoming()) || (incoming().measurements is string && incoming().measurements.size() <= 2000))
+          && (!('observations' in incoming()) || (incoming().observations is string && incoming().observations.size() <= 2000))
+          && (!('mediaUrls' in incoming()) || (incoming().mediaUrls is list && incoming().mediaUrls.size() <= 12))
         )
       );
-      allow delete: if isValidId(orderId) && isAdmin();
+      allow delete: if isValidId(constatId) && isAdmin();
     }
 
     match /musala_projects/{projectId} {
@@ -802,8 +1056,7 @@ service cloud.firestore {
         || (hasActiveProfile() && resource.data.workerUid == request.auth.uid);
       allow create: if isValidId(reportId)
         && isActiveStaff()
-        && incoming().workerUid == request.auth.uid
-        && incoming().status == 'pending';
+        && isValidProgressReportCreate(incoming(), reportId);
       allow update: if isValidId(reportId) && (
         // Author resubmission only (cannot self-verify, self-approve, or hijack teamLeadUid/projectId/verifier)
         (
@@ -811,7 +1064,10 @@ service cloud.firestore {
           && existing().workerUid == request.auth.uid
           && existing().status in ['pending', 'returned_for_correction']
           && incoming().workerUid == existing().workerUid
+          && incoming().projectId == existing().projectId
           && incoming().status == 'pending'
+          && (!('progressPercentage' in incoming()) || (incoming().progressPercentage is number && incoming().progressPercentage >= 0 && incoming().progressPercentage <= 100))
+          && (!('text' in incoming()) || (incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 4000))
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'text', 'progressPercentage', 'hoursSpent', 'materialsUsed', 'issuesReported',
             'beforeMediaUrls', 'afterMediaUrls', 'mediaUrls', 'reportDate', 'status', 'updatedAt'
@@ -879,7 +1135,18 @@ service cloud.firestore {
       allow get: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.manage')
         || (isValidSha256Hex(tokenHash) && existing().active == true && isClientTokenUnexpired(existing()));
       allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.manage');
-      allow create, update: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || hasGrantedPermission('client_portal.manage'));
+      allow create: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || hasGrantedPermission('client_portal.manage'));
+      allow update: if isValidSha256Hex(tokenHash) && (
+        isAdmin()
+        || isCustomerManager()
+        || hasGrantedPermission('client_portal.manage')
+        || (
+          (isProjectManager() || hasGrantedPermission('projects.create'))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['projectId', 'projectCode'])
+          && incoming().projectId is string && incoming().projectId.size() >= 1
+          && incoming().projectCode is string && incoming().projectCode.size() >= 3
+        )
+      );
       allow delete: if isValidSha256Hex(tokenHash) && isAdmin();
     }
 
@@ -888,7 +1155,19 @@ service cloud.firestore {
       allow get: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.publish')
         || (isValidSha256Hex(tokenHash) && existing().active == true && isClientTokenUnexpired(existing()));
       allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.publish');
-      allow create, update: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || hasGrantedPermission('client_portal.publish'));
+      allow create: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || hasGrantedPermission('client_portal.publish'));
+      allow update: if isValidSha256Hex(tokenHash) && (
+        isAdmin()
+        || isCustomerManager()
+        || hasGrantedPermission('client_portal.publish')
+        || (
+          (isProjectManager() || hasGrantedPermission('projects.create'))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['projectId', 'projectCode', 'updatedAt'])
+          && incoming().projectId is string && incoming().projectId.size() >= 1
+          && incoming().projectCode is string && incoming().projectCode.size() >= 3
+          && incoming().updatedAt == request.time
+        )
+      );
       allow delete: if isValidSha256Hex(tokenHash) && isAdmin();
     }
 

@@ -8,6 +8,7 @@ import {
   updateDoc,
   deleteDoc,
   runTransaction,
+  writeBatch,
   Timestamp,
   serverTimestamp,
   query,
@@ -23,12 +24,15 @@ import {
   MusalaAssignment,
   MusalaClientAccess,
   MusalaClientView,
+  MusalaConstat,
   MusalaNotification,
   MusalaOrder,
   MusalaPermission,
   MusalaPositionRequest,
   MusalaProgressReport,
   MusalaProject,
+  MusalaSettings,
+  MusalaStaffDirectoryEntry,
   MusalaTask,
   MusalaTeam,
   MusalaUserPermissionsDoc,
@@ -38,6 +42,16 @@ import {
 } from '../types/musala';
 import { generateSecretAccessToken, sha256Hex } from './musalaHelpers';
 import { omitUndefined } from './firestoreClean';
+import {
+  buildAtomicOrderToProjectConversion,
+  buildConstatProposalPayload,
+  buildConstatTechnicianAssignmentPatch,
+  computeMissionReassignment,
+  computeTeamMembersBidirectionalSync,
+  computeWorkerPermanentTeamSync,
+  validateTaskStageMembership,
+  validateWorkerAssignable,
+} from './musalaCoreLogic';
 import {
   buildWorkerSelfUpdatePayload,
   canApproveSpecificPositionRequest,
@@ -214,13 +228,28 @@ export function useMusalaUsers(enabled = true) {
     targetUid: string,
     updates: { displayName: string; role: UserRole; status: UserProfileStatus; workerId: string | null }
   ) => {
-    await updateDoc(doc(db, 'users', targetUid), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', targetUid), {
       displayName: updates.displayName,
       role: updates.role,
       status: updates.status,
       workerId: updates.workerId,
       updatedAt: serverTimestamp(),
     });
+    // Sync minimal, PII-free staff directory entry so PM can select authenticated Team Leads
+    batch.set(
+      doc(db, 'musala_staff_directory', targetUid),
+      {
+        uid: targetUid,
+        displayName: (updates.displayName || 'Collaborateur ICDD').slice(0, 120),
+        role: updates.role,
+        status: updates.status,
+        workerId: updates.workerId || null,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await batch.commit();
     await logMusalaActivity({
       action: 'user.update_role_status',
       resourceType: 'users',
@@ -228,6 +257,26 @@ export function useMusalaUsers(enabled = true) {
       details: `Rôle=${updates.role}, Statut=${updates.status}, WorkerId=${updates.workerId || 'aucun'}`,
       actorRole: 'admin',
     });
+  };
+
+  const syncStaffDirectoryFromUsers = async (list: UserProfile[]) => {
+    if (!isAdmin || list.length === 0) return;
+    const batch = writeBatch(db);
+    list.slice(0, 200).forEach((u) => {
+      batch.set(
+        doc(db, 'musala_staff_directory', u.uid),
+        {
+          uid: u.uid,
+          displayName: (u.displayName || u.email || 'Collaborateur ICDD').slice(0, 120),
+          role: u.role,
+          status: u.status,
+          workerId: u.workerId || null,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    });
+    await batch.commit();
   };
 
   const saveUserPermissions = async (
@@ -252,7 +301,57 @@ export function useMusalaUsers(enabled = true) {
     });
   };
 
-  return { users, userPermissions, loading, error, updateUserRoleAndStatus, saveUserPermissions };
+  return {
+    users,
+    userPermissions,
+    loading,
+    error,
+    updateUserRoleAndStatus,
+    syncStaffDirectoryFromUsers,
+    saveUserPermissions,
+  };
+}
+
+// ============================================================================
+// STAFF DIRECTORY (PII-free UID/Role/Status lookup for PM Team Lead selection)
+// ============================================================================
+export function useMusalaStaffDirectory(enabled = true) {
+  const { user, userProfile, isAdmin, hasPermission, sessionStatus } = useAuth();
+  const [directory, setDirectory] = useState<MusalaStaffDirectoryEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const canRead =
+    isAdmin ||
+    userProfile?.role === 'project_manager' ||
+    hasPermission('teams.manage');
+
+  useEffect(() => {
+    if (!enabled || sessionStatus !== 'active' || !user || !canRead) {
+      setDirectory([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const unsub = onSnapshot(
+      query(collection(db, 'musala_staff_directory'), limit(200)),
+      (snap) => {
+        setDirectory(
+          snap.docs.map((d) => ({
+            uid: d.id,
+            ...(d.data() as Omit<MusalaStaffDirectoryEntry, 'uid'>),
+          }))
+        );
+        setLoading(false);
+      },
+      () => {
+        setDirectory([]);
+        setLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [enabled, sessionStatus, user?.uid, canRead]);
+
+  return { directory, loading };
 }
 
 // ============================================================================
@@ -527,12 +626,169 @@ export function useMusalaOrders(enabled = true) {
     });
   };
 
+  /**
+   * P0-2: Atomic transactional conversion `musala_orders` -> `musala_projects`.
+   * - Enforces `app_settings/musala_config.orderToProjectRule` (with optional traced derogation).
+   * - Guarantees strict idempotence & atomic yearly project code (`ICDD-P-YYYY-XXX`).
+   * - Never leaks client PII or financial figures onto `musala_projects`.
+   * - Preserves `musala_orders.exchangeHistory` and safely links active portal views if issued.
+   */
+  const convertOrderToProjectAtomic = async (params: {
+    orderId: string;
+    reason: string;
+    allowDerogation?: boolean;
+    constatIds?: string[];
+  }): Promise<{ projectId: string; projectCode: string; derogationUsed: boolean }> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+
+    const actorUid = currentUser.uid;
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Project Manager'
+    ).slice(0, 120);
+    const year = new Date().getFullYear();
+    const seqField = `projectSeq_${year}`;
+    const nowIso = new Date().toISOString();
+    const projectId = `proj_${params.orderId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80)}`;
+
+    const orderRef = doc(db, 'musala_orders', params.orderId);
+    const projectRef = doc(db, 'musala_projects', projectId);
+    const counterRef = doc(db, 'app_settings', 'counters');
+    const settingsRef = doc(db, 'app_settings', 'musala_config');
+    const constatRefs = (params.constatIds || [])
+      .filter(Boolean)
+      .slice(0, 10)
+      .map((cid) => doc(db, 'musala_constats', cid));
+
+    const result = await runTransaction(db, async (tx) => {
+      const [orderSnap, existingProjSnap, counterSnap, settingsSnap, ...constatSnaps] =
+        await Promise.all([
+          tx.get(orderRef),
+          tx.get(projectRef),
+          tx.get(counterRef),
+          tx.get(settingsRef),
+          ...constatRefs.map((r) => tx.get(r)),
+        ]);
+
+      if (!orderSnap.exists()) {
+        throw new Error('Commande introuvable dans Firestore.');
+      }
+      const freshOrder = {
+        id: orderSnap.id,
+        ...(orderSnap.data() as Omit<MusalaOrder, 'id'>),
+      };
+
+      if (existingProjSnap.exists() || freshOrder.status === 'project_created' || freshOrder.convertedProjectId) {
+        const existingCode =
+          freshOrder.convertedProjectCode ||
+          (existingProjSnap.exists() ? (existingProjSnap.data()?.projectCode as string) : '') ||
+          projectId;
+        throw new Error(`Cette commande a déjà été convertie en projet (${existingCode}).`);
+      }
+
+      const freshSettings: Pick<MusalaSettings, 'orderToProjectRule'> = settingsSnap.exists()
+        ? {
+            orderToProjectRule:
+              (settingsSnap.data()?.orderToProjectRule as MusalaSettings['orderToProjectRule']) ||
+              'manual_pm_only',
+          }
+        : { orderToProjectRule: 'manual_pm_only' };
+
+      const constats: MusalaConstat[] = constatSnaps
+        .filter((s) => s.exists())
+        .map((s) => ({ id: s.id, ...(s.data() as Omit<MusalaConstat, 'id'>) }));
+
+      // Also check client portal access/view docs BEFORE any writes if token hash exists
+      const tokenHash = freshOrder.activeAccessTokenHash || null;
+      const clientAccessRef = tokenHash ? doc(db, 'musala_client_access', tokenHash) : null;
+      const clientViewRef = tokenHash ? doc(db, 'musala_client_views', tokenHash) : null;
+      const [clientAccessSnap, clientViewSnap] = tokenHash
+        ? await Promise.all([tx.get(clientAccessRef!), tx.get(clientViewRef!)])
+        : [null, null];
+
+      const prevSeq = Number(counterSnap.exists() ? counterSnap.data()?.[seqField] || 0 : 0);
+      const nextSeq = prevSeq + 1;
+      const projectCode = `ICDD-P-${year}-${String(nextSeq).padStart(3, '0')}`;
+
+      const built = buildAtomicOrderToProjectConversion({
+        order: freshOrder,
+        projectId,
+        projectCode,
+        actorUid,
+        actorName,
+        reason: params.reason,
+        settings: freshSettings,
+        allowDerogation: Boolean(params.allowDerogation),
+        canUseDerogation: isAdmin || userProfile?.role === 'project_manager' || hasPermission('projects.create'),
+        constatRecords: constats,
+        nowIso,
+      });
+
+      tx.set(counterRef, { [seqField]: nextSeq, updatedAt: serverTimestamp() }, { merge: true });
+      tx.set(
+        projectRef,
+        omitUndefined({
+          ...built.projectPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      tx.update(orderRef, {
+        ...built.orderPatch,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (clientAccessSnap?.exists() && clientAccessRef) {
+        tx.update(clientAccessRef, { projectId, projectCode });
+      }
+      if (clientViewSnap?.exists() && clientViewRef) {
+        tx.update(clientViewRef, { projectId, projectCode, updatedAt: serverTimestamp() });
+      }
+
+      return {
+        projectId,
+        projectCode,
+        orderCode: freshOrder.orderCode,
+        orderOwnerUid: freshOrder.ownerUid,
+        derogationUsed: built.derogationUsed,
+      };
+    });
+
+    await logMusalaActivity({
+      action: result.derogationUsed ? 'order.convert_to_project_derogation' : 'order.convert_to_project',
+      resourceType: 'musala_orders',
+      resourceId: params.orderId,
+      details: `Commande ${result.orderCode} convertie atomiquement en projet ${result.projectCode}${result.derogationUsed ? ' (avec dérogation motivée)' : ''}`,
+      afterSummary: `projectId=${result.projectId}, projectCode=${result.projectCode}`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+    });
+
+    if (result.orderOwnerUid && result.orderOwnerUid !== actorUid) {
+      await sendMusalaNotification({
+        userId: result.orderOwnerUid,
+        title: `Projet créé (${result.projectCode})`,
+        message: `La commande ${result.orderCode} a été convertie en projet ${result.projectCode} par ${actorName}.`,
+        type: 'project',
+      });
+    }
+
+    return {
+      projectId: result.projectId,
+      projectCode: result.projectCode,
+      derogationUsed: result.derogationUsed,
+    };
+  };
+
   return {
     orders,
     loading,
     error,
     saveOrder,
     markOrderConverted,
+    convertOrderToProjectAtomic,
     deleteOrder,
     issueClientAccessToken,
     revokeClientAccessToken,
@@ -772,6 +1028,93 @@ export function useMusalaWorkers(enabled = true) {
     }
   };
 
+  /**
+   * P0-1: Atomically creates/updates a worker AND synchronizes permanent `musala_teams.memberIds[]`
+   * + closes/opens permanent `teamHistory` entries without leaving orphan or duplicate links.
+   */
+  const saveWorkerWithTeamSync = async (
+    worker: MusalaWorker,
+    previousTeamId?: string | null,
+    knownTeams: MusalaTeam[] = []
+  ) => {
+    const docId = worker.id || 'w_' + Date.now();
+    const todayIso = new Date().toISOString().split('T')[0];
+
+    const candidateTeamIds = Array.from(
+      new Set(
+        [
+          previousTeamId || undefined,
+          worker.teamId || undefined,
+          ...knownTeams
+            .filter((t) => t.type === 'permanent' && (t.memberIds || []).includes(docId))
+            .map((t) => t.id),
+        ].filter((v): v is string => Boolean(v && v.trim()))
+      )
+    );
+
+    const workerRef = doc(db, 'musala_workers', docId);
+    const teamRefs = candidateTeamIds.map((tid) => doc(db, 'musala_teams', tid));
+
+    await runTransaction(db, async (tx) => {
+      const [workerSnap, ...teamSnaps] = await Promise.all([
+        tx.get(workerRef),
+        ...teamRefs.map((r) => tx.get(r)),
+      ]);
+
+      const existingWorker = workerSnap.exists()
+        ? ({ id: workerSnap.id, ...(workerSnap.data() as Omit<MusalaWorker, 'id'>) })
+        : undefined;
+
+      const freshTeams: MusalaTeam[] = teamSnaps
+        .filter((s) => s.exists())
+        .map((s) => ({ id: s.id, ...(s.data() as Omit<MusalaTeam, 'id'>) }));
+
+      const mergedTeams = [
+        ...freshTeams,
+        ...knownTeams.filter((kt) => !freshTeams.some((ft) => ft.id === kt.id)),
+      ];
+
+      const syncPlan = computeWorkerPermanentTeamSync({
+        workerId: docId,
+        workerStatus: worker.status,
+        previousTeamId: existingWorker?.teamId ?? previousTeamId ?? null,
+        existingHistory: worker.teamHistory ?? existingWorker?.teamHistory ?? [],
+        nextTeamId: worker.teamId ?? null,
+        allTeams: mergedTeams,
+        todayIso,
+      });
+
+      const workerPayload = omitUndefined({
+        ...worker,
+        id: docId,
+        teamId: syncPlan.workerTeamFields.teamId ?? '',
+        primaryTeamName: syncPlan.workerTeamFields.primaryTeamName ?? '',
+        primaryTeamLeadName: syncPlan.workerTeamFields.primaryTeamLeadName ?? '',
+        teamHistory: syncPlan.workerTeamFields.teamHistory,
+        updatedAt: serverTimestamp(),
+        createdAt: existingWorker?.createdAt || worker.createdAt || serverTimestamp(),
+      });
+
+      tx.set(workerRef, workerPayload, { merge: true });
+
+      for (const [tid, nextMemberIds] of Object.entries(syncPlan.teamMemberPatches)) {
+        tx.update(doc(db, 'musala_teams', tid), {
+          memberIds: nextMemberIds,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+
+    await logMusalaActivity({
+      action: 'worker.save_sync',
+      resourceType: 'musala_workers',
+      resourceId: docId,
+      details: `Travailleur ${worker.professionalId} — ${worker.fullName} (équipe: ${worker.teamId || 'aucune'})`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+    });
+    return docId;
+  };
+
   const deleteWorker = async (workerId: string) => {
     await deleteDoc(doc(db, 'musala_workers', workerId));
     await logMusalaActivity({
@@ -787,6 +1130,7 @@ export function useMusalaWorkers(enabled = true) {
     loading,
     error,
     saveWorker,
+    saveWorkerWithTeamSync,
     updateMyWorkerProfile,
     updateWorkerOfficialPosition,
     deleteWorker,
@@ -1110,6 +1454,124 @@ export function useMusalaTeams(enabled = true) {
     return docId;
   };
 
+  /**
+   * P0-1: Atomically creates/updates a team AND synchronizes permanent workers'
+   * `teamId`, `primaryTeamName`, `primaryTeamLeadName`, and `teamHistory` + removes
+   * transferred workers from any prior permanent team.
+   */
+  const saveTeamWithMemberSync = async (
+    team: MusalaTeam,
+    previousMemberIds: string[] = [],
+    knownWorkers: MusalaWorker[] = [],
+    knownTeams: MusalaTeam[] = []
+  ) => {
+    const docId = team.id || 'team_' + Date.now();
+    const todayIso = new Date().toISOString().split('T')[0];
+
+    const involvedWorkerIds = Array.from(
+      new Set([
+        ...previousMemberIds,
+        ...(team.memberIds || []),
+        ...knownWorkers.filter((w) => w.teamId === docId).map((w) => w.id),
+      ])
+    ).filter(Boolean);
+
+    const otherPermanentTeamIds = Array.from(
+      new Set(
+        knownTeams
+          .filter(
+            (t) =>
+              t.id !== docId &&
+              t.type === 'permanent' &&
+              (t.memberIds || []).some((mid) => involvedWorkerIds.includes(mid))
+          )
+          .map((t) => t.id)
+      )
+    );
+
+    const teamRef = doc(db, 'musala_teams', docId);
+    const workerRefs = involvedWorkerIds.map((wid) => doc(db, 'musala_workers', wid));
+    const otherTeamRefs = otherPermanentTeamIds.map((tid) => doc(db, 'musala_teams', tid));
+
+    await runTransaction(db, async (tx) => {
+      const [teamSnap, ...restSnaps] = await Promise.all([
+        tx.get(teamRef),
+        ...workerRefs.map((r) => tx.get(r)),
+        ...otherTeamRefs.map((r) => tx.get(r)),
+      ]);
+
+      const workerSnaps = restSnaps.slice(0, workerRefs.length);
+      const otherTeamSnaps = restSnaps.slice(workerRefs.length);
+
+      const existingTeam = teamSnap.exists()
+        ? ({ id: teamSnap.id, ...(teamSnap.data() as Omit<MusalaTeam, 'id'>) })
+        : undefined;
+
+      const freshWorkers: MusalaWorker[] = workerSnaps
+        .filter((s) => s.exists())
+        .map((s) => ({ id: s.id, ...(s.data() as Omit<MusalaWorker, 'id'>) }));
+      const mergedWorkers = [
+        ...freshWorkers,
+        ...knownWorkers.filter((kw) => !freshWorkers.some((fw) => fw.id === kw.id)),
+      ];
+
+      const freshOtherTeams: MusalaTeam[] = otherTeamSnaps
+        .filter((s) => s.exists())
+        .map((s) => ({ id: s.id, ...(s.data() as Omit<MusalaTeam, 'id'>) }));
+      const mergedOtherTeams = [
+        ...freshOtherTeams,
+        ...knownTeams.filter((kt) => kt.id !== docId && !freshOtherTeams.some((ft) => ft.id === kt.id)),
+      ];
+
+      const plan = computeTeamMembersBidirectionalSync({
+        team: { ...team, id: docId },
+        previousMemberIds: existingTeam?.memberIds || previousMemberIds,
+        nextMemberIds: team.memberIds || [],
+        allWorkers: mergedWorkers,
+        allTeams: mergedOtherTeams,
+        todayIso,
+      });
+
+      tx.set(
+        teamRef,
+        omitUndefined({
+          ...team,
+          id: docId,
+          memberIds: plan.dedupedMemberIds,
+          updatedAt: serverTimestamp(),
+          createdAt: existingTeam?.createdAt || team.createdAt || serverTimestamp(),
+        }),
+        { merge: true }
+      );
+
+      for (const [wid, patch] of Object.entries(plan.workerPatches)) {
+        tx.update(doc(db, 'musala_workers', wid), {
+          teamId: patch.teamId ?? '',
+          primaryTeamName: patch.primaryTeamName ?? '',
+          primaryTeamLeadName: patch.primaryTeamLeadName ?? '',
+          teamHistory: patch.teamHistory,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      for (const [otherTid, nextMemberIds] of Object.entries(plan.otherPermanentTeamPatches)) {
+        tx.update(doc(db, 'musala_teams', otherTid), {
+          memberIds: nextMemberIds,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+
+    await logMusalaActivity({
+      action: 'team.save_sync',
+      resourceType: 'musala_teams',
+      resourceId: docId,
+      details: `Équipe ${team.teamCode} (${team.type}) — ${team.name} (${team.memberIds?.length || 0} membres, chef: ${team.leadName})`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+    });
+    return docId;
+  };
+
   const deleteTeam = async (teamId: string) => {
     await deleteDoc(doc(db, 'musala_teams', teamId));
     await logMusalaActivity({
@@ -1121,7 +1583,7 @@ export function useMusalaTeams(enabled = true) {
     });
   };
 
-  return { teams, loading, error, saveTeam, deleteTeam };
+  return { teams, loading, error, saveTeam, saveTeamWithMemberSync, deleteTeam };
 }
 
 // ============================================================================
@@ -1220,7 +1682,156 @@ export function useMusalaAssignments(enabled = true) {
     });
   };
 
-  return { assignments, loading, error, saveAssignment, updateAssignmentStatus };
+  /**
+   * P0-3: Creates or reassigns a mission while validating active worker status,
+   * preserving `assignmentHistory`, and atomically synchronizing `project.assignedUids`
+   * and `project.teamIds`.
+   */
+  const saveAssignmentWithSync = async (params: {
+    assignment: MusalaAssignment;
+    worker: MusalaWorker;
+    project?: MusalaProject;
+    tempTeam?: MusalaTeam;
+    isReassignment?: boolean;
+    reason?: string;
+  }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    validateWorkerAssignable(params.worker);
+
+    const docId = params.assignment.id || 'asg_' + Date.now();
+    const todayIso = new Date().toISOString().split('T')[0];
+    const actorName =
+      userProfile?.displayName || currentUser.displayName || currentUser.email || 'Project Manager';
+
+    let finalAssignment: MusalaAssignment = { ...params.assignment, id: docId };
+    let projectPatch: { assignedUids: string[]; teamIds: string[] } | undefined;
+
+    if (params.isReassignment) {
+      const reas = computeMissionReassignment({
+        assignment: finalAssignment,
+        nextWorker: params.worker,
+        nextTempTeam: params.tempTeam,
+        project: params.project,
+        actorUid: currentUser.uid,
+        actorName,
+        reason: params.reason || 'Réaffectation PM',
+        todayIso,
+      });
+      finalAssignment = { ...finalAssignment, ...reas.assignmentPatch };
+      projectPatch = reas.projectMembershipPatch;
+    } else {
+      const initialHist = finalAssignment.assignmentHistory?.length
+        ? finalAssignment.assignmentHistory
+        : [
+            {
+              date: finalAssignment.startDate || todayIso,
+              workerId: params.worker.id,
+              workerProfessionalId: params.worker.professionalId,
+              workerUid: params.worker.userId || '',
+              workerName: params.worker.fullName,
+              ...(params.tempTeam ? { temporaryTeamId: params.tempTeam.id } : {}),
+              assignedByUid: currentUser.uid,
+              assignedByName: actorName,
+              reason: params.reason?.trim() || 'Affectation initiale',
+            },
+          ];
+      finalAssignment = { ...finalAssignment, assignmentHistory: initialHist };
+
+      if (params.project) {
+        projectPatch = {
+          assignedUids: Array.from(
+            new Set([
+              ...(params.project.assignedUids || []),
+              ...(params.worker.userId ? [params.worker.userId] : []),
+              ...(params.assignment.teamLeadUid ? [params.assignment.teamLeadUid] : []),
+              ...(params.tempTeam?.leadUid ? [params.tempTeam.leadUid] : []),
+            ])
+          ),
+          teamIds: Array.from(
+            new Set([
+              ...(params.project.teamIds || []),
+              ...(params.tempTeam ? [params.tempTeam.id] : []),
+              ...(params.worker.teamId ? [params.worker.teamId] : []),
+            ])
+          ),
+        };
+      }
+    }
+
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'musala_assignments', docId),
+      omitUndefined({
+        ...finalAssignment,
+        updatedAt: serverTimestamp(),
+        assignedAt: finalAssignment.assignedAt || serverTimestamp(),
+      }),
+      { merge: true }
+    );
+
+    if (params.project && projectPatch) {
+      batch.update(doc(db, 'musala_projects', params.project.id), {
+        assignedUids: projectPatch.assignedUids,
+        teamIds: projectPatch.teamIds,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (params.tempTeam) {
+      const alreadyRecorded = (params.worker.teamHistory || []).some(
+        (h) => h.type === 'temporary' && h.teamId === params.tempTeam!.id && h.missionCode === finalAssignment.missionCode
+      );
+      if (!alreadyRecorded) {
+        batch.update(doc(db, 'musala_workers', params.worker.id), {
+          teamHistory: [
+            ...(params.worker.teamHistory || []),
+            {
+              teamId: params.tempTeam.id,
+              teamCode: params.tempTeam.teamCode,
+              teamName: params.tempTeam.name,
+              type: 'temporary' as const,
+              ...(params.project ? { projectId: params.project.id } : {}),
+              missionCode: finalAssignment.missionCode,
+              startDate: todayIso,
+            },
+          ],
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+
+    if (params.worker.userId) {
+      await sendMusalaNotification({
+        userId: params.worker.userId,
+        title: params.isReassignment
+          ? `Mission réaffectée (${finalAssignment.missionCode})`
+          : `Nouvelle mission ${finalAssignment.missionCode}`,
+        message: `Vous êtes affecté(e) à "${finalAssignment.title}" (${finalAssignment.projectName || finalAssignment.projectId}). Échéance : ${finalAssignment.dueDate}.`,
+        type: 'mission',
+      });
+    }
+    await logMusalaActivity({
+      action: params.isReassignment ? 'assignment.reassign' : 'assignment.save_sync',
+      resourceType: 'musala_assignments',
+      resourceId: docId,
+      details: `Mission ${finalAssignment.missionCode} → ${params.worker.professionalId} (${params.worker.fullName})`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+    });
+
+    return docId;
+  };
+
+  return {
+    assignments,
+    loading,
+    error,
+    saveAssignment,
+    saveAssignmentWithSync,
+    updateAssignmentStatus,
+  };
 }
 
 // ============================================================================
@@ -1296,6 +1907,16 @@ export function useMusalaTasks(enabled = true) {
     return docId;
   };
 
+  const saveTaskWithValidation = async (
+    task: MusalaTask,
+    project: MusalaProject | undefined,
+    worker: MusalaWorker | undefined
+  ) => {
+    validateTaskStageMembership(project, task.stageId);
+    validateWorkerAssignable(worker);
+    return saveTask(task);
+  };
+
   const updateTaskStatus = async (
     taskId: string,
     status: MusalaTask['status'],
@@ -1306,7 +1927,285 @@ export function useMusalaTasks(enabled = true) {
     await updateDoc(doc(db, 'musala_tasks', taskId), payload);
   };
 
-  return { tasks, loading, error, saveTask, updateTaskStatus };
+  return { tasks, loading, error, saveTask, saveTaskWithValidation, updateTaskStatus };
+}
+
+// ============================================================================
+// CONSTATS TERRAIN — DECISION D1 ISOLATED WORKFLOW
+// (CM proposes -> PM assigns/reassigns technician -> Technician reports -> PM validates)
+// Workers NEVER access musala_orders; they read ONLY assigned musala_constats.
+// ============================================================================
+export function useMusalaConstats(enabled = true) {
+  const { user, userProfile, isAdmin, sessionStatus } = useAuth();
+  const [constats, setConstats] = useState<MusalaConstat[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!enabled || sessionStatus !== 'active' || !user) {
+      setConstats([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    const canListAll =
+      isAdmin ||
+      userProfile?.role === 'project_manager' ||
+      userProfile?.role === 'customer_manager';
+
+    setLoading(true);
+    setError(null);
+    const colRef = collection(db, 'musala_constats');
+    const q = canListAll
+      ? query(colRef, limit(150))
+      : query(colRef, where('assignedWorkerUid', '==', user.uid), limit(50));
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MusalaConstat, 'id'>),
+        }));
+        list.sort((a, b) => (b.proposedDate || '').localeCompare(a.proposedDate || ''));
+        setConstats(list);
+        setError(null);
+        setLoading(false);
+      },
+      (err) => {
+        setError(logListenerError(err, OperationType.LIST, 'musala_constats'));
+        setConstats([]);
+        setLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, [enabled, sessionStatus, user?.uid, userProfile?.role, isAdmin]);
+
+  /** D1 Step 1: CM proposes a constat date (Mardi/Jeudi/Samedi) + technical brief for PM assignment. */
+  const proposeConstat = async (params: {
+    order: MusalaOrder;
+    proposedDate: string;
+    timeSlot: string;
+    technicalBrief: string;
+  }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const proposerName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Responsable Client'
+    ).slice(0, 120);
+
+    const constatId = `cst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const year = new Date().getFullYear();
+    const constatCode = `ICDD-V-${year}-${String(Math.floor(100 + Math.random() * 900))}`;
+
+    const payload = buildConstatProposalPayload({
+      id: constatId,
+      constatCode,
+      order: params.order,
+      proposedDate: params.proposedDate,
+      timeSlot: params.timeSlot,
+      technicalBrief: params.technicalBrief,
+      proposerUid: currentUser.uid,
+      proposerName,
+    });
+
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'musala_constats', constatId),
+      omitUndefined({
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    batch.update(doc(db, 'musala_orders', params.order.id), {
+      status: params.order.status === 'new_request' || params.order.status === 'info_incomplete'
+        ? 'constat_to_schedule'
+        : params.order.status,
+      constatAppointments: [
+        ...(params.order.constatAppointments || []),
+        {
+          id: constatId,
+          date: payload.proposedDate,
+          dayLabel: payload.dayLabel,
+          timeSlot: payload.timeSlot,
+          status: 'proposed',
+          notes: payload.technicalBrief,
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+
+    await logMusalaActivity({
+      action: 'constat.propose',
+      resourceType: 'musala_constats',
+      resourceId: constatId,
+      details: `Constat ${constatCode} proposé pour ${params.order.orderCode} (${payload.dayLabel} ${payload.proposedDate}) — en attente affectation PM`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'customer_manager',
+    });
+    return constatId;
+  };
+
+  /** D1 Step 2: PM selects/validates/reassigns an active technician with Firebase UID. */
+  const assignConstatTechnician = async (params: {
+    constat: MusalaConstat;
+    worker: MusalaWorker;
+    reason?: string;
+  }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Project Manager'
+    ).slice(0, 120);
+    const nowIso = new Date().toISOString();
+
+    const patch = buildConstatTechnicianAssignmentPatch({
+      constat: params.constat,
+      worker: params.worker,
+      actorUid: currentUser.uid,
+      actorName,
+      reason: params.reason,
+      nowIso,
+    });
+
+    await updateDoc(
+      doc(db, 'musala_constats', params.constat.id),
+      omitUndefined({
+        ...patch,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    if (params.worker.userId) {
+      await sendMusalaNotification({
+        userId: params.worker.userId,
+        title: `Visite constat ${params.constat.constatCode}`,
+        message: `${params.constat.dayLabel} ${params.constat.proposedDate} (${params.constat.timeSlot}) à ${params.constat.siteLocation} — ${params.constat.serviceType}`,
+        type: 'constat',
+      });
+    }
+
+    await logMusalaActivity({
+      action: 'constat.assign_technician',
+      resourceType: 'musala_constats',
+      resourceId: params.constat.id,
+      details: `Technicien ${params.worker.fullName} (${params.worker.professionalId}) affecté au constat ${params.constat.constatCode}`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+    });
+  };
+
+  /** D1 Step 3: Assigned field technician submits measurements, observations, and photos ONLY. */
+  const submitConstatReport = async (params: {
+    constat: MusalaConstat;
+    measurements: string;
+    observations: string;
+    mediaUrls?: string[];
+  }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    if (params.constat.assignedWorkerUid !== currentUser.uid) {
+      throw new Error('Seul le technicien affecté peut soumettre ce compte-rendu de constat.');
+    }
+    const cleanObs = params.observations.trim();
+    const cleanMeas = params.measurements.trim();
+    if (!cleanObs && !cleanMeas) {
+      throw new Error('Renseignez au moins les mesures ou observations du terrain.');
+    }
+
+    const nowIso = new Date().toISOString();
+    await updateDoc(
+      doc(db, 'musala_constats', params.constat.id),
+      omitUndefined({
+        measurements: cleanMeas.slice(0, 2000),
+        observations: cleanObs.slice(0, 2000),
+        mediaUrls: (params.mediaUrls || []).filter(Boolean).slice(0, 12),
+        status: 'completed',
+        completedAt: nowIso,
+        completedByUid: currentUser.uid,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    if (params.constat.assignedByUid) {
+      await sendMusalaNotification({
+        userId: params.constat.assignedByUid,
+        title: `Constat ${params.constat.constatCode} réalisé`,
+        message: `${params.constat.assignedWorkerName || 'Le technicien'} a transmis les mesures terrain pour ${params.constat.orderCode}.`,
+        type: 'constat',
+      });
+    }
+    if (params.constat.proposedByUid && params.constat.proposedByUid !== params.constat.assignedByUid) {
+      await sendMusalaNotification({
+        userId: params.constat.proposedByUid,
+        title: `Constat ${params.constat.constatCode} terminé`,
+        message: `Le compte-rendu terrain de ${params.constat.orderCode} est disponible pour préparation du devis.`,
+        type: 'constat',
+      });
+    }
+
+    await logMusalaActivity({
+      action: 'constat.submit_report',
+      resourceType: 'musala_constats',
+      resourceId: params.constat.id,
+      details: `Compte-rendu constat ${params.constat.constatCode} soumis par le technicien`,
+      actorRole: userProfile?.role || 'worker',
+    });
+  };
+
+  /** D1 Step 4: PM/Admin validates the completed constat. */
+  const validateConstat = async (params: { constat: MusalaConstat; note?: string }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    if (params.constat.status !== 'completed') {
+      throw new Error('Seul un constat terminé par le technicien peut être validé.');
+    }
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Project Manager'
+    ).slice(0, 120);
+    const nowIso = new Date().toISOString();
+
+    await updateDoc(
+      doc(db, 'musala_constats', params.constat.id),
+      omitUndefined({
+        status: 'validated',
+        validatedByUid: currentUser.uid,
+        validatedByName: actorName,
+        validatedAt: nowIso,
+        validationNote: (params.note || '').trim().slice(0, 500),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await logMusalaActivity({
+      action: 'constat.validate',
+      resourceType: 'musala_constats',
+      resourceId: params.constat.id,
+      details: `Constat ${params.constat.constatCode} validé par ${actorName}`,
+      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+    });
+  };
+
+  return {
+    constats,
+    loading,
+    error,
+    proposeConstat,
+    assignConstatTechnician,
+    submitConstatReport,
+    validateConstat,
+  };
 }
 
 // ============================================================================

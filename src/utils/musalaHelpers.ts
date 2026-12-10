@@ -1,5 +1,6 @@
 import { UserRole } from '../types';
 import {
+  ConstatStatus,
   MusalaOrderStatus,
   MusalaPermission,
   MissionStatus,
@@ -232,4 +233,13 @@ export const REPORT_STATUS_LABELS: Record<ReportStatus, string> = {
   returned_for_correction: 'Retourné pour correction',
   approved: 'Validé (PM)',
   rejected: 'Refusé',
+};
+
+export const CONSTAT_STATUS_LABELS: Record<ConstatStatus, string> = {
+  proposed: 'Proposé au PM (attente technicien)',
+  assigned: 'Technicien affecté',
+  rescheduled: 'Réaffecté / Replanifié',
+  completed: 'Compte-rendu terrain soumis',
+  validated: 'Validé par le PM',
+  cancelled: 'Annulé',
 };

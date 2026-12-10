@@ -18,7 +18,6 @@ import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import {
-  ConstatAppointment,
   EligibleReviewTarget,
   MusalaClientView,
   MusalaOrder,
@@ -29,11 +28,12 @@ import {
 import {
   allocateNextOrderCode,
   useMusalaAssignments,
+  useMusalaConstats,
   useMusalaOrders,
   useMusalaProjects,
-  useMusalaWorkers,
 } from '../../utils/useMusala';
 import {
+  CONSTAT_STATUS_LABELS,
   generateOrderCode,
   getConstatDayLabel,
   getNextConstatDates,
@@ -60,8 +60,8 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
     publishToClientView,
   } = useMusalaOrders(true);
   const { projects, saveProject } = useMusalaProjects(true);
-  const { workers } = useMusalaWorkers(true);
   const { assignments } = useMusalaAssignments(true);
+  const { constats, proposeConstat } = useMusalaConstats(true);
 
   const [selectedOrderId, setSelectedOrderId] = useState<string>('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -77,12 +77,21 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
   const [description, setDescription] = useState('');
   const [estimatedAmount, setEstimatedAmount] = useState('');
 
-  // Constat appointment form (Mardi / Jeudi / Samedi only)
+  // Constat proposal form (Decision D1: CM proposes Mardi / Jeudi / Samedi + technical brief; PM assigns technician)
   const upcomingDates = getNextConstatDates(12);
   const [constatDate, setConstatDate] = useState(upcomingDates[0]?.date || '');
   const [constatTime, setConstatTime] = useState('10:00');
-  const [constatWorkerId, setConstatWorkerId] = useState('');
   const [constatNotes, setConstatNotes] = useState('');
+
+  // Commercial & readiness inline edits for selectedOrder
+  const [quoteRefDraft, setQuoteRefDraft] = useState('');
+  const [estimatedDraft, setEstimatedDraft] = useState('');
+  const [acceptedDraft, setAcceptedDraft] = useState('');
+  const [depositDraft, setDepositDraft] = useState('');
+  const [quoteAcceptedDraft, setQuoteAcceptedDraft] = useState(false);
+  const [depositPaidDraft, setDepositPaidDraft] = useState(false);
+  const [constatValidatedDraft, setConstatValidatedDraft] = useState(false);
+  const [savingCommercial, setSavingCommercial] = useState(false);
 
   // Token issuance state (shown ONCE in plaintext)
   const [validityDays, setValidityDays] = useState<number>(60);
@@ -104,6 +113,20 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
   const linkedProject = selectedOrder?.convertedProjectId
     ? projects.find((p) => p.id === selectedOrder.convertedProjectId) || null
     : null;
+  const selectedOrderConstats = selectedOrder
+    ? constats.filter((c) => c.orderId === selectedOrder.id)
+    : [];
+
+  React.useEffect(() => {
+    if (!selectedOrder) return;
+    setQuoteRefDraft(selectedOrder.quoteReference || '');
+    setEstimatedDraft(selectedOrder.estimatedAmount != null ? String(selectedOrder.estimatedAmount) : '');
+    setAcceptedDraft(selectedOrder.acceptedAmount != null ? String(selectedOrder.acceptedAmount) : '');
+    setDepositDraft(selectedOrder.depositAmount != null ? String(selectedOrder.depositAmount) : '');
+    setQuoteAcceptedDraft(Boolean(selectedOrder.quoteAccepted));
+    setDepositPaidDraft(Boolean(selectedOrder.depositPaid));
+    setConstatValidatedDraft(Boolean(selectedOrder.constatValidated));
+  }, [selectedOrder?.id, selectedOrder?.updatedAt]);
 
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -178,38 +201,49 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
       onNotify('Les constats terrain sont autorisés uniquement le Mardi, le Jeudi ou le Samedi.');
       return;
     }
-    const worker = workers.find((w) => w.id === constatWorkerId);
-    const appt: ConstatAppointment = {
-      id: `cst_${Date.now()}`,
-      date: constatDate,
-      dayLabel,
-      timeSlot: constatTime,
-      ...(worker
-        ? {
-            workerId: worker.id,
-            workerProfessionalId: worker.professionalId,
-            workerName: worker.fullName,
-          }
-        : {}),
-      status: 'confirmed',
-      notes: constatNotes.trim(),
-      updatedAt: new Date().toISOString(),
-    };
-    const nextList = [...(selectedOrder.constatAppointments || []), appt];
     try {
-      await saveOrder(
-        {
-          ...selectedOrder,
-          status: 'constat_scheduled',
-          constatAppointments: nextList,
-        },
-        'order.schedule_constat'
-      );
+      await proposeConstat({
+        order: selectedOrder,
+        proposedDate: constatDate,
+        timeSlot: constatTime,
+        technicalBrief: constatNotes.trim() || selectedOrder.description || selectedOrder.serviceType,
+      });
       setConstatNotes('');
-      onNotify(`Constat planifié le ${dayLabel} ${constatDate} à ${constatTime}.`);
+      onNotify(
+        `Proposition de constat (${dayLabel} ${constatDate} à ${constatTime}) transmise au Project Manager pour affectation du technicien.`
+      );
     } catch (err) {
       console.error(err);
-      onNotify('Erreur lors de la planification du constat.');
+      onNotify(err instanceof Error ? err.message : 'Erreur lors de la proposition du constat.');
+    }
+  };
+
+  const handleSaveCommercialReadiness = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    setSavingCommercial(true);
+    try {
+      const nextOrder: MusalaOrder = {
+        ...selectedOrder,
+        quoteReference: quoteRefDraft.trim() || undefined,
+        quoteAccepted: quoteAcceptedDraft,
+        constatValidated: constatValidatedDraft,
+        ...(canFinancials
+          ? {
+              estimatedAmount: estimatedDraft.trim() ? Number(estimatedDraft) : undefined,
+              acceptedAmount: acceptedDraft.trim() ? Number(acceptedDraft) : undefined,
+              depositAmount: depositDraft.trim() ? Number(depositDraft) : undefined,
+              depositPaid: depositPaidDraft,
+            }
+          : {}),
+      };
+      await saveOrder(nextOrder, 'order.update_commercial_readiness');
+      onNotify(`Suivi commercial & préparation mis à jour pour ${selectedOrder.orderCode}.`);
+    } catch (err) {
+      console.error(err);
+      onNotify('Erreur lors de la mise à jour commerciale.');
+    } finally {
+      setSavingCommercial(false);
     }
   };
 
@@ -534,26 +568,91 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
                   </p>
                 )}
                 {canFinancials ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                    <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10">
-                      <span className="text-slate-400 block text-[10px] uppercase">Montant estimé</span>
-                      <span className="font-black text-white">
-                        {selectedOrder.estimatedAmount != null ? `${selectedOrder.estimatedAmount} ${selectedOrder.currency || 'USD'}` : 'Non défini'}
-                      </span>
+                  <form onSubmit={handleSaveCommercialReadiness} className="space-y-3 pt-2 border-t border-white/10 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                      <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10">
+                        <label className="text-slate-400 block text-[10px] uppercase mb-1">Réf. devis</label>
+                        <input
+                          type="text"
+                          value={quoteRefDraft}
+                          onChange={(e) => setQuoteRefDraft(e.target.value)}
+                          placeholder="DEV-2026-..."
+                          className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-mono"
+                        />
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10">
+                        <label className="text-slate-400 block text-[10px] uppercase mb-1">Estimé ({selectedOrder.currency || 'USD'})</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={estimatedDraft}
+                          onChange={(e) => setEstimatedDraft(e.target.value)}
+                          className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-bold"
+                        />
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10">
+                        <label className="text-slate-400 block text-[10px] uppercase mb-1">Devis accepté</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={acceptedDraft}
+                          onChange={(e) => setAcceptedDraft(e.target.value)}
+                          className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-bold"
+                        />
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10">
+                        <label className="text-slate-400 block text-[10px] uppercase mb-1">Acompte versé</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={depositDraft}
+                          onChange={(e) => setDepositDraft(e.target.value)}
+                          className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-bold"
+                        />
+                      </div>
                     </div>
-                    <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10">
-                      <span className="text-slate-400 block text-[10px] uppercase">Acompte</span>
-                      <span className="font-black text-white">
-                        {selectedOrder.depositPaid ? 'Confirmé' : 'En attente'}
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-300">
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={constatValidatedDraft}
+                            onChange={(e) => setConstatValidatedDraft(e.target.checked)}
+                            className="accent-[#00D7FF]"
+                          />
+                          <span>Constat validé</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={quoteAcceptedDraft}
+                            onChange={(e) => setQuoteAcceptedDraft(e.target.checked)}
+                            className="accent-[#00D7FF]"
+                          />
+                          <span>Devis accepté</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={depositPaidDraft}
+                            onChange={(e) => setDepositPaidDraft(e.target.checked)}
+                            className="accent-[#00D7FF]"
+                          />
+                          <span>Acompte confirmé</span>
+                        </label>
+                        <span className="font-mono text-sky-300">
+                          Projet : {selectedOrder.convertedProjectCode || 'Non convertie'}
+                        </span>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={savingCommercial}
+                        className="px-3.5 py-1.5 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {savingCommercial ? 'Enregistrement...' : 'Mettre à jour commercial'}
+                      </button>
                     </div>
-                    <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10">
-                      <span className="text-slate-400 block text-[10px] uppercase">Projet lié</span>
-                      <span className="font-mono font-bold text-sky-300">
-                        {selectedOrder.convertedProjectCode || 'Non convertie'}
-                      </span>
-                    </div>
-                  </div>
+                  </form>
                 ) : (
                   <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
                     <Lock className="w-3.5 h-3.5" /> Données financières masquées (permission <code>orders.financials</code> requise).
@@ -561,13 +660,19 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
                 )}
               </div>
 
-              {/* Site visit (Constat) scheduling */}
+              {/* Site visit (Constat) proposal — Decision D1 (CM proposes date & brief -> PM assigns technician) */}
               <form onSubmit={handleScheduleConstat} className="p-5 rounded-2xl bg-slate-950/85 border border-white/15 space-y-3 text-xs">
-                <div className="font-black text-white flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-sky-300" />
-                  <span>Planification du constat terrain (Mardi / Jeudi / Samedi)</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-black text-white flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-sky-300" />
+                    <span>Proposer une visite de constat terrain (Mardi / Jeudi / Samedi)</span>
+                  </div>
+                  <StatusBadge tone="info">D1 : PM affecte le technicien</StatusBadge>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <p className="text-[11px] text-slate-400">
+                  Le Responsable Client propose le créneau et le besoin technique ; le Project Manager sélectionne ensuite le technicien disponible (sans exposer au technicien les coordonnées client ni les montants).
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <select
                     value={constatDate}
                     onChange={(e) => setConstatDate(e.target.value)}
@@ -585,34 +690,65 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
                     onChange={(e) => setConstatTime(e.target.value)}
                     className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
                   />
-                  <select
-                    value={constatWorkerId}
-                    onChange={(e) => setConstatWorkerId(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-                  >
-                    <option value="">-- Travailleur terrain --</option>
-                    {workers.filter((w) => w.status === 'active').map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.professionalId} • {w.fullName}
-                      </option>
-                    ))}
-                  </select>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     value={constatNotes}
                     onChange={(e) => setConstatNotes(e.target.value)}
-                    placeholder="Instructions ou observations (mesures, accès...)"
+                    placeholder="Brief technique pour le constat (dimensions à relever, accès, contraintes...)"
                     className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
                   />
                   <button
                     type="submit"
                     className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-bold cursor-pointer"
                   >
-                    Confirmer constat
+                    Proposer au PM
                   </button>
                 </div>
+
+                {selectedOrderConstats.length > 0 && (
+                  <div className="pt-3 space-y-2 border-t border-white/10">
+                    <div className="text-[10px] font-bold uppercase text-sky-300">
+                      Constats D1 suivis ({selectedOrderConstats.length}) :
+                    </div>
+                    {selectedOrderConstats.map((c) => (
+                      <div key={c.id} className="p-3 rounded-xl bg-slate-900/80 border border-white/10 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono font-bold text-sky-300">
+                            {c.constatCode} • {c.dayLabel} {c.proposedDate} ({c.timeSlot})
+                          </span>
+                          <StatusBadge
+                            tone={
+                              c.status === 'validated'
+                                ? 'success'
+                                : c.status === 'completed'
+                                ? 'info'
+                                : c.status === 'assigned'
+                                ? 'accent'
+                                : 'warning'
+                            }
+                          >
+                            {CONSTAT_STATUS_LABELS[c.status]}
+                          </StatusBadge>
+                        </div>
+                        <div className="text-[11px] text-slate-300">
+                          Technicien : <strong>{c.assignedWorkerName || 'En attente d’affectation par le PM'}</strong>
+                        </div>
+                        {c.measurements && (
+                          <div className="text-[11px] text-slate-200 bg-slate-950/70 p-2 rounded-lg">
+                            <strong>Mesures :</strong> {c.measurements}
+                          </div>
+                        )}
+                        {c.observations && (
+                          <div className="text-[11px] text-slate-300 bg-slate-950/70 p-2 rounded-lg">
+                            <strong>Observations :</strong> {c.observations}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {selectedOrder.constatAppointments && selectedOrder.constatAppointments.length > 0 && (
                   <div className="pt-2 space-y-1.5 border-t border-white/10">
