@@ -530,7 +530,10 @@
         "constatValidated": { "type": "boolean" },
         "convertedProjectId": { "type": "string", "maxLength": 128 },
         "convertedProjectCode": { "type": "string", "maxLength": 64 },
-        "conversionDerogation": { "type": "boolean" }
+        "conversionDerogation": { "type": "boolean" },
+        "conversionRequiredDepositPercent": { "type": "number" },
+        "conversionRequiredDepositAmount": { "type": "number" },
+        "conversionRecordedPaymentTotal": { "type": "number" }
       },
       "required": ["orderCode", "clientName", "clientPhone", "siteLocation", "serviceType", "status"]
     },
@@ -562,7 +565,7 @@
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
         "displayName": { "type": "string", "maxLength": 120 },
-        "role": { "type": "string", "enum": ["client", "worker", "team_lead", "customer_manager", "project_manager", "admin"] },
+        "role": { "type": "string", "enum": ["client", "worker", "team_lead", "customer_manager", "project_manager", "dg", "admin"] },
         "status": { "type": "string", "enum": ["active", "inactive", "suspended"] },
         "workerId": { "type": ["string", "null"], "maxLength": 128 }
       },

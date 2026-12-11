@@ -33,7 +33,7 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
   requestedSpace = null,
   onSpaceChange,
 }) => {
-  const { user, userProfile, isAdmin, isPrimaryOwner, sessionStatus, profileError, permissions } = useAuth();
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus, profileError, permissions } = useAuth();
   const [selectedSpace, setSelectedSpace] = useState<MusalaInternalSpace>('worker');
   const [deniedSpaceNotice, setDeniedSpaceNotice] = useState<string | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
@@ -195,7 +195,7 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
     );
   }
 
-  const effectiveRole: UserRole = isAdmin ? 'admin' : userProfile?.role || 'client';
+  const effectiveRole: UserRole = isDG ? 'dg' : isAdmin ? 'admin' : userProfile?.role || 'client';
 
   // 5. Authenticated 'client' role -> redirect to /musala/client instructions (no internal access)
   if (effectiveRole === 'client') {
@@ -257,7 +257,7 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
 
           <div className="flex items-center gap-2 flex-wrap">
             <span className="px-3 py-1.5 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 text-xs font-bold">
-              {ROLE_LABELS[effectiveRole]}
+              {isPrimaryOwner ? 'Propriétaire principal' : ROLE_LABELS[effectiveRole]}
             </span>
             <button
               onClick={() => onNavigate('profil')}

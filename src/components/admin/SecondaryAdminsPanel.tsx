@@ -10,7 +10,7 @@ interface SecondaryAdminsPanelProps {
   admins: SecondaryAdminDoc[];
   loading: boolean;
   error: string | null;
-  onUpsertAdmin: (params: { uid: string; email?: string; displayName?: string; active: boolean }) => Promise<void>;
+  onUpsertAdmin: (params: { uid: string; email?: string; displayName?: string; role?: 'admin' | 'dg'; active: boolean }) => Promise<void>;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
 
@@ -26,6 +26,7 @@ export const SecondaryAdminsPanel: React.FC<SecondaryAdminsPanelProps> = ({
   const [newUid, setNewUid] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newName, setNewName] = useState('');
+  const [newRole, setNewRole] = useState<'admin' | 'dg'>('admin');
   const [adding, setAdding] = useState(false);
 
   const [pendingToggle, setPendingToggle] = useState<SecondaryAdminDoc | null>(null);
@@ -39,11 +40,13 @@ export const SecondaryAdminsPanel: React.FC<SecondaryAdminsPanelProps> = ({
         uid: newUid.trim(),
         email: newEmail.trim(),
         displayName: newName.trim(),
+        role: newRole,
         active: true,
       });
       setNewUid('');
       setNewEmail('');
       setNewName('');
+      setNewRole('admin');
       onNotify('Administrateur secondaire ajouté et activé.', 'success');
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de l’ajout.', 'error');
@@ -101,7 +104,7 @@ export const SecondaryAdminsPanel: React.FC<SecondaryAdminsPanelProps> = ({
             <h4 className="text-xs font-bold uppercase tracking-wider text-sky-400">
               Ajouter / promouvoir un administrateur secondaire par UID
             </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
               <input
                 type="text"
                 required
@@ -124,6 +127,14 @@ export const SecondaryAdminsPanel: React.FC<SecondaryAdminsPanelProps> = ({
                 placeholder="Nom complet (indicatif)"
                 className="px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
               />
+              <select
+                value={newRole}
+                onChange={(e) => setNewRole(e.target.value as 'admin' | 'dg')}
+                className="px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+              >
+                <option value="admin">Admin technique (sans dérogation D2)</option>
+                <option value="dg">Directeur Général · DG (avec D2)</option>
+              </select>
             </div>
             <button
               type="submit"
@@ -153,8 +164,17 @@ export const SecondaryAdminsPanel: React.FC<SecondaryAdminsPanelProps> = ({
                     className="rounded-xl bg-slate-950/60 border border-white/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-bold text-white">{a.displayName || a.email || 'Admin secondaire'}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            a.role === 'dg'
+                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                              : 'bg-slate-800 text-slate-300 border-white/15'
+                          }`}
+                        >
+                          {a.role === 'dg' ? 'DG (Autorité D2)' : 'Admin technique'}
+                        </span>
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
                             a.active
@@ -217,6 +237,7 @@ export const SecondaryAdminsPanel: React.FC<SecondaryAdminsPanelProps> = ({
             uid: pendingToggle.uid,
             email: pendingToggle.email,
             displayName: pendingToggle.displayName,
+            role: pendingToggle.role === 'dg' ? 'dg' : 'admin',
             active: !pendingToggle.active,
           });
           onNotify(

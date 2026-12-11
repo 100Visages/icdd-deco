@@ -72,8 +72,24 @@ service cloud.firestore {
       return currentUserDoc().role;
     }
 
+    // Authoritative DG (Directeur Général) check: /admins/{uid}.role == 'dg' (active) OR /users/{uid}.role == 'dg' (active)
+    function isDgCaller() {
+      return isSignedIn() && (
+        (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'dg'
+          && (
+            !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+          )
+        )
+        || (hasActiveProfile() && currentUserRole() == 'dg')
+      );
+    }
+
     function isProjectManager() {
-      return isAdmin() || (hasActiveProfile() && currentUserRole() == 'project_manager');
+      return isAdmin() || (hasActiveProfile() && currentUserRole() in ['project_manager', 'dg']);
     }
 
     function isCustomerManager() {
@@ -91,16 +107,20 @@ service cloud.firestore {
     function isActiveStaff() {
       return isAdmin() || (
         hasActiveProfile()
-        && currentUserRole() in ['project_manager', 'customer_manager', 'team_lead', 'worker']
+        && currentUserRole() in ['dg', 'project_manager', 'customer_manager', 'team_lead', 'worker']
       );
+    }
+
+    function hasPermOnly(perm) {
+      let permPath = /databases/$(database)/documents/musala_user_permissions/$(request.auth.uid);
+      return exists(permPath)
+        && perm in get(permPath).data.granted
+        && !(perm in get(permPath).data.revoked);
     }
 
     // Granular permission override check (/musala_user_permissions/{uid})
     function hasGrantedPermission(perm) {
-      return hasActiveProfile()
-        && exists(/databases/$(database)/documents/musala_user_permissions/$(request.auth.uid))
-        && perm in get(/databases/$(database)/documents/musala_user_permissions/$(request.auth.uid)).data.granted
-        && !(perm in get(/databases/$(database)/documents/musala_user_permissions/$(request.auth.uid)).data.revoked);
+      return hasActiveProfile() && hasPermOnly(perm);
     }
 
     function hasConsistentAuthEmail(data) {
@@ -121,9 +141,10 @@ service cloud.firestore {
         || (docData.expiresAtTs is timestamp && docData.expiresAtTs > request.time);
     }
 
-    // Prevents workers/staff from spoofing 'owner' or 'admin' in immutable activity logs
+    // Prevents workers/staff from spoofing 'owner', 'dg' or 'admin' in immutable activity logs
     function isValidActorRoleForCaller(role) {
       return (role == 'owner' && isPrimaryOwnerUid(request.auth.uid))
+        || (role == 'dg' && isDgCaller())
         || (role == 'admin' && isAdmin())
         || (isAdmin() && role in ['project_manager', 'customer_manager', 'team_lead', 'worker', 'staff'])
         || (hasActiveProfile() && (role == currentUserRole() || role == 'staff'));
@@ -143,7 +164,7 @@ service cloud.firestore {
         data.uid is string && data.uid == uid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.email is string && (data.email == '' || (data.email.size() >= 5 && data.email.size() <= 150)) &&
         data.displayName is string && data.displayName.size() >= 0 && data.displayName.size() <= 120 &&
-        data.role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager', 'admin'] &&
+        data.role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager', 'dg', 'admin'] &&
         data.status in ['active', 'inactive', 'suspended'] &&
         (data.workerId == null || (data.workerId is string && data.workerId.size() >= 1 && data.workerId.size() <= 128)) &&
         (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 80)) &&
@@ -373,7 +394,7 @@ service cloud.firestore {
         data.keys().hasOnly(['uid', 'displayName', 'role', 'status', 'workerId', 'updatedAt']) &&
         data.uid == uid &&
         data.displayName is string && data.displayName.size() <= 120 &&
-        data.role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager', 'admin'] &&
+        data.role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager', 'dg', 'admin'] &&
         data.status in ['active', 'inactive', 'suspended'] &&
         (data.workerId == null || (data.workerId is string && data.workerId.size() >= 1 && data.workerId.size() <= 128)) &&
         data.updatedAt == request.time
@@ -427,7 +448,9 @@ service cloud.firestore {
           'paymentHistory', 'currency', 'status', 'sourceQuoteId', 'sourceDirectOrderId',
           'constatAppointments', 'convertedProjectId', 'convertedProjectCode',
           'convertedByUid', 'convertedByName', 'convertedAt', 'conversionReason',
-          'conversionDerogation', 'conversionRuleApplied', 'activeAccessTokenHash',
+          'conversionDerogation', 'conversionRuleApplied',
+          'conversionRequiredDepositPercent', 'conversionRequiredDepositAmount',
+          'conversionRecordedPaymentTotal', 'activeAccessTokenHash',
           'accessIssuedAt', 'accessExpiresAt', 'accessRevokedAt', 'exchangeHistory',
           'archived', 'createdAt', 'updatedAt'
         ]) &&
@@ -458,7 +481,10 @@ service cloud.firestore {
         (!('mediaUrls' in data) || (data.mediaUrls is list && data.mediaUrls.size() <= 30)) &&
         (!('conversionReason' in data) || (data.conversionReason is string && data.conversionReason.size() <= 500)) &&
         (!('conversionDerogation' in data) || data.conversionDerogation is bool) &&
-        (!('conversionRuleApplied' in data) || data.conversionRuleApplied in ['manual_pm_only', 'deposit_required_manual'])
+        (!('conversionRuleApplied' in data) || data.conversionRuleApplied in ['manual_pm_only', 'deposit_required_manual']) &&
+        (!('conversionRequiredDepositPercent' in data) || (data.conversionRequiredDepositPercent is number && data.conversionRequiredDepositPercent >= 0 && data.conversionRequiredDepositPercent <= 100)) &&
+        (!('conversionRequiredDepositAmount' in data) || (data.conversionRequiredDepositAmount is number && data.conversionRequiredDepositAmount >= 0)) &&
+        (!('conversionRecordedPaymentTotal' in data) || (data.conversionRecordedPaymentTotal is number && data.conversionRecordedPaymentTotal >= 0))
       );
     }
 
@@ -470,6 +496,8 @@ service cloud.firestore {
           'serviceType', 'status', 'ownerUid', 'receivedDate'
         ]) &&
         data.id == orderId &&
+        data.status != 'project_created' &&
+        (!('conversionDerogation' in data) || data.conversionDerogation == false) &&
         data.siteLocation.size() >= 1 &&
         data.serviceType.size() >= 1 &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
@@ -651,7 +679,11 @@ service cloud.firestore {
           )
           || (
             isAdmin()
-            && (incoming().role != 'admin' || isActiveAdminUid(uid))
+            && (
+              incoming().role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager']
+              || isPrimaryOwnerUid(request.auth.uid)
+              || (incoming().role == 'admin' && isActiveAdminUid(uid))
+            )
           )
         );
       allow update: if isSignedIn()
@@ -689,7 +721,10 @@ service cloud.firestore {
           || (
             isAdmin()
             && !isActiveAdminUid(uid)
-            && incoming().role != 'admin'
+            && (
+              incoming().role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager']
+              || (isPrimaryOwnerUid(request.auth.uid) && incoming().role == 'dg')
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'workerId', 'updatedAt'])
           )
         );
@@ -716,9 +751,9 @@ service cloud.firestore {
         && (!('uid' in incoming()) || incoming().uid == uid)
         && (!('email' in incoming()) || (incoming().email is string && incoming().email.size() <= 150))
         && (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 120))
-        && (!('role' in incoming()) || incoming().role in ['owner', 'admin'])
+        && (!('role' in incoming()) || incoming().role in ['owner', 'dg', 'admin'])
         && (!isPrimaryOwnerUid(uid) || (incoming().active == true && (!('role' in incoming()) || incoming().role == 'owner')))
-        && (isPrimaryOwnerUid(uid) || (!('role' in incoming()) || incoming().role == 'admin'));
+        && (isPrimaryOwnerUid(uid) || (!('role' in incoming()) || incoming().role in ['admin', 'dg']));
       allow delete: if false;
     }
 
@@ -822,60 +857,186 @@ service cloud.firestore {
     // =========================================================================
     // MUSALA ORDERS, CONSTATS D1, PROJECTS, MISSIONS & TASKS
     // =========================================================================
+    function isValidD2DerogationUpdate(inc, canD2) {
+      return canD2
+        && inc.status == 'project_created'
+        && inc.conversionReason is string && inc.conversionReason.size() >= 10 && inc.conversionReason.size() <= 500
+        && inc.convertedByUid == request.auth.uid
+        && inc.convertedByName is string && inc.convertedByName.size() >= 1 && inc.convertedByName.size() <= 120
+        && inc.convertedAt is string && inc.convertedAt.size() >= 10 && inc.convertedAt.size() <= 64
+        && inc.conversionRequiredDepositPercent is number && inc.conversionRequiredDepositPercent >= 0 && inc.conversionRequiredDepositPercent <= 100
+        && inc.conversionRequiredDepositAmount is number && inc.conversionRequiredDepositAmount >= 0
+        && inc.conversionRecordedPaymentTotal is number && inc.conversionRecordedPaymentTotal >= 0;
+    }
+
+    function isD2DerogationPreserved(ex, inc) {
+      return inc.conversionDerogation == true
+        && inc.conversionReason == ex.conversionReason
+        && inc.convertedByUid == ex.convertedByUid
+        && (!('convertedByName' in ex) || inc.convertedByName == ex.convertedByName)
+        && inc.convertedAt == ex.convertedAt
+        && (!('conversionRequiredDepositPercent' in ex) || inc.conversionRequiredDepositPercent == ex.conversionRequiredDepositPercent)
+        && (!('conversionRequiredDepositAmount' in ex) || inc.conversionRequiredDepositAmount == ex.conversionRequiredDepositAmount)
+        && (!('conversionRecordedPaymentTotal' in ex) || inc.conversionRecordedPaymentTotal == ex.conversionRecordedPaymentTotal);
+    }
+
+    function isValidMusalaOrderUpdateShape(data) {
+      return (
+        data.keys().hasOnly([
+          'id', 'orderCode', 'clientName', 'clientPhone', 'clientEmail', 'clientAddress',
+          'siteLocation', 'preferredContact', 'serviceType', 'category', 'description',
+          'additionalNotes', 'mediaUrls', 'receivedDate', 'ownerUid', 'ownerName',
+          'quoteReference', 'estimatedAmount', 'acceptedAmount', 'depositAmount',
+          'depositRequiredPercent', 'depositPaid', 'quoteAccepted', 'constatValidated',
+          'paymentHistory', 'currency', 'status', 'sourceQuoteId', 'sourceDirectOrderId',
+          'constatAppointments', 'convertedProjectId', 'convertedProjectCode',
+          'convertedByUid', 'convertedByName', 'convertedAt', 'conversionReason',
+          'conversionDerogation', 'conversionRuleApplied',
+          'conversionRequiredDepositPercent', 'conversionRequiredDepositAmount',
+          'conversionRecordedPaymentTotal', 'activeAccessTokenHash',
+          'accessIssuedAt', 'accessExpiresAt', 'accessRevokedAt', 'exchangeHistory',
+          'archived', 'createdAt', 'updatedAt'
+        ]) &&
+        data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 64 &&
+        data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+        data.clientPhone is string && data.clientPhone.size() <= 50 &&
+        data.status in [
+          'new_request', 'info_incomplete', 'constat_to_schedule', 'constat_scheduled',
+          'constat_completed', 'quote_preparing', 'quote_sent', 'awaiting_client',
+          'quote_accepted', 'deposit_pending', 'ready_for_project', 'project_created',
+          'cancelled', 'archived'
+        ] &&
+        (!('estimatedAmount' in data) || (data.estimatedAmount is number && data.estimatedAmount >= 0)) &&
+        (!('acceptedAmount' in data) || (data.acceptedAmount is number && data.acceptedAmount >= 0)) &&
+        (!('depositAmount' in data) || (data.depositAmount is number && data.depositAmount >= 0)) &&
+        (!('depositRequiredPercent' in data) || (data.depositRequiredPercent is number && data.depositRequiredPercent >= 0 && data.depositRequiredPercent <= 100)) &&
+        (!('depositPaid' in data) || data.depositPaid is bool) &&
+        (!('quoteAccepted' in data) || data.quoteAccepted is bool) &&
+        (!('constatValidated' in data) || data.constatValidated is bool) &&
+        (!('paymentHistory' in data) || (data.paymentHistory is list && data.paymentHistory.size() <= 100)) &&
+        (!('constatAppointments' in data) || (data.constatAppointments is list && data.constatAppointments.size() <= 50)) &&
+        (!('exchangeHistory' in data) || (data.exchangeHistory is list && data.exchangeHistory.size() <= 200)) &&
+        (!('conversionReason' in data) || (data.conversionReason is string && data.conversionReason.size() <= 500)) &&
+        (!('conversionDerogation' in data) || data.conversionDerogation is bool) &&
+        (!('conversionRuleApplied' in data) || data.conversionRuleApplied in ['manual_pm_only', 'deposit_required_manual']) &&
+        (!('conversionRequiredDepositPercent' in data) || (data.conversionRequiredDepositPercent is number && data.conversionRequiredDepositPercent >= 0 && data.conversionRequiredDepositPercent <= 100)) &&
+        (!('conversionRequiredDepositAmount' in data) || (data.conversionRequiredDepositAmount is number && data.conversionRequiredDepositAmount >= 0)) &&
+        (!('conversionRecordedPaymentTotal' in data) || (data.conversionRecordedPaymentTotal is number && data.conversionRecordedPaymentTotal >= 0))
+      );
+    }
+
+    function canPmConvertOrderPatch(ex, inc) {
+      return ex.status != 'project_created'
+        && (!('convertedProjectId' in ex) || ex.convertedProjectId == null)
+        && inc.diff(ex).affectedKeys().hasOnly([
+          'status',
+          'convertedProjectId',
+          'convertedProjectCode',
+          'convertedByUid',
+          'convertedByName',
+          'convertedAt',
+          'conversionReason',
+          'conversionDerogation',
+          'conversionRuleApplied',
+          'conversionRequiredDepositPercent',
+          'conversionRequiredDepositAmount',
+          'conversionRecordedPaymentTotal',
+          'exchangeHistory',
+          'updatedAt'
+        ])
+        && inc.status == 'project_created'
+        && inc.convertedByUid == request.auth.uid
+        && inc.convertedProjectId is string && inc.convertedProjectId.size() >= 1 && inc.convertedProjectId.size() <= 128
+        && inc.convertedProjectCode is string && inc.convertedProjectCode.size() >= 3 && inc.convertedProjectCode.size() <= 64
+        && (!('conversionDerogation' in inc) || inc.conversionDerogation is bool)
+        && (!('conversionRuleApplied' in inc) || inc.conversionRuleApplied in ['manual_pm_only', 'deposit_required_manual'])
+        && (!('conversionRequiredDepositPercent' in inc) || (inc.conversionRequiredDepositPercent is number && inc.conversionRequiredDepositPercent >= 0 && inc.conversionRequiredDepositPercent <= 100))
+        && (!('conversionRequiredDepositAmount' in inc) || (inc.conversionRequiredDepositAmount is number && inc.conversionRequiredDepositAmount >= 0))
+        && (!('conversionRecordedPaymentTotal' in inc) || (inc.conversionRecordedPaymentTotal is number && inc.conversionRecordedPaymentTotal >= 0))
+        && (
+          !('exchangeHistory' in ex)
+          || !(ex.exchangeHistory is list)
+          || (inc.exchangeHistory is list && inc.exchangeHistory.size() >= ex.exchangeHistory.size() && inc.exchangeHistory.size() <= 200)
+        );
+    }
+
+    function canUpdateMusalaOrderBody(ex, inc, isAdm, activeUsr, uRole, canD2) {
+      return inc.orderCode == ex.orderCode
+        && (!('id' in ex) || inc.id == ex.id)
+        && (!('createdAt' in ex) || inc.createdAt == ex.createdAt)
+        && inc.updatedAt == request.time
+        && (
+          !('convertedProjectId' in ex)
+          || ex.convertedProjectId == null
+          || (
+            inc.convertedProjectId == ex.convertedProjectId
+            && (!('convertedProjectCode' in ex) || inc.convertedProjectCode == ex.convertedProjectCode)
+            && (!('convertedByUid' in ex) || inc.convertedByUid == ex.convertedByUid)
+            && (!('convertedAt' in ex) || inc.convertedAt == ex.convertedAt)
+            && (ex.status != 'project_created' || inc.status in ['project_created', 'archived'])
+          )
+        )
+        && (
+          ('conversionDerogation' in ex && ex.conversionDerogation == true)
+            ? isD2DerogationPreserved(ex, inc)
+            : (
+                !('conversionDerogation' in inc)
+                || inc.conversionDerogation == false
+                || isValidD2DerogationUpdate(inc, canD2)
+              )
+        )
+        && (
+          (
+            (
+              isAdm
+              || uRole in ['customer_manager', 'dg']
+              || (
+                activeUsr
+                && hasPermOnly('orders.update')
+                && (
+                  !inc.diff(ex).affectedKeys().hasAny([
+                    'estimatedAmount', 'acceptedAmount', 'depositAmount',
+                    'depositRequiredPercent', 'depositPaid', 'paymentHistory', 'currency'
+                  ])
+                  || hasPermOnly('orders.financials')
+                )
+              )
+            )
+            && isValidMusalaOrderUpdateShape(inc)
+          )
+          || (
+            (isAdm || uRole in ['project_manager', 'dg'])
+            && canPmConvertOrderPatch(ex, inc)
+          )
+        );
+    }
+
+    function canUpdateMusalaOrder() {
+      let admPath = /databases/$(database)/documents/admins/$(request.auth.uid);
+      let usrPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let usrExists = exists(usrPath);
+      let usrActive = usrExists && get(usrPath).data.status == 'active';
+      let isOwnerCaller = isPrimaryOwnerUid(request.auth.uid);
+      let admActive = !isOwnerCaller && exists(admPath) && get(admPath).data.active == true && (!usrExists || usrActive);
+      let uRole = usrActive ? get(usrPath).data.role : '';
+      let canD2 = isOwnerCaller || (admActive && get(admPath).data.role == 'dg') || uRole in ['dg', 'project_manager'];
+      return canUpdateMusalaOrderBody(
+        resource.data,
+        request.resource.data,
+        isOwnerCaller || admActive,
+        usrActive,
+        uRole,
+        canD2
+      );
+    }
+
     match /musala_orders/{orderId} {
       allow get: if isValidId(orderId) && (isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.read'));
       allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.read');
       allow create: if isValidId(orderId)
         && (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.create'))
         && isValidMusalaOrderCreate(incoming(), orderId);
-      allow update: if isValidId(orderId)
-        && isValidMusalaOrderShape(incoming())
-        && incoming().orderCode == existing().orderCode
-        && (!('id' in existing()) || incoming().id == existing().id)
-        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
-        && incoming().updatedAt == request.time
-        && (
-          (
-            (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.update'))
-            && (
-              !incoming().diff(existing()).affectedKeys().hasAny([
-                'estimatedAmount', 'acceptedAmount', 'depositAmount',
-                'depositRequiredPercent', 'depositPaid', 'paymentHistory', 'currency'
-              ])
-              || isAdmin()
-              || isCustomerManager()
-              || hasGrantedPermission('orders.financials')
-            )
-          )
-          // Project Manager may ONLY perform one-time atomic order -> project conversion (cannot alter financials or tokens)
-          || (
-            isProjectManager()
-            && existing().status != 'project_created'
-            && (!('convertedProjectId' in existing()) || existing().convertedProjectId == null)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status',
-              'convertedProjectId',
-              'convertedProjectCode',
-              'convertedByUid',
-              'convertedByName',
-              'convertedAt',
-              'conversionReason',
-              'conversionDerogation',
-              'conversionRuleApplied',
-              'exchangeHistory',
-              'updatedAt'
-            ])
-            && incoming().status == 'project_created'
-            && incoming().convertedByUid == request.auth.uid
-            && incoming().convertedProjectId is string && incoming().convertedProjectId.size() >= 1
-            && incoming().convertedProjectCode is string && incoming().convertedProjectCode.size() >= 3
-            && (
-              !('exchangeHistory' in existing())
-              || !(existing().exchangeHistory is list)
-              || (incoming().exchangeHistory is list && incoming().exchangeHistory.size() >= existing().exchangeHistory.size())
-            )
-          )
-        );
+      allow update: if isValidId(orderId) && isSignedIn() && resource != null && canUpdateMusalaOrder();
       allow delete: if isValidId(orderId) && isAdmin();
     }
 

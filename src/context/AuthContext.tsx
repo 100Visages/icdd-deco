@@ -30,6 +30,7 @@ import {
   UserSelfEditablePayload,
   WorkerSelfEditablePayload,
 } from '../utils/profileAccess';
+import { canAuthorizeD2Derogation } from '../utils/musalaCoreLogic';
 import { omitUndefined } from '../utils/firestoreClean';
 
 export const PRIMARY_OWNER_UID = 'YBucWrahPPeh39nqcEaBd1ipVic2';
@@ -83,6 +84,9 @@ interface AuthContextType {
   /** Authoritative check against /admins/{uid}.active === true or primary owner UID (enforced server-side in firestore.rules, never by email). */
   isAdmin: boolean;
   isPrimaryOwner: boolean;
+  isDG: boolean;
+  canDerogateD2: boolean;
+  adminDocRole: 'owner' | 'dg' | 'admin' | null;
   ownerAdminDocExists: boolean | null;
   adminCheckLoading: boolean;
   sessionStatus: SessionStatus;
@@ -117,6 +121,9 @@ const AuthContext = createContext<AuthContextType>({
   loading: true,
   isAdmin: false,
   isPrimaryOwner: false,
+  isDG: false,
+  canDerogateD2: false,
+  adminDocRole: null,
   ownerAdminDocExists: null,
   adminCheckLoading: false,
   sessionStatus: 'loading',
@@ -147,6 +154,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileMissing, setProfileMissing] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminDocRole, setAdminDocRole] = useState<'owner' | 'dg' | 'admin' | null>(null);
   const [ownerAdminDocExists, setOwnerAdminDocExists] = useState<boolean | null>(null);
   const [adminCheckLoading, setAdminCheckLoading] = useState(false);
   const [customPermissions, setCustomPermissions] = useState<MusalaUserPermissionsDoc | null>(null);
@@ -167,6 +175,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUser(null);
           setUserProfile(null);
           setIsAdmin(false);
+          setAdminDocRole(null);
           setCustomPermissions(null);
           setProfileError(null);
           setProfileMissing(false);
@@ -197,6 +206,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (!user) {
       setIsAdmin(false);
+      setAdminDocRole(null);
       setOwnerAdminDocExists(null);
       setAdminCheckLoading(false);
       return;
@@ -209,6 +219,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       adminDocRef,
       (docSnap) => {
         const activeInDoc = docSnap.exists() && docSnap.data()?.active === true;
+        const docRoleRaw = docSnap.exists() ? (docSnap.data()?.role as string | undefined) : undefined;
+        const resolvedDocRole: 'owner' | 'dg' | 'admin' | null = isOwnerAccount
+          ? 'owner'
+          : activeInDoc
+            ? docRoleRaw === 'dg'
+              ? 'dg'
+              : 'admin'
+            : null;
+        setAdminDocRole(resolvedDocRole);
         if (isOwnerAccount) {
           setOwnerAdminDocExists(docSnap.exists());
           // Primary owner authority is enforced server-side by UID in firestore.rules
@@ -223,9 +242,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Never grant admin privileges to non-owner accounts on read error
         if (isOwnerAccount) {
           setOwnerAdminDocExists(false);
+          setAdminDocRole('owner');
           setIsAdmin(true);
         } else {
           setOwnerAdminDocExists(null);
+          setAdminDocRole(null);
           setIsAdmin(false);
         }
         setAdminCheckLoading(false);
@@ -373,6 +394,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return Array.from(base);
   }, [sessionStatus, isAdmin, userProfile, customPermissions]);
 
+  const isPrimaryOwner = Boolean(user && user.uid === PRIMARY_OWNER_UID);
+  const isDG = Boolean(
+    !isPrimaryOwner &&
+      user &&
+      sessionStatus === 'active' &&
+      (adminDocRole === 'dg' || userProfile?.role === 'dg')
+  );
+  const canDerogateD2 = useMemo(
+    () =>
+      canAuthorizeD2Derogation({
+        isPrimaryOwner,
+        isDg: isDG,
+        userRole: userProfile?.role,
+        sessionStatus,
+      }),
+    [isPrimaryOwner, isDG, userProfile?.role, sessionStatus]
+  );
+
   const hasPermission = (permission: MusalaPermission): boolean => {
     if (sessionStatus !== 'active') return false;
     if (isAdmin) return true;
@@ -512,7 +551,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         profileLoading,
         loading,
         isAdmin,
-        isPrimaryOwner: Boolean(user && user.uid === PRIMARY_OWNER_UID),
+        isPrimaryOwner,
+        isDG,
+        canDerogateD2,
+        adminDocRole,
         ownerAdminDocExists,
         adminCheckLoading,
         sessionStatus,

@@ -198,7 +198,11 @@ export function resolveAuthorizedMusalaSpaces(params: {
   };
 
   // Primary role mapping (client has NO internal Musala workspace)
-  if (
+  if (userProfile.role === 'dg') {
+    pushSpace('project_manager', true, 'role');
+    pushSpace('customer_manager', false, 'role');
+    pushSpace('admin', false, 'role');
+  } else if (
     userProfile.role === 'project_manager' ||
     userProfile.role === 'customer_manager' ||
     userProfile.role === 'team_lead' ||

@@ -21,15 +21,20 @@ import firebaseConfig from '../../firebase-applet-config.json';
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
 
-// Initialize Firestore with custom databaseId and auto-detected long polling
-// to avoid 10-second WebChannel connection timeouts in restricted/iframe/mobile networks.
+// Initialize Firestore with custom databaseId and forced long polling in browser
+// environments (avoids 10-second WebChannel streaming stalls in iframe/proxied networks).
 function createFirestoreInstance(): Firestore {
   try {
+    const settings =
+      typeof window !== 'undefined'
+        ? {
+            experimentalForceLongPolling: true,
+            experimentalLongPollingOptions: { timeoutSeconds: 20 },
+          }
+        : {};
     return initializeFirestore(
       app,
-      {
-        experimentalAutoDetectLongPolling: true,
-      },
+      settings,
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -163,5 +168,7 @@ export async function testConnection() {
   }
 }
 
-// Automatically verify connection on module load without blocking
-testConnection().catch(() => {});
+// Automatically verify connection on module load in browser without blocking
+if (typeof window !== 'undefined') {
+  testConnection().catch(() => {});
+}

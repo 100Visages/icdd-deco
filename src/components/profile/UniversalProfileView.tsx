@@ -75,6 +75,7 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
     userProfile,
     isAdmin,
     isPrimaryOwner,
+    isDG,
     sessionStatus,
     permissions,
     favorites,
@@ -164,7 +165,7 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
     );
   }
 
-  const effectiveRole = isAdmin ? 'admin' : userProfile?.role || 'client';
+  const effectiveRole = isDG ? 'dg' : isAdmin ? 'admin' : userProfile?.role || 'client';
   const roleLabel = isPrimaryOwner
     ? 'Propriétaire principal'
     : ROLE_LABELS[effectiveRole] || effectiveRole;

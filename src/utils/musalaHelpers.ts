@@ -131,6 +131,7 @@ export const ALL_MUSALA_PERMISSIONS: { key: MusalaPermission; label: string; gro
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, MusalaPermission[]> = {
   admin: ALL_MUSALA_PERMISSIONS.map((p) => p.key),
+  dg: ALL_MUSALA_PERMISSIONS.map((p) => p.key),
   project_manager: [
     'orders.read',
     'projects.read',
@@ -179,7 +180,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, MusalaPermission[]> = {
 // FRENCH LABELS
 // ============================================================================
 export const ROLE_LABELS: Record<UserRole, string> = {
-  admin: 'Propriétaire / Administrateur',
+  admin: 'Administrateur Technique',
+  dg: 'Directeur Général (DG)',
   project_manager: 'Project Manager',
   customer_manager: 'Responsable Client',
   team_lead: 'Chef d’équipe (Team Lead)',

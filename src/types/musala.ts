@@ -304,6 +304,9 @@ export interface MusalaOrder {
   conversionReason?: string;
   conversionDerogation?: boolean;
   conversionRuleApplied?: 'manual_pm_only' | 'deposit_required_manual';
+  conversionRequiredDepositPercent?: number;
+  conversionRequiredDepositAmount?: number;
+  conversionRecordedPaymentTotal?: number;
   // Active client portal access reference (never stores plaintext secret)
   activeAccessTokenHash?: string | null;
   accessIssuedAt?: string;
@@ -387,6 +390,7 @@ export interface MusalaProject {
     conversionReason: string;
     ruleApplied: 'manual_pm_only' | 'deposit_required_manual';
     derogationUsed: boolean;
+    requiredDepositPercent?: number;
   };
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -704,7 +708,7 @@ export interface SecondaryAdminDoc {
   uid: string;
   email?: string;
   displayName?: string;
-  role: 'owner' | 'admin';
+  role: 'owner' | 'dg' | 'admin';
   active: boolean;
   updatedAt?: unknown;
 }

@@ -1,14 +1,12 @@
 /**
- * Firestore Security Rules — Automated Emulator Test Suite (20 Scenarios / 8 Roles)
+ * Firestore Security Rules — Automated Emulator Test Suite (28 Scenarios / 8 Roles)
  *
  * IMPORTANT:
  * - Aligned strictly with exact collection & field names in `firestore.rules`.
- * - Requires Java 11+ and `firebase-tools` (`firebase emulators:exec`).
- * - NOT executed inside the AI Studio container because no Java runtime is installed.
+ * - Requires Java 21+ and `firebase-tools` (`firebase emulators:exec`).
  *
  * Run locally:
- *   npm i -D @firebase/rules-unit-testing vitest
- *   firebase emulators:exec --only firestore "npx vitest run tests/firestore.rules.test.ts"
+ *   npx firebase emulators:exec --only firestore --project icdd-musala-rules-test "npx vitest run tests/firestore.rules.test.ts"
  */
 
 import { readFileSync } from 'node:fs';
@@ -36,6 +34,8 @@ import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 
 const PROJECT_ID = 'icdd-musala-rules-test';
 const OWNER_UID = 'YBucWrahPPeh39nqcEaBd1ipVic2';
+const DG_ADMIN_UID = 'dg_admin_1';
+const DG_USER_UID = 'dg_user_1';
 const SECONDARY_ADMIN_UID = 'sec_admin_1';
 const SUSPENDED_ADMIN_UID = 'sec_admin_suspended';
 const SUSPENDED_STAFF_UID = 'staff_suspended_1';
@@ -79,6 +79,13 @@ beforeEach(async () => {
       active: true,
       updatedAt: now,
     });
+    await setDoc(doc(db, 'admins', DG_ADMIN_UID), {
+      uid: DG_ADMIN_UID,
+      email: 'dg@icdd.company',
+      role: 'dg',
+      active: true,
+      updatedAt: now,
+    });
     await setDoc(doc(db, 'admins', SECONDARY_ADMIN_UID), {
       uid: SECONDARY_ADMIN_UID,
       email: 'admin2@icdd.company',
@@ -106,6 +113,7 @@ beforeEach(async () => {
         updatedAt: now,
       });
 
+    await seedUser(DG_USER_UID, 'dg');
     await seedUser(PM_UID, 'project_manager');
     await seedUser(CM_UID, 'customer_manager');
     await seedUser(LEAD_A_UID, 'team_lead');
@@ -169,6 +177,26 @@ beforeEach(async () => {
       receivedDate: '2026-12-01',
       exchangeHistory: [{ date: '2026-12-01', author: 'CM', note: 'Créée' }],
     });
+
+    for (const extraOrdId of ['ord_d2_owner', 'ord_d2_dg1', 'ord_d2_dg2', 'ord_d2_pm', 'ord_d2_sec']) {
+      await setDoc(doc(db, 'musala_orders', extraOrdId), {
+        id: extraOrdId,
+        orderCode: `ICDD-C-2026-${extraOrdId.toUpperCase()}`,
+        status: 'quote_accepted',
+        clientName: 'Client D2 Test',
+        clientPhone: '+243999000222',
+        siteLocation: 'Ngaliema',
+        serviceType: 'Finitions',
+        ownerUid: CM_UID,
+        receivedDate: '2026-12-05',
+        acceptedAmount: 10000,
+        depositAmount: 2000,
+        depositPaid: false,
+        quoteAccepted: true,
+        constatValidated: true,
+        exchangeHistory: [{ date: '2026-12-05', author: 'CM', note: 'Devis accepté' }],
+      });
+    }
 
     await setDoc(doc(db, 'musala_projects', 'proj_1'), {
       id: 'proj_1',
@@ -247,7 +275,7 @@ beforeEach(async () => {
   });
 });
 
-describe('ICDD + Musala Firestore Security Rules (12 Scenarios)', () => {
+describe('ICDD + Musala Firestore Security Rules (32 Scenarios)', () => {
   it('1. Primary owner can manage secondary admins & musala_config', async () => {
     const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
     await assertSucceeds(
@@ -947,5 +975,353 @@ describe('ICDD + Musala Firestore Security Rules (12 Scenarios)', () => {
 
     await assertSucceeds(getDoc(doc(pmDb, 'musala_staff_directory', LEAD_A_UID)));
     await assertFails(getDoc(doc(workerADb, 'musala_staff_directory', LEAD_A_UID)));
+  });
+
+  it('25. Decision D3: CM can record payments on musala_orders, while PM CANNOT alter financial fields', async () => {
+    const cmDb = testEnv.authenticatedContext(CM_UID).firestore();
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+
+    // PM has read visibility on orders for execution planning, but CANNOT modify payment/quote financials
+    await assertSucceeds(getDoc(doc(pmDb, 'musala_orders', 'ord_1')));
+    await assertFails(
+      updateDoc(doc(pmDb, 'musala_orders', 'ord_1'), {
+        depositAmount: 5000,
+        depositPaid: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(pmDb, 'musala_orders', 'ord_1'), {
+        paymentHistory: [{ id: 'p_spoof', date: '2026-12-10', amount: 5000, currency: 'USD', method: 'cash' }],
+        updatedAt: serverTimestamp(),
+      })
+    );
+    // PM CANNOT smuggle financial fields inside a conversion payload
+    await assertFails(
+      updateDoc(doc(pmDb, 'musala_orders', 'ord_1'), {
+        status: 'project_created',
+        convertedProjectId: 'proj_smuggle',
+        convertedProjectCode: 'ICDD-P-2026-999',
+        convertedByUid: PM_UID,
+        depositAmount: 999999,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // CM can record payments, acceptedAmount, depositRequiredPercent, and exchangeHistory
+    await assertSucceeds(
+      updateDoc(doc(cmDb, 'musala_orders', 'ord_1'), {
+        acceptedAmount: 10000,
+        depositRequiredPercent: 50,
+        depositAmount: 5000,
+        depositPaid: true,
+        paymentHistory: [{ id: 'pay_cm_1', date: '2026-12-10', amount: 5000, currency: 'USD', method: 'bank' }],
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('26. Financial & order protection: Worker, Team Lead, and Client CANNOT read or write musala_orders', async () => {
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    const leadADb = testEnv.authenticatedContext(LEAD_A_UID).firestore();
+    const clientDb = testEnv.authenticatedContext(PUBLIC_CLIENT_UID).firestore();
+
+    await assertFails(getDoc(doc(workerADb, 'musala_orders', 'ord_1')));
+    await assertFails(getDocs(collection(workerADb, 'musala_orders')));
+    await assertFails(getDoc(doc(leadADb, 'musala_orders', 'ord_1')));
+    await assertFails(getDocs(collection(leadADb, 'musala_orders')));
+    await assertFails(getDoc(doc(clientDb, 'musala_orders', 'ord_1')));
+    await assertFails(
+      setDoc(doc(workerADb, 'musala_orders', 'ord_worker_forged'), {
+        id: 'ord_worker_forged',
+        orderCode: 'ICDD-C-2026-999',
+        clientName: 'Forged',
+        clientPhone: '+243000000000',
+        siteLocation: 'Gombe',
+        serviceType: 'Peinture',
+        status: 'new_request',
+        ownerUid: WORKER_A_UID,
+        receivedDate: '2026-12-10',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('27. Projects & missions isolation: assigned Worker A reads own project/mission, unassigned Worker B denied, Worker A cannot self-assign', async () => {
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    const workerBDb = testEnv.authenticatedContext(WORKER_B_UID).firestore();
+
+    await assertSucceeds(getDoc(doc(workerADb, 'musala_projects', 'proj_1')));
+    await assertFails(getDoc(doc(workerBDb, 'musala_projects', 'proj_1')));
+
+    await assertSucceeds(getDoc(doc(workerADb, 'musala_assignments', 'asg_in_progress')));
+    await assertFails(getDoc(doc(workerBDb, 'musala_assignments', 'asg_in_progress')));
+
+    // Worker cannot self-create an assignment
+    await assertFails(
+      setDoc(doc(workerADb, 'musala_assignments', 'asg_self'), {
+        orderId: 'ord_1',
+        projectId: 'proj_1',
+        workerId: WORKER_A_ID,
+        userId: WORKER_A_UID,
+        teamLeadUid: LEAD_A_UID,
+        status: 'in_progress',
+      })
+    );
+  });
+
+  it('28. Decision D2 threshold configuration in app_settings/musala_config is Owner-write only and staff-readable', async () => {
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+    const secAdminDb = testEnv.authenticatedContext(SECONDARY_ADMIN_UID).firestore();
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+    const cmDb = testEnv.authenticatedContext(CM_UID).firestore();
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'app_settings', 'musala_config'), {
+        orderToProjectRule: 'deposit_required_manual',
+        defaultDepositPercent: 50,
+      })
+    );
+    await assertFails(
+      updateDoc(doc(secAdminDb, 'app_settings', 'musala_config'), {
+        defaultDepositPercent: 10,
+      })
+    );
+    await assertFails(
+      updateDoc(doc(pmDb, 'app_settings', 'musala_config'), {
+        defaultDepositPercent: 0,
+      })
+    );
+    await assertFails(
+      updateDoc(doc(cmDb, 'app_settings', 'musala_config'), {
+        defaultDepositPercent: 0,
+      })
+    );
+    await assertSucceeds(getDoc(doc(pmDb, 'app_settings', 'musala_config')));
+    await assertSucceeds(getDoc(doc(cmDb, 'app_settings', 'musala_config')));
+    await assertSucceeds(getDoc(doc(workerADb, 'app_settings', 'musala_config')));
+  });
+
+  it('29. Master 8.2 Decision D2 (Positive): OWNER, DG (/admins & /users), and PM CAN authorize traced D2 derogation', async () => {
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+    const dgAdminDb = testEnv.authenticatedContext(DG_ADMIN_UID).firestore();
+    const dgUserDb = testEnv.authenticatedContext(DG_USER_UID).firestore();
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+
+    const makeD2Patch = (uid: string, name: string, projId: string) => ({
+      status: 'project_created',
+      convertedProjectId: projId,
+      convertedProjectCode: `ICDD-P-${projId.toUpperCase()}`,
+      convertedByUid: uid,
+      convertedByName: name,
+      convertedAt: '2026-12-10T12:00:00.000Z',
+      conversionReason: 'Dérogation officielle direction avec engagement écrit client.',
+      conversionDerogation: true,
+      conversionRuleApplied: 'deposit_required_manual',
+      conversionRequiredDepositPercent: 50,
+      conversionRequiredDepositAmount: 5000,
+      conversionRecordedPaymentTotal: 2000,
+      exchangeHistory: [
+        { date: '2026-12-05', author: 'CM', note: 'Devis accepté' },
+        { date: '2026-12-10', author: name, note: 'Dérogation D2 validée' },
+      ],
+      updatedAt: serverTimestamp(),
+    });
+
+    await assertSucceeds(updateDoc(doc(ownerDb, 'musala_orders', 'ord_d2_owner'), makeD2Patch(OWNER_UID, 'Propriétaire', 'proj_d2_owner')));
+    await assertSucceeds(updateDoc(doc(dgAdminDb, 'musala_orders', 'ord_d2_dg1'), makeD2Patch(DG_ADMIN_UID, 'DG Admin', 'proj_d2_dg1')));
+    await assertSucceeds(updateDoc(doc(dgUserDb, 'musala_orders', 'ord_d2_dg2'), makeD2Patch(DG_USER_UID, 'DG User', 'proj_d2_dg2')));
+    await assertSucceeds(updateDoc(doc(pmDb, 'musala_orders', 'ord_d2_pm'), makeD2Patch(PM_UID, 'Project Manager', 'proj_d2_pm')));
+  });
+
+  it('30. Master 8.2 Decision D2 (Negative): Secondary technical Admin, CM (even with projects.create), Team Lead & Worker CANNOT authorize D2 derogation or escalate to DG', async () => {
+    const secAdminDb = testEnv.authenticatedContext(SECONDARY_ADMIN_UID).firestore();
+    const cmDb = testEnv.authenticatedContext(CM_UID).firestore();
+    const leadADb = testEnv.authenticatedContext(LEAD_A_UID).firestore();
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+
+    // Seed technical admin user profile and CM granular override (projects.create + orders.financials) to prove neither grants D2!
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      const now = Timestamp.now();
+      await setDoc(doc(db, 'users', SECONDARY_ADMIN_UID), {
+        uid: SECONDARY_ADMIN_UID,
+        email: 'admin2@icdd.company',
+        displayName: 'Admin Technique',
+        role: 'admin',
+        status: 'active',
+        workerId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'musala_user_permissions', CM_UID), {
+        uid: CM_UID,
+        granted: ['projects.create', 'orders.update', 'orders.financials'],
+        revoked: [],
+        updatedBy: OWNER_UID,
+        updatedAt: now,
+      });
+    });
+
+    for (const [uid, label, db] of [
+      [SECONDARY_ADMIN_UID, 'Admin Technique', secAdminDb],
+      [CM_UID, 'Responsable Client', cmDb],
+      [LEAD_A_UID, 'Chef Equipe', leadADb],
+      [WORKER_A_UID, 'Travailleur', workerADb],
+    ] as const) {
+      await assertFails(
+        updateDoc(doc(db, 'musala_orders', 'ord_d2_sec'), {
+          status: 'project_created',
+          convertedProjectId: 'proj_d2_blocked',
+          convertedProjectCode: 'ICDD-P-BLOCKED',
+          convertedByUid: uid,
+          convertedByName: label,
+          convertedAt: '2026-12-10T12:00:00.000Z',
+          conversionReason: 'Tentative de dérogation financière non autorisée par rôle.',
+          conversionDerogation: true,
+          conversionRuleApplied: 'deposit_required_manual',
+          conversionRequiredDepositPercent: 50,
+          conversionRequiredDepositAmount: 5000,
+          conversionRecordedPaymentTotal: 2000,
+          exchangeHistory: [
+            { date: '2026-12-05', author: 'CM', note: 'Devis accepté' },
+            { date: '2026-12-10', author: label, note: 'Tentative D2' },
+          ],
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    // Secondary technical admin CANNOT escalate another user (or self-create user) to 'dg'
+    await assertFails(
+      updateDoc(doc(secAdminDb, 'users', PM_UID), {
+        displayName: 'Promu DG',
+        role: 'dg',
+        status: 'active',
+        workerId: null,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('31. Master 8.2 Decision D2 (Traceability & Immutability): Rejects short reason, spoofed author, missing threshold/payment, and post-conversion tampering', async () => {
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+    const cmDb = testEnv.authenticatedContext(CM_UID).firestore();
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+
+    // Short reason (< 10 chars) rejected
+    await assertFails(
+      updateDoc(doc(pmDb, 'musala_orders', 'ord_d2_pm'), {
+        status: 'project_created',
+        convertedProjectId: 'proj_d2_bad1',
+        convertedProjectCode: 'ICDD-P-BAD1',
+        convertedByUid: PM_UID,
+        convertedByName: 'PM 1',
+        convertedAt: '2026-12-10T12:00:00.000Z',
+        conversionReason: 'Urgent',
+        conversionDerogation: true,
+        conversionRuleApplied: 'deposit_required_manual',
+        conversionRequiredDepositPercent: 50,
+        conversionRequiredDepositAmount: 5000,
+        conversionRecordedPaymentTotal: 2000,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Missing threshold / recorded payment snapshot rejected
+    await assertFails(
+      updateDoc(doc(pmDb, 'musala_orders', 'ord_d2_pm'), {
+        status: 'project_created',
+        convertedProjectId: 'proj_d2_bad2',
+        convertedProjectCode: 'ICDD-P-BAD2',
+        convertedByUid: PM_UID,
+        convertedByName: 'PM 1',
+        convertedAt: '2026-12-10T12:00:00.000Z',
+        conversionReason: 'Motif valide de plus de dix caractères',
+        conversionDerogation: true,
+        conversionRuleApplied: 'deposit_required_manual',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Spoofed convertedByUid rejected even for OWNER
+    await assertFails(
+      updateDoc(doc(ownerDb, 'musala_orders', 'ord_d2_owner'), {
+        status: 'project_created',
+        convertedProjectId: 'proj_d2_bad3',
+        convertedProjectCode: 'ICDD-P-BAD3',
+        convertedByUid: PM_UID,
+        convertedByName: 'PM Spoof',
+        convertedAt: '2026-12-10T12:00:00.000Z',
+        conversionReason: 'Motif valide de plus de dix caractères',
+        conversionDerogation: true,
+        conversionRuleApplied: 'deposit_required_manual',
+        conversionRequiredDepositPercent: 50,
+        conversionRequiredDepositAmount: 5000,
+        conversionRecordedPaymentTotal: 2000,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Valid PM derogation succeeds, then subsequent tampering with D2 trace or clearing flag is rejected
+    await assertSucceeds(
+      updateDoc(doc(pmDb, 'musala_orders', 'ord_d2_pm'), {
+        status: 'project_created',
+        convertedProjectId: 'proj_d2_ok',
+        convertedProjectCode: 'ICDD-P-D2OK',
+        convertedByUid: PM_UID,
+        convertedByName: 'PM 1',
+        convertedAt: '2026-12-10T12:00:00.000Z',
+        conversionReason: 'Autorisation écrite exceptionnelle du client VIP',
+        conversionDerogation: true,
+        conversionRuleApplied: 'deposit_required_manual',
+        conversionRequiredDepositPercent: 50,
+        conversionRequiredDepositAmount: 5000,
+        conversionRecordedPaymentTotal: 2000,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(cmDb, 'musala_orders', 'ord_d2_pm'), {
+        conversionDerogation: false,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(ownerDb, 'musala_orders', 'ord_d2_pm'), {
+        conversionRecordedPaymentTotal: 5000,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('32. Master 8.2: Technical Admin CAN perform standard non-derogated conversion, and double-conversion fails cleanly', async () => {
+    const secAdminDb = testEnv.authenticatedContext(SECONDARY_ADMIN_UID).firestore();
+    await assertSucceeds(
+      updateDoc(doc(secAdminDb, 'musala_orders', 'ord_d2_sec'), {
+        status: 'project_created',
+        convertedProjectId: 'proj_sec_std',
+        convertedProjectCode: 'ICDD-P-STD',
+        convertedByUid: SECONDARY_ADMIN_UID,
+        convertedByName: 'Admin Technique',
+        convertedAt: '2026-12-10T12:30:00.000Z',
+        conversionReason: 'Conversion standard sans dérogation',
+        conversionDerogation: false,
+        conversionRuleApplied: 'manual_pm_only',
+        conversionRequiredDepositPercent: 50,
+        conversionRequiredDepositAmount: 5000,
+        conversionRecordedPaymentTotal: 5000,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(secAdminDb, 'musala_orders', 'ord_d2_sec'), {
+        convertedProjectId: 'proj_sec_dup',
+        updatedAt: serverTimestamp(),
+      })
+    );
   });
 });

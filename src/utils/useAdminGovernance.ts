@@ -24,6 +24,7 @@ export const DEFAULT_MUSALA_SETTINGS: MusalaSettings = {
   constatDays: ['Mardi', 'Jeudi', 'Samedi'],
   defaultClientTokenDays: 60,
   orderToProjectRule: 'manual_pm_only',
+  defaultDepositPercent: 50,
   idPrefixes: {
     worker: 'ICDD-W',
     team: 'ICDD-T',
@@ -62,7 +63,7 @@ export function useSecondaryAdmins(enabled = true) {
             uid: d.id,
             email: data.email || '',
             displayName: data.displayName || '',
-            role: d.id === PRIMARY_OWNER_UID ? 'owner' : (data.role === 'owner' ? 'admin' : 'admin'),
+            role: d.id === PRIMARY_OWNER_UID ? 'owner' : (data.role === 'dg' ? 'dg' : 'admin'),
             active: Boolean(data.active),
             updatedAt: data.updatedAt,
           };
@@ -89,6 +90,7 @@ export function useSecondaryAdmins(enabled = true) {
     uid: string;
     email?: string;
     displayName?: string;
+    role?: 'admin' | 'dg';
     active: boolean;
   }) => {
     const cleanUid = params.uid.trim();
@@ -101,13 +103,14 @@ export function useSecondaryAdmins(enabled = true) {
     if (!isPrimaryOwner) {
       throw new Error('Seul le propriétaire principal peut gérer les administrateurs secondaires.');
     }
+    const targetRole: 'admin' | 'dg' = params.role === 'dg' ? 'dg' : 'admin';
     await setDoc(
       doc(db, 'admins', cleanUid),
       {
         uid: cleanUid,
         email: (params.email || '').trim().slice(0, 150),
         displayName: (params.displayName || '').trim().slice(0, 120),
-        role: 'admin',
+        role: targetRole,
         active: Boolean(params.active),
         updatedAt: serverTimestamp(),
       },
@@ -117,7 +120,7 @@ export function useSecondaryAdmins(enabled = true) {
       action: params.active ? 'admin.grant_or_activate' : 'admin.suspend',
       resourceType: 'admins',
       resourceId: cleanUid,
-      details: `Admin secondaire ${cleanUid} (${params.email || 'sans email'}) → active=${params.active}`,
+      details: `Admin secondaire ${cleanUid} (${params.email || 'sans email'}) → role=${targetRole}, active=${params.active}`,
       actorRole: 'owner',
     });
   };
@@ -187,7 +190,7 @@ export function useMusalaSettings(enabled = true) {
       action: 'settings.update',
       resourceType: 'app_settings',
       resourceId: 'musala_config',
-      details: `Mise à jour paramètres (constats: ${next.constatDays.join(', ')}, durée jeton client: ${next.defaultClientTokenDays}j)`,
+      details: `Mise à jour paramètres (constats: ${next.constatDays.join(', ')}, durée jeton client: ${next.defaultClientTokenDays}j, seuil acompte: ${next.defaultDepositPercent ?? 50}%)`,
       actorRole: 'owner',
     });
   };

@@ -62,6 +62,7 @@ import {
 
 const VALID_AUDIT_ROLES = new Set([
   'owner',
+  'dg',
   'admin',
   'project_manager',
   'customer_manager',
@@ -322,6 +323,7 @@ export function useMusalaStaffDirectory(enabled = true) {
 
   const canRead =
     isAdmin ||
+    userProfile?.role === 'dg' ||
     userProfile?.role === 'project_manager' ||
     hasPermission('teams.manage');
 
@@ -358,13 +360,24 @@ export function useMusalaStaffDirectory(enabled = true) {
 // COMMERCIAL ORDERS (MusalaOrder + Constat Mardi/Jeudi/Samedi + Client Token)
 // ============================================================================
 export function useMusalaOrders(enabled = true) {
-  const { user, userProfile, isAdmin, hasPermission, sessionStatus } = useAuth();
+  const {
+    user,
+    userProfile,
+    isAdmin,
+    isPrimaryOwner,
+    isDG,
+    canDerogateD2,
+    hasPermission,
+    sessionStatus,
+  } = useAuth();
   const [orders, setOrders] = useState<MusalaOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const canReadOrders =
     isAdmin ||
+    isDG ||
+    userProfile?.role === 'dg' ||
     userProfile?.role === 'customer_manager' ||
     userProfile?.role === 'project_manager' ||
     hasPermission('orders.read');
@@ -689,13 +702,18 @@ export function useMusalaOrders(enabled = true) {
         throw new Error(`Cette commande a déjà été convertie en projet (${existingCode}).`);
       }
 
-      const freshSettings: Pick<MusalaSettings, 'orderToProjectRule'> = settingsSnap.exists()
-        ? {
-            orderToProjectRule:
-              (settingsSnap.data()?.orderToProjectRule as MusalaSettings['orderToProjectRule']) ||
-              'manual_pm_only',
-          }
-        : { orderToProjectRule: 'manual_pm_only' };
+      const freshSettings: Pick<MusalaSettings, 'orderToProjectRule' | 'defaultDepositPercent'> =
+        settingsSnap.exists()
+          ? {
+              orderToProjectRule:
+                (settingsSnap.data()?.orderToProjectRule as MusalaSettings['orderToProjectRule']) ||
+                'manual_pm_only',
+              defaultDepositPercent:
+                typeof settingsSnap.data()?.defaultDepositPercent === 'number'
+                  ? (settingsSnap.data()?.defaultDepositPercent as number)
+                  : 50,
+            }
+          : { orderToProjectRule: 'manual_pm_only', defaultDepositPercent: 50 };
 
       const constats: MusalaConstat[] = constatSnaps
         .filter((s) => s.exists())
@@ -722,7 +740,13 @@ export function useMusalaOrders(enabled = true) {
         reason: params.reason,
         settings: freshSettings,
         allowDerogation: Boolean(params.allowDerogation),
-        canUseDerogation: isAdmin || userProfile?.role === 'project_manager' || hasPermission('projects.create'),
+        canUseDerogation: canDerogateD2,
+        actorAuthority: {
+          isPrimaryOwner,
+          isDg: isDG,
+          userRole: userProfile?.role,
+          sessionStatus,
+        },
         constatRecords: constats,
         nowIso,
       });
@@ -754,6 +778,7 @@ export function useMusalaOrders(enabled = true) {
         orderCode: freshOrder.orderCode,
         orderOwnerUid: freshOrder.ownerUid,
         derogationUsed: built.derogationUsed,
+        derogationTrace: built.derogationTrace,
       };
     });
 
@@ -761,9 +786,21 @@ export function useMusalaOrders(enabled = true) {
       action: result.derogationUsed ? 'order.convert_to_project_derogation' : 'order.convert_to_project',
       resourceType: 'musala_orders',
       resourceId: params.orderId,
-      details: `Commande ${result.orderCode} convertie atomiquement en projet ${result.projectCode}${result.derogationUsed ? ' (avec dérogation motivée)' : ''}`,
-      afterSummary: `projectId=${result.projectId}, projectCode=${result.projectCode}`,
-      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+      details: result.derogationTrace
+        ? `Commande ${result.orderCode} convertie atomiquement en projet ${result.projectCode} AVEC DÉROGATION D2 (${result.derogationTrace.reason} | Seuil: ${result.derogationTrace.requiredDepositPercent}% / ${result.derogationTrace.requiredDepositAmount} ${result.derogationTrace.currency} | Encaissé: ${result.derogationTrace.recordedPaymentTotal} ${result.derogationTrace.currency})`
+        : `Commande ${result.orderCode} convertie atomiquement en projet ${result.projectCode}`,
+      afterSummary: result.derogationTrace
+        ? `projectId=${result.projectId}, projectCode=${result.projectCode}, threshold=${result.derogationTrace.requiredDepositPercent}%/${result.derogationTrace.requiredDepositAmount}, paid=${result.derogationTrace.recordedPaymentTotal}`
+        : `projectId=${result.projectId}, projectCode=${result.projectCode}`,
+      actorRole: isPrimaryOwner
+        ? 'owner'
+        : isDG
+          ? 'dg'
+          : userProfile?.role === 'project_manager'
+            ? 'project_manager'
+            : isAdmin
+              ? 'admin'
+              : 'project_manager',
     });
 
     if (result.orderOwnerUid && result.orderOwnerUid !== actorUid) {

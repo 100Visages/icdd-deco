@@ -139,7 +139,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
           <p className="text-[11px] text-slate-400">Par défaut selon le cahier des charges v1.0 : Mardi, Jeudi, Samedi.</p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs text-slate-300 mb-1">Validité par défaut des jetons portail client (jours)</label>
             <input
@@ -161,6 +161,24 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
               <option value="manual_pm_only">Conversion manuelle par PM / Admin uniquement</option>
               <option value="deposit_required_manual">Acompte requis + conversion manuelle</option>
             </select>
+          </div>
+          <div>
+            <label className="block text-xs text-slate-300 mb-1">Seuil minimal d’acompte requis (%) — D2</label>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={5}
+              disabled={!isPrimaryOwner}
+              value={form.defaultDepositPercent ?? 50}
+              onChange={(e) => {
+                const raw = Number(e.target.value);
+                const clamped = Number.isFinite(raw) ? Math.min(100, Math.max(0, Math.round(raw))) : 50;
+                setForm({ ...form, defaultDepositPercent: clamped });
+              }}
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-sm text-white disabled:opacity-50"
+            />
+            <p className="text-[10px] text-slate-400 mt-1">Seuil initial ICDD : 50 % du devis accepté.</p>
           </div>
         </div>
 

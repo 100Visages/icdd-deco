@@ -72,7 +72,7 @@ interface ProjectManagerWorkspaceProps {
 }
 
 export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = ({ onNotify }) => {
-  const { user, userProfile, isAdmin } = useAuth();
+  const { user, userProfile, isAdmin, canDerogateD2 } = useAuth();
   const { orders, convertOrderToProjectAtomic } = useMusalaOrders(true);
   const { projects, saveProject, deleteProject } = useMusalaProjects(true);
   const { workers, saveWorkerWithTeamSync, deleteWorker } = useMusalaWorkers(true);
@@ -543,7 +543,12 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                             Devis {readiness.quoteAccepted ? '✓' : '—'}
                           </StatusBadge>
                           <StatusBadge tone={readiness.depositPaid ? 'success' : 'warning'}>
-                            Acompte {readiness.depositPaid ? '✓' : 'En attente'}
+                            Acompte{' '}
+                            {readiness.depositPaid
+                              ? `✓ (${readiness.requiredDepositPercent}%)`
+                              : readiness.referenceAmount > 0
+                                ? `${readiness.recordedPaymentTotal}/${readiness.requiredDepositAmount} (${readiness.requiredDepositPercent}%)`
+                                : 'En attente'}
                           </StatusBadge>
                           <button
                             type="button"
@@ -571,19 +576,25 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                             <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                             {readiness.blockingReasons[0]}
                           </span>
-                          <label className="flex items-center gap-1.5 cursor-pointer text-amber-100 font-semibold">
-                            <input
-                              type="checkbox"
-                              checked={allowDerog}
-                              onChange={(e) =>
-                                setDerogationOrders((prev) => ({
-                                  ...prev,
-                                  [ord.id]: e.target.checked,
-                                }))
-                              }
-                            />
-                            Autoriser une dérogation tracée (motif ≥ 10 car. requis)
-                          </label>
+                          {canDerogateD2 ? (
+                            <label className="flex items-center gap-1.5 cursor-pointer text-amber-100 font-semibold">
+                              <input
+                                type="checkbox"
+                                checked={allowDerog}
+                                onChange={(e) =>
+                                  setDerogationOrders((prev) => ({
+                                    ...prev,
+                                    [ord.id]: e.target.checked,
+                                  }))
+                                }
+                              />
+                              Autoriser une dérogation D2 tracée (motif ≥ 10 car. requis)
+                            </label>
+                          ) : (
+                            <span className="text-rose-300 font-semibold">
+                              Dérogation D2 réservée exclusivement au DG, Propriétaire ou Project Manager.
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1334,65 +1345,152 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         />
       )}
 
-      {previewOrder && (
-        <ModalShell
-          title={`Détail pré-conversion — ${previewOrder.orderCode}`}
-          subtitle={`${previewOrder.clientName} · ${previewOrder.siteLocation}`}
-          onClose={() => setPreviewOrder(null)}
-          maxWidth="xl"
-        >
-          <div className="space-y-3 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
-                <div className="text-[10px] text-slate-400 uppercase">Prestation & Catégorie</div>
-                <div className="font-bold text-white mt-0.5">
-                  {previewOrder.serviceType} ({previewOrder.category})
+      {previewOrder && (() => {
+        const previewReadiness = evaluateOrderConversionReadiness(previewOrder, settings, constats);
+        const previewNeedsDerog = !previewReadiness.eligibleWithoutDerogation;
+        const previewAllowDerog = Boolean(derogationOrders[previewOrder.id]);
+        const currency = previewOrder.currency || 'USD';
+        return (
+          <ModalShell
+            title={`Détail pré-conversion — ${previewOrder.orderCode}`}
+            subtitle={`${previewOrder.clientName} · ${previewOrder.siteLocation}`}
+            onClose={() => setPreviewOrder(null)}
+            maxWidth="xl"
+          >
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
+                  <div className="text-[10px] text-slate-400 uppercase">Prestation & Catégorie</div>
+                  <div className="font-bold text-white mt-0.5">
+                    {previewOrder.serviceType} ({previewOrder.category})
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
+                  <div className="text-[10px] text-slate-400 uppercase">Statut & Référence devis</div>
+                  <div className="font-bold text-sky-300 mt-0.5">
+                    {ORDER_STATUS_LABELS[previewOrder.status]}{' '}
+                    {previewOrder.quoteReference ? `· ${previewOrder.quoteReference}` : ''}
+                  </div>
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
-                <div className="text-[10px] text-slate-400 uppercase">Statut & Référence devis</div>
-                <div className="font-bold text-sky-300 mt-0.5">
-                  {ORDER_STATUS_LABELS[previewOrder.status]} {previewOrder.quoteReference ? `· ${previewOrder.quoteReference}` : ''}
+
+              <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-amber-300 uppercase font-bold">
+                    Synthèse financière & prérequis D2 (lecture seule PM)
+                  </span>
+                  <StatusBadge tone={previewReadiness.depositPaid ? 'success' : 'warning'}>
+                    Seuil {previewReadiness.requiredDepositPercent}% :{' '}
+                    {previewReadiness.depositPaid ? 'Atteint' : 'Insuffisant'}
+                  </StatusBadge>
                 </div>
-              </div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
-              <div className="text-[10px] text-slate-400 uppercase mb-1">Description technique</div>
-              <p className="text-slate-200 leading-relaxed">{previewOrder.description || '—'}</p>
-            </div>
-            {constats.filter((c) => c.orderId === previewOrder.id).length > 0 && (
-              <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10 space-y-1.5">
-                <div className="text-[10px] text-sky-300 uppercase font-bold">Constats terrain liés</div>
-                {constats
-                  .filter((c) => c.orderId === previewOrder.id)
-                  .map((c) => (
-                    <div key={c.id} className="text-slate-300">
-                      <span className="font-mono text-sky-300">{c.constatCode}</span> · {c.dayLabel} {c.proposedDate} ·{' '}
-                      <strong>{c.status}</strong> {c.measurements ? `— Mesures : ${c.measurements}` : ''}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  <div className="p-2 rounded-lg bg-slate-900/80 border border-white/10">
+                    <div className="text-slate-400">Estimatif</div>
+                    <div className="font-bold text-white">
+                      {previewOrder.estimatedAmount ?? 0} {currency}
                     </div>
-                  ))}
+                  </div>
+                  <div className="p-2 rounded-lg bg-slate-900/80 border border-white/10">
+                    <div className="text-slate-400">Devis accepté</div>
+                    <div className="font-bold text-white">
+                      {previewOrder.acceptedAmount ?? 0} {currency}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-slate-900/80 border border-white/10">
+                    <div className="text-slate-400">Acompte requis</div>
+                    <div className="font-bold text-amber-300">
+                      {previewReadiness.requiredDepositAmount} {currency}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-slate-900/80 border border-white/10">
+                    <div className="text-slate-400">Total encaissé</div>
+                    <div className="font-bold text-emerald-300">
+                      {previewReadiness.recordedPaymentTotal} {currency}
+                    </div>
+                  </div>
+                </div>
+                {Array.isArray(previewOrder.paymentHistory) && previewOrder.paymentHistory.length > 0 && (
+                  <div className="space-y-1 pt-1 border-t border-white/10 text-[11px] text-slate-300">
+                    <div className="text-[10px] text-slate-400 uppercase font-semibold">
+                      Paiements enregistrés ({previewOrder.paymentHistory.length})
+                    </div>
+                    {previewOrder.paymentHistory.map((p) => (
+                      <div key={p.id} className="flex flex-wrap justify-between gap-2">
+                        <span>
+                          {p.date} · {p.method}
+                          {p.reference ? ` (${p.reference})` : ''}
+                        </span>
+                        <span className="font-bold text-emerald-300">
+                          {p.amount} {p.currency || currency}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {previewNeedsDerog && (
+                  <div className="pt-1 border-t border-white/10 space-y-1 text-[11px] text-amber-200">
+                    {previewReadiness.blockingReasons.map((reason, idx) => (
+                      <div key={idx} className="flex items-center gap-1.5">
+                        <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>{reason}</span>
+                      </div>
+                    ))}
+                    <label className="flex items-center gap-1.5 cursor-pointer text-amber-100 font-semibold pt-1">
+                      <input
+                        type="checkbox"
+                        checked={previewAllowDerog}
+                        onChange={(e) =>
+                          setDerogationOrders((prev) => ({
+                            ...prev,
+                            [previewOrder.id]: e.target.checked,
+                          }))
+                        }
+                      />
+                      Autoriser une dérogation tracée (motif ≥ 10 car. requis)
+                    </label>
+                  </div>
+                )}
               </div>
-            )}
-            <div className="pt-2 border-t border-white/10 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPreviewOrder(null)}
-                className="px-4 py-2 rounded-xl bg-white/5 text-slate-300 font-semibold cursor-pointer"
-              >
-                Fermer
-              </button>
-              <button
-                type="button"
-                onClick={() => handleConvertOrder(previewOrder)}
-                disabled={convertingOrderId === previewOrder.id}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
-              >
-                Convertir en projet
-              </button>
+
+              <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
+                <div className="text-[10px] text-slate-400 uppercase mb-1">Description technique</div>
+                <p className="text-slate-200 leading-relaxed">{previewOrder.description || '—'}</p>
+              </div>
+              {constats.filter((c) => c.orderId === previewOrder.id).length > 0 && (
+                <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10 space-y-1.5">
+                  <div className="text-[10px] text-sky-300 uppercase font-bold">Constats terrain liés</div>
+                  {constats
+                    .filter((c) => c.orderId === previewOrder.id)
+                    .map((c) => (
+                      <div key={c.id} className="text-slate-300">
+                        <span className="font-mono text-sky-300">{c.constatCode}</span> · {c.dayLabel} {c.proposedDate} ·{' '}
+                        <strong>{c.status}</strong> {c.measurements ? `— Mesures : ${c.measurements}` : ''}
+                      </div>
+                    ))}
+                </div>
+              )}
+              <div className="pt-2 border-t border-white/10 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewOrder(null)}
+                  className="px-4 py-2 rounded-xl bg-white/5 text-slate-300 font-semibold cursor-pointer"
+                >
+                  Fermer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConvertOrder(previewOrder)}
+                  disabled={convertingOrderId === previewOrder.id || (previewNeedsDerog && !previewAllowDerog)}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-bold cursor-pointer"
+                >
+                  Convertir en projet
+                </button>
+              </div>
             </div>
-          </div>
-        </ModalShell>
-      )}
+          </ModalShell>
+        );
+      })()}
 
       <ConfirmModal
         isOpen={Boolean(confirmDelete)}

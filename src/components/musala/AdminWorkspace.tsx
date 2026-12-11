@@ -372,6 +372,9 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                             <option value="team_lead">Chef d’équipe (Team Lead)</option>
                             <option value="customer_manager">Responsable Client</option>
                             <option value="project_manager">Project Manager</option>
+                            {(isPrimaryOwner || u.role === 'dg') && (
+                              <option value="dg">Directeur Général (DG)</option>
+                            )}
                             {isProtectedAdmin && <option value="admin">Administrateur (/admins)</option>}
                           </select>
                         </td>

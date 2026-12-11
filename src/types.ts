@@ -253,7 +253,7 @@ export interface FilterState {
   searchQuery: string;
 }
 
-export type UserRole = 'admin' | 'project_manager' | 'customer_manager' | 'team_lead' | 'worker' | 'client';
+export type UserRole = 'admin' | 'dg' | 'project_manager' | 'customer_manager' | 'team_lead' | 'worker' | 'client';
 
 export type UserProfileStatus = 'active' | 'inactive' | 'suspended';
 

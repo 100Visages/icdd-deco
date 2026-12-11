@@ -18,7 +18,9 @@ import {
   buildAtomicOrderToProjectConversion,
   buildConstatProposalPayload,
   buildConstatTechnicianAssignmentPatch,
+  canAuthorizeD2Derogation,
   computeMissionReassignment,
+  computeOrderPaymentSummary,
   computeTeamMembersBidirectionalSync,
   computeWorkerPermanentTeamSync,
   defaultProjectStages,
@@ -269,6 +271,7 @@ async function main() {
     const unpaidOrder = makeOrder({
       depositPaid: false,
       depositAmount: 0,
+      paymentHistory: [],
       status: 'quote_accepted',
     });
 
@@ -293,7 +296,7 @@ async function main() {
           canUseDerogation: true,
           nowIso: '2026-12-09T10:00:00Z',
         }),
-      /acompte/
+      /acompte/i
     );
 
     // Derogation with too short reason is rejected
@@ -515,6 +518,224 @@ async function main() {
     assert.equal(assign2.assignedWorkerUid, 'uid_tech_2');
     assert.equal(assign2.assignmentHistory?.length, 2);
     assert.equal(assign2.assignmentHistory?.[1].reason, 'Indisponibilité Tech Un');
+  });
+
+  await test('7. Decision D2: Enforces configurable 50% initial deposit threshold, paymentHistory sum, constat validation, and quote acceptance', () => {
+    // makeOrder() has acceptedAmount: 11500, paymentHistory: [{ amount: 4600 }] (40%)
+    const partialOrder = makeOrder();
+    const summaryDefault = computeOrderPaymentSummary(partialOrder, 50);
+    assert.equal(summaryDefault.requiredDepositPercent, 50);
+    assert.equal(summaryDefault.requiredDepositAmount, 5750);
+    assert.equal(summaryDefault.recordedPaymentTotal, 4600);
+    assert.equal(summaryDefault.depositThresholdMet, false);
+
+    // Under default 50% rule, 4600/11500 (40%) is blocked without derogation
+    const r50 = evaluateOrderConversionReadiness(partialOrder, {
+      orderToProjectRule: 'deposit_required_manual',
+      defaultDepositPercent: 50,
+    });
+    assert.equal(r50.depositPaid, false);
+    assert.equal(r50.eligibleWithoutDerogation, false);
+    assert.match(r50.blockingReasons[0], /4600 \/ 5750/);
+
+    // When Admin configures threshold to 40%, 4600/11500 satisfies D2
+    const r40 = evaluateOrderConversionReadiness(partialOrder, {
+      orderToProjectRule: 'deposit_required_manual',
+      defaultDepositPercent: 40,
+    });
+    assert.equal(r40.depositPaid, true);
+    assert.equal(r40.eligibleWithoutDerogation, true);
+
+    // Multi-installment paymentHistory reaching 5750 (50%) passes under default 50%
+    const paidOrder = makeOrder({
+      depositAmount: 5750,
+      paymentHistory: [
+        { id: 'pay_1', date: '2026-11-12', amount: 4600, currency: 'USD', method: 'cash' },
+        { id: 'pay_2', date: '2026-11-15', amount: 1150, currency: 'USD', method: 'mobile_money' },
+      ],
+    });
+    const rPaid = evaluateOrderConversionReadiness(paidOrder, {
+      orderToProjectRule: 'deposit_required_manual',
+      defaultDepositPercent: 50,
+    });
+    assert.equal(rPaid.depositPaid, true);
+    assert.equal(rPaid.eligibleWithoutDerogation, true);
+
+    // Pending (completed, not yet validated) constat in musala_constats blocks under strict rule
+    const unvalidatedConstat: MusalaConstat = {
+      id: 'cst_pending_val',
+      constatCode: 'ICDD-V-2026-002',
+      orderId: paidOrder.id,
+      orderCode: paidOrder.orderCode,
+      siteLocation: paidOrder.siteLocation,
+      serviceType: paidOrder.serviceType,
+      technicalBrief: 'Visite salon',
+      proposedDate: '2026-12-08',
+      dayLabel: 'Mardi',
+      timeSlot: '10:00',
+      proposedByUid: 'uid_cm_1',
+      proposedByName: 'CM',
+      status: 'completed',
+      assignmentHistory: [],
+    };
+    const rUnvalConstat = evaluateOrderConversionReadiness(
+      makeOrder({ ...paidOrder, constatValidated: false }),
+      { orderToProjectRule: 'deposit_required_manual', defaultDepositPercent: 50 },
+      [unvalidatedConstat]
+    );
+    assert.equal(rUnvalConstat.constatCompleted, false);
+    assert.equal(rUnvalConstat.eligibleWithoutDerogation, false);
+
+    // Validated constat + unaccepted quote still blocks
+    const unacceptedQuoteOrder = makeOrder({
+      ...paidOrder,
+      status: 'constat_completed',
+      quoteAccepted: false,
+      acceptedAmount: 0,
+    });
+    const rNoQuote = evaluateOrderConversionReadiness(
+      unacceptedQuoteOrder,
+      { orderToProjectRule: 'deposit_required_manual', defaultDepositPercent: 50 },
+      [{ ...unvalidatedConstat, status: 'validated' }]
+    );
+    assert.equal(rNoQuote.constatCompleted, true);
+    assert.equal(rNoQuote.quoteAccepted, false);
+    assert.equal(rNoQuote.eligibleWithoutDerogation, false);
+
+    // Conversion without derogation succeeds once 50% + constat + quote met & preserves commercial trace
+    const builtOk = buildAtomicOrderToProjectConversion({
+      order: paidOrder,
+      projectId: 'proj_paid_50',
+      projectCode: 'ICDD-P-2026-050',
+      actorUid: 'pm_1',
+      actorName: 'PM 1',
+      reason: 'D2 complet : constat validé, devis signé et 50% encaissés',
+      settings: { orderToProjectRule: 'deposit_required_manual', defaultDepositPercent: 50 },
+      constatRecords: [{ ...unvalidatedConstat, status: 'validated' }],
+      nowIso: '2026-12-10T10:00:00Z',
+    });
+    assert.equal(builtOk.derogationUsed, false);
+    assert.equal(builtOk.projectPayload.sourceOrderId, 'ord_100');
+    assert.equal(builtOk.projectPayload.sourceOrderCode, 'ICDD-C-2026-100');
+    assert.equal(builtOk.projectPayload.quoteReference, 'DEV-2026-099');
+    assert.equal(builtOk.orderPatch.exchangeHistory.length, 2);
+  });
+
+  await test('8. Master 8.2 Decision D2: Strict authority separation (OWNER, DG, PM allowed; technical Admin, CM, Team Lead, Worker denied) & complete trace', () => {
+    // Pure authority checks across every role category
+    assert.equal(canAuthorizeD2Derogation({ isPrimaryOwner: true }), true);
+    assert.equal(canAuthorizeD2Derogation({ isDg: true, sessionStatus: 'active' }), true);
+    assert.equal(canAuthorizeD2Derogation({ userRole: 'dg', sessionStatus: 'active' }), true);
+    assert.equal(canAuthorizeD2Derogation({ userRole: 'project_manager', sessionStatus: 'active' }), true);
+
+    // Technical admin, CM, Team Lead, Worker, Client, and suspended sessions MUST be denied
+    assert.equal(
+      canAuthorizeD2Derogation({ isPrimaryOwner: false, isDg: false, userRole: 'admin', sessionStatus: 'active' }),
+      false
+    );
+    assert.equal(
+      canAuthorizeD2Derogation({ isPrimaryOwner: false, isDg: false, userRole: null, sessionStatus: 'active' }),
+      false
+    );
+    assert.equal(
+      canAuthorizeD2Derogation({ userRole: 'customer_manager', sessionStatus: 'active' }),
+      false
+    );
+    assert.equal(
+      canAuthorizeD2Derogation({ userRole: 'team_lead', sessionStatus: 'active' }),
+      false
+    );
+    assert.equal(
+      canAuthorizeD2Derogation({ userRole: 'worker', sessionStatus: 'active' }),
+      false
+    );
+    assert.equal(
+      canAuthorizeD2Derogation({ userRole: 'client', sessionStatus: 'active' }),
+      false
+    );
+    assert.equal(
+      canAuthorizeD2Derogation({ isDg: true, userRole: 'dg', sessionStatus: 'suspended' }),
+      false
+    );
+    assert.equal(
+      canAuthorizeD2Derogation({ userRole: 'project_manager', sessionStatus: 'inactive' }),
+      false
+    );
+
+    const underThresholdOrder = makeOrder({
+      acceptedAmount: 10000,
+      depositAmount: 2000,
+      depositPaid: false,
+      paymentHistory: [{ id: 'p_1', date: '2026-12-01', amount: 2000, currency: 'USD', method: 'cash' }],
+    });
+
+    // Authorized roles (OWNER, DG, PM) succeed and record threshold + actual recorded payment + reason + author + date
+    for (const [label, auth] of [
+      ['OWNER', { isPrimaryOwner: true }],
+      ['DG', { isDg: true, userRole: 'dg', sessionStatus: 'active' }],
+      ['PM', { userRole: 'project_manager', sessionStatus: 'active' }],
+    ] as const) {
+      const built = buildAtomicOrderToProjectConversion({
+        order: underThresholdOrder,
+        projectId: `proj_${label.toLowerCase()}`,
+        projectCode: `ICDD-P-2026-${label}`,
+        actorUid: `uid_${label.toLowerCase()}`,
+        actorName: `Acteur ${label}`,
+        reason: `Dérogation exceptionnelle validée par ${label} pour client institutionnel`,
+        settings: { orderToProjectRule: 'deposit_required_manual', defaultDepositPercent: 50 },
+        allowDerogation: true,
+        actorAuthority: auth,
+        nowIso: '2026-12-10T12:00:00.000Z',
+      });
+
+      assert.equal(built.derogationUsed, true);
+      assert.equal(built.orderPatch.conversionDerogation, true);
+      assert.equal(built.orderPatch.convertedByUid, `uid_${label.toLowerCase()}`);
+      assert.equal(built.orderPatch.convertedByName, `Acteur ${label}`);
+      assert.equal(built.orderPatch.convertedAt, '2026-12-10T12:00:00.000Z');
+      assert.equal(built.orderPatch.conversionRequiredDepositPercent, 50);
+      assert.equal(built.orderPatch.conversionRequiredDepositAmount, 5000);
+      assert.equal(built.orderPatch.conversionRecordedPaymentTotal, 2000);
+      assert.ok(built.derogationTrace);
+      assert.equal(built.derogationTrace.requiredDepositPercent, 50);
+      assert.equal(built.derogationTrace.requiredDepositAmount, 5000);
+      assert.equal(built.derogationTrace.recordedPaymentTotal, 2000);
+      assert.match(
+        built.orderPatch.exchangeHistory[built.orderPatch.exchangeHistory.length - 1].note,
+        /Seuil: 50% \/ 5000 USD \| Encaissé: 2000 USD/
+      );
+
+      // Financial amounts must NEVER leak onto worker-visible musala_projects
+      const rawProj = built.projectPayload as unknown as Record<string, unknown>;
+      assert.equal('conversionRequiredDepositAmount' in rawProj, false);
+      assert.equal('conversionRecordedPaymentTotal' in rawProj, false);
+      assert.equal('depositAmount' in rawProj, false);
+    }
+
+    // Unauthorized roles (Secondary technical Admin, CM, Team Lead, Worker) MUST throw when attempting D2 derogation
+    for (const [label, auth] of [
+      ['Technical Admin', { isPrimaryOwner: false, isDg: false, userRole: 'admin', sessionStatus: 'active' }],
+      ['Customer Manager', { isPrimaryOwner: false, isDg: false, userRole: 'customer_manager', sessionStatus: 'active' }],
+      ['Team Lead', { isPrimaryOwner: false, isDg: false, userRole: 'team_lead', sessionStatus: 'active' }],
+      ['Worker', { isPrimaryOwner: false, isDg: false, userRole: 'worker', sessionStatus: 'active' }],
+    ] as const) {
+      assert.throws(
+        () =>
+          buildAtomicOrderToProjectConversion({
+            order: underThresholdOrder,
+            projectId: `proj_denied_${label}`,
+            projectCode: 'ICDD-P-2026-DENY',
+            actorUid: 'uid_denied',
+            actorName: label,
+            reason: 'Tentative de dérogation financière non autorisée',
+            settings: { orderToProjectRule: 'deposit_required_manual', defaultDepositPercent: 50 },
+            allowDerogation: true,
+            actorAuthority: auth,
+            nowIso: '2026-12-10T12:00:00.000Z',
+          }),
+        /DG, le Propriétaire principal ou le Project Manager/
+      );
+    }
   });
 
   console.log(`\n=== SUMMARY: ${passed} passed, ${failed} failed ===`);

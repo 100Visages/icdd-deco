@@ -307,10 +307,82 @@ export function computeTeamMembersBidirectionalSync(params: {
 // P0-2: ATOMIC ORDER -> PROJECT CONVERSION (RULES, DEROGATION, ZERO PII LEAK)
 // ============================================================================
 
+export interface OrderPaymentSummary {
+  requiredDepositPercent: number;
+  referenceAmount: number;
+  requiredDepositAmount: number;
+  recordedPaymentTotal: number;
+  depositThresholdMet: boolean;
+  currency: string;
+}
+
+export function computeOrderPaymentSummary(
+  order: MusalaOrder,
+  defaultDepositPercent = 50
+): OrderPaymentSummary {
+  const rawPct =
+    typeof order.depositRequiredPercent === 'number' && Number.isFinite(order.depositRequiredPercent)
+      ? order.depositRequiredPercent
+      : typeof defaultDepositPercent === 'number' && Number.isFinite(defaultDepositPercent)
+        ? defaultDepositPercent
+        : 50;
+  const requiredDepositPercent = Math.min(100, Math.max(0, Math.round(rawPct)));
+
+  const referenceAmount =
+    typeof order.acceptedAmount === 'number' &&
+    Number.isFinite(order.acceptedAmount) &&
+    order.acceptedAmount > 0
+      ? order.acceptedAmount
+      : typeof order.estimatedAmount === 'number' &&
+          Number.isFinite(order.estimatedAmount) &&
+          order.estimatedAmount > 0
+        ? order.estimatedAmount
+        : 0;
+
+  const requiredDepositAmount = Math.round((referenceAmount * requiredDepositPercent) / 100);
+
+  const historyTotal =
+    Array.isArray(order.paymentHistory) && order.paymentHistory.length > 0
+      ? order.paymentHistory.reduce((sum, entry) => {
+          const amt = Number(entry?.amount);
+          return Number.isFinite(amt) && amt > 0 ? sum + amt : sum;
+        }, 0)
+      : 0;
+
+  const recordedPaymentTotal =
+    Array.isArray(order.paymentHistory) && order.paymentHistory.length > 0
+      ? historyTotal
+      : typeof order.depositAmount === 'number' &&
+          Number.isFinite(order.depositAmount) &&
+          order.depositAmount > 0
+        ? order.depositAmount
+        : 0;
+
+  const depositThresholdMet =
+    requiredDepositPercent === 0
+      ? true
+      : referenceAmount > 0
+        ? recordedPaymentTotal >= requiredDepositAmount && recordedPaymentTotal > 0
+        : Boolean(order.depositPaid) && recordedPaymentTotal > 0;
+
+  return {
+    requiredDepositPercent,
+    referenceAmount,
+    requiredDepositAmount,
+    recordedPaymentTotal,
+    depositThresholdMet,
+    currency: order.currency || 'USD',
+  };
+}
+
 export interface OrderConversionReadiness {
   constatCompleted: boolean;
   quoteAccepted: boolean;
   depositPaid: boolean;
+  requiredDepositPercent: number;
+  requiredDepositAmount: number;
+  recordedPaymentTotal: number;
+  referenceAmount: number;
   ruleApplied: MusalaSettings['orderToProjectRule'];
   eligibleWithoutDerogation: boolean;
   blockingReasons: string[];
@@ -318,7 +390,7 @@ export interface OrderConversionReadiness {
 
 export function evaluateOrderConversionReadiness(
   order: MusalaOrder,
-  settings: Pick<MusalaSettings, 'orderToProjectRule'>,
+  settings: Pick<MusalaSettings, 'orderToProjectRule' | 'defaultDepositPercent'>,
   constatRecords: MusalaConstat[] = []
 ): OrderConversionReadiness {
   const blockingReasons: string[] = [];
@@ -332,8 +404,10 @@ export function evaluateOrderConversionReadiness(
     blockingReasons.push('Une commande annulée ou archivée ne peut pas être convertie en projet.');
   }
 
-  const hasCompletedConstatDoc = constatRecords.some(
-    (c) => c.orderId === order.id && (c.status === 'completed' || c.status === 'validated')
+  const matchingConstats = constatRecords.filter((c) => c.orderId === order.id);
+  const hasValidatedConstatDoc = matchingConstats.some((c) => c.status === 'validated');
+  const hasPendingUnvalidatedConstatDoc = matchingConstats.some(
+    (c) => c.status !== 'validated' && c.status !== 'cancelled'
   );
   const hasCompletedLegacyConstat = (order.constatAppointments || []).some(
     (c) => c.status === 'completed'
@@ -350,7 +424,9 @@ export function evaluateOrderConversionReadiness(
   ]).has(order.status);
 
   const constatCompleted = Boolean(
-    order.constatValidated || hasCompletedConstatDoc || hasCompletedLegacyConstat || statusPastConstat
+    order.constatValidated ||
+      hasValidatedConstatDoc ||
+      (!hasPendingUnvalidatedConstatDoc && (hasCompletedLegacyConstat || statusPastConstat))
   );
 
   const quoteAccepted = Boolean(
@@ -361,23 +437,80 @@ export function evaluateOrderConversionReadiness(
       (typeof order.acceptedAmount === 'number' && order.acceptedAmount > 0)
   );
 
-  const depositPaid = Boolean(order.depositPaid);
+  const paymentSummary = computeOrderPaymentSummary(order, settings.defaultDepositPercent ?? 50);
+  const depositPaid = paymentSummary.depositThresholdMet;
   const ruleApplied = settings.orderToProjectRule || 'manual_pm_only';
 
-  if (ruleApplied === 'deposit_required_manual' && !depositPaid) {
-    blockingReasons.push(
-      'La règle active exige un acompte confirmé (ou une dérogation explicite motivée).'
-    );
+  if (ruleApplied === 'deposit_required_manual') {
+    if (!constatCompleted) {
+      blockingReasons.push(
+        'Constat terrain non validé (ou dérogation explicite motivée requise).'
+      );
+    }
+    if (!quoteAccepted) {
+      blockingReasons.push(
+        'Devis non accepté par le client (ou dérogation explicite motivée requise).'
+      );
+    }
+    if (!depositPaid) {
+      if (
+        paymentSummary.referenceAmount > 0 &&
+        paymentSummary.recordedPaymentTotal < paymentSummary.requiredDepositAmount
+      ) {
+        blockingReasons.push(
+          `Acompte insuffisant : ${paymentSummary.recordedPaymentTotal} / ${paymentSummary.requiredDepositAmount} ${paymentSummary.currency} (${paymentSummary.requiredDepositPercent}% requis, ou dérogation explicite motivée).`
+        );
+      } else {
+        blockingReasons.push(
+          'Aucun paiement d’acompte enregistré (ou dérogation explicite motivée requise).'
+        );
+      }
+    }
   }
 
   return {
     constatCompleted,
     quoteAccepted,
     depositPaid,
+    requiredDepositPercent: paymentSummary.requiredDepositPercent,
+    requiredDepositAmount: paymentSummary.requiredDepositAmount,
+    recordedPaymentTotal: paymentSummary.recordedPaymentTotal,
+    referenceAmount: paymentSummary.referenceAmount,
     ruleApplied,
     eligibleWithoutDerogation: blockingReasons.length === 0,
     blockingReasons,
   };
+}
+
+export interface D2DerogationAuthorityInput {
+  isPrimaryOwner?: boolean;
+  isDg?: boolean;
+  userRole?: string | null;
+  sessionStatus?: string | null;
+}
+
+/**
+ * Official Decision D2 financial derogation authority:
+ * Strictly restricted to OWNER, DG, and PM (active session).
+ * Technical secondary admins without OWNER/DG/PM role, CM, Team Lead, Worker,
+ * and granular `projects.create` overrides are NEVER authorized.
+ */
+export function canAuthorizeD2Derogation(params: D2DerogationAuthorityInput): boolean {
+  if (params.isPrimaryOwner) return true;
+  if (params.sessionStatus && params.sessionStatus !== 'active') return false;
+  if (params.isDg) return true;
+  return params.userRole === 'dg' || params.userRole === 'project_manager';
+}
+
+export interface D2DerogationTrace {
+  reason: string;
+  authorUid: string;
+  authorName: string;
+  date: string;
+  requiredDepositPercent: number;
+  requiredDepositAmount: number;
+  recordedPaymentTotal: number;
+  currency: string;
 }
 
 export interface BuiltOrderToProjectConversion {
@@ -392,10 +525,14 @@ export interface BuiltOrderToProjectConversion {
     conversionReason: string;
     conversionDerogation: boolean;
     conversionRuleApplied: MusalaSettings['orderToProjectRule'];
+    conversionRequiredDepositPercent: number;
+    conversionRequiredDepositAmount: number;
+    conversionRecordedPaymentTotal: number;
     exchangeHistory: { date: string; author: string; note: string }[];
   };
   readiness: OrderConversionReadiness;
   derogationUsed: boolean;
+  derogationTrace: D2DerogationTrace | null;
 }
 
 export function defaultProjectStages(todayIso: string): MusalaStage[] {
@@ -452,9 +589,10 @@ export function buildAtomicOrderToProjectConversion(params: {
   actorUid: string;
   actorName: string;
   reason: string;
-  settings: Pick<MusalaSettings, 'orderToProjectRule'>;
+  settings: Pick<MusalaSettings, 'orderToProjectRule' | 'defaultDepositPercent'>;
   allowDerogation?: boolean;
   canUseDerogation?: boolean;
+  actorAuthority?: D2DerogationAuthorityInput;
   constatRecords?: MusalaConstat[];
   nowIso: string;
 }): BuiltOrderToProjectConversion {
@@ -468,11 +606,15 @@ export function buildAtomicOrderToProjectConversion(params: {
     settings,
     allowDerogation = false,
     canUseDerogation = false,
+    actorAuthority,
     constatRecords = [],
     nowIso,
   } = params;
 
   const todayIso = nowIso.slice(0, 10);
+  const effectiveCanUseDerogation = actorAuthority
+    ? canAuthorizeD2Derogation(actorAuthority)
+    : canUseDerogation;
 
   if (order.status === 'project_created' || order.convertedProjectId) {
     throw new Error(
@@ -488,8 +630,13 @@ export function buildAtomicOrderToProjectConversion(params: {
 
   let derogationUsed = false;
   if (!readiness.eligibleWithoutDerogation) {
-    if (!allowDerogation || !canUseDerogation) {
+    if (!allowDerogation) {
       throw new Error(readiness.blockingReasons[0] || 'Conditions de conversion non réunies.');
+    }
+    if (!effectiveCanUseDerogation) {
+      throw new Error(
+        'Dérogation D2 refusée : seuls le DG, le Propriétaire principal ou le Project Manager peuvent autoriser une dérogation financière.'
+      );
     }
     if (trimmedReason.length < 10) {
       throw new Error(
@@ -572,11 +719,13 @@ export function buildAtomicOrderToProjectConversion(params: {
       conversionReason: finalReason,
       ruleApplied: readiness.ruleApplied,
       derogationUsed,
+      requiredDepositPercent: readiness.requiredDepositPercent,
     },
   };
 
+  const currency = order.currency || 'USD';
   const traceLabel = derogationUsed
-    ? `Conversion en projet ${projectCode} AVEC DÉROGATION (${finalReason}).`
+    ? `Conversion en projet ${projectCode} AVEC DÉROGATION D2 (${finalReason} | Seuil: ${readiness.requiredDepositPercent}% / ${readiness.requiredDepositAmount} ${currency} | Encaissé: ${readiness.recordedPaymentTotal} ${currency}).`
     : `Convertie manuellement en projet ${projectCode} (${finalReason}).`;
 
   const orderPatch = {
@@ -589,6 +738,9 @@ export function buildAtomicOrderToProjectConversion(params: {
     conversionReason: finalReason,
     conversionDerogation: derogationUsed,
     conversionRuleApplied: readiness.ruleApplied,
+    conversionRequiredDepositPercent: readiness.requiredDepositPercent,
+    conversionRequiredDepositAmount: readiness.requiredDepositAmount,
+    conversionRecordedPaymentTotal: readiness.recordedPaymentTotal,
     exchangeHistory: [
       ...(order.exchangeHistory || []),
       {
@@ -599,11 +751,25 @@ export function buildAtomicOrderToProjectConversion(params: {
     ],
   };
 
+  const derogationTrace: D2DerogationTrace | null = derogationUsed
+    ? {
+        reason: finalReason,
+        authorUid: actorUid,
+        authorName: actorName,
+        date: nowIso,
+        requiredDepositPercent: readiness.requiredDepositPercent,
+        requiredDepositAmount: readiness.requiredDepositAmount,
+        recordedPaymentTotal: readiness.recordedPaymentTotal,
+        currency,
+      }
+    : null;
+
   return {
     projectPayload,
     orderPatch,
     readiness,
     derogationUsed,
+    derogationTrace,
   };
 }
 
