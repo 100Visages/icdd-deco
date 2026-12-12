@@ -462,10 +462,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cleanPayload = omitUndefined(check.payload);
     if (Object.keys(cleanPayload).length === 0) return;
 
-    await updateDoc(doc(db, 'users', user.uid), {
-      ...cleanPayload,
-      updatedAt: serverTimestamp(),
-    });
+    try {
+      await updateDoc(doc(db, 'users', user.uid), {
+        ...cleanPayload,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+    }
   };
 
   /**
@@ -512,7 +516,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (!hasWrites) return;
-    await batch.commit();
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+    }
   };
 
   const isFavorite = (projectId: string) => favorites.includes(projectId);

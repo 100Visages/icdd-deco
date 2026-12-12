@@ -317,6 +317,45 @@
           "description": "Linked worker/staff identifier, or null when unassigned",
           "maxLength": 128
         },
+        "firstName": {
+          "type": "string",
+          "description": "User first name",
+          "maxLength": 80
+        },
+        "lastName": {
+          "type": "string",
+          "description": "User last name",
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "description": "User phone number",
+          "maxLength": 40
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Profile avatar URL or compressed data URL",
+          "maxLength": 500000
+        },
+        "photoStoragePath": {
+          "type": "string",
+          "description": "Bound Supabase Storage path (avatars/{uid}/...)",
+          "maxLength": 512
+        },
+        "bio": {
+          "type": "string",
+          "description": "User short bio",
+          "maxLength": 1000
+        },
+        "preferredContact": {
+          "type": "string",
+          "enum": ["whatsapp", "phone", "email"],
+          "description": "Preferred contact channel"
+        },
+        "emailNotifications": {
+          "type": "boolean",
+          "description": "Whether email notifications are enabled"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

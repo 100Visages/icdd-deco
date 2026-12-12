@@ -263,7 +263,11 @@ export function useMusalaUsers(enabled = true) {
     const candidateUserMap = new Map<string, { uid: string; workerId?: string | null }>();
     const candidateWorkerMap = new Map<string, Pick<MusalaWorker, 'id' | 'userId' | 'fullName' | 'status'>>();
 
-    users.forEach((u) => candidateUserMap.set(u.uid, { uid: u.uid, workerId: u.workerId }));
+    if (cleanWorkerId) {
+      users
+        .filter((u) => u.uid !== targetUid && u.workerId === cleanWorkerId)
+        .forEach((u) => candidateUserMap.set(u.uid, { uid: u.uid, workerId: u.workerId }));
+    }
 
     try {
       const staleWorkersSnap = await getDocs(
@@ -334,9 +338,14 @@ export function useMusalaUsers(enabled = true) {
           return { id: s.id, userId: d.userId, fullName: d.fullName, status: d.status };
         });
 
+      const liveOtherUserData = new Map<string, UserProfile>();
       const liveUsers = otherUserSnaps
         .filter((s) => s.exists())
-        .map((s) => ({ uid: s.id, workerId: (s.data() as UserProfile).workerId ?? null }));
+        .map((s) => {
+          const d = s.data() as UserProfile;
+          liveOtherUserData.set(s.id, { ...d, uid: s.id });
+          return { uid: s.id, workerId: d.workerId ?? null };
+        });
 
       const plan = computeUserWorkerBidirectionalLinkPlan({
         targetUser: liveTargetUser,
@@ -351,7 +360,7 @@ export function useMusalaUsers(enabled = true) {
       });
 
       tx.update(targetUserRef, {
-        displayName: updates.displayName,
+        displayName: (updates.displayName || '').slice(0, 120),
         role: updates.role,
         status: updates.status,
         workerId: plan.userWorkerId,
@@ -362,13 +371,17 @@ export function useMusalaUsers(enabled = true) {
         doc(db, 'musala_staff_directory', targetUid),
         {
           uid: targetUid,
-          displayName: (updates.displayName || 'Collaborateur ICDD').slice(0, 120),
+          displayName: (
+            updates.displayName ||
+            liveTargetUser.displayName ||
+            liveTargetUser.email ||
+            'Collaborateur ICDD'
+          ).slice(0, 120),
           role: updates.role,
           status: updates.status,
           workerId: plan.userWorkerId,
           updatedAt: serverTimestamp(),
-        },
-        { merge: true }
+        }
       );
 
       for (const oldWid of plan.workersToClearUserId) {
@@ -383,11 +396,17 @@ export function useMusalaUsers(enabled = true) {
           workerId: null,
           updatedAt: serverTimestamp(),
         });
-        tx.set(
-          doc(db, 'musala_staff_directory', otherUid),
-          { workerId: null, updatedAt: serverTimestamp() },
-          { merge: true }
-        );
+        const otherData = liveOtherUserData.get(otherUid);
+        if (otherData) {
+          tx.set(doc(db, 'musala_staff_directory', otherUid), {
+            uid: otherUid,
+            displayName: (otherData.displayName || otherData.email || 'Collaborateur ICDD').slice(0, 120),
+            role: otherData.role,
+            status: otherData.status,
+            workerId: null,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
 
       if (plan.workerToAttach) {
@@ -408,7 +427,7 @@ export function useMusalaUsers(enabled = true) {
   };
 
   const syncStaffDirectoryFromUsers = async (list: UserProfile[]) => {
-    if (!isAdmin || list.length === 0) return;
+    if ((!isAdmin && !isPrimaryOwner && !isDG) || list.length === 0) return;
     const batch = writeBatch(db);
     list.slice(0, 200).forEach((u) => {
       batch.set(
@@ -420,8 +439,7 @@ export function useMusalaUsers(enabled = true) {
           status: u.status,
           workerId: u.workerId || null,
           updatedAt: serverTimestamp(),
-        },
-        { merge: true }
+        }
       );
     });
     await batch.commit();
@@ -1649,15 +1667,27 @@ export function useMusalaWorkers(enabled = true) {
       );
     }
     const target = workers.find((w) => w.id === workerId);
+    let linkedUserSnap: Awaited<ReturnType<typeof getDoc>> | null = null;
+    if (target?.userId) {
+      try {
+        linkedUserSnap = await getDoc(doc(db, 'users', target.userId));
+      } catch {
+        linkedUserSnap = null;
+      }
+    }
     const batch = writeBatch(db);
     batch.delete(doc(db, 'musala_workers', workerId));
-    if (target?.userId) {
+    if (target?.userId && linkedUserSnap?.exists()) {
+      const linkedUser = linkedUserSnap.data() as UserProfile;
       batch.update(doc(db, 'users', target.userId), { workerId: null, updatedAt: serverTimestamp() });
-      batch.set(
-        doc(db, 'musala_staff_directory', target.userId),
-        { workerId: null, updatedAt: serverTimestamp() },
-        { merge: true }
-      );
+      batch.set(doc(db, 'musala_staff_directory', target.userId), {
+        uid: target.userId,
+        displayName: (linkedUser.displayName || linkedUser.email || 'Collaborateur ICDD').slice(0, 120),
+        role: linkedUser.role,
+        status: linkedUser.status,
+        workerId: null,
+        updatedAt: serverTimestamp(),
+      });
     }
     await batch.commit();
     await logMusalaActivity({

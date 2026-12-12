@@ -27,6 +27,7 @@ import {
 import {
   MISSION_STATUS_LABELS,
   REPORT_STATUS_LABELS,
+  ROLE_LABELS,
   TASK_STATUS_LABELS,
   WORKER_AVAILABILITY_LABELS,
   WORKER_SKILL_STATUS_LABELS,
@@ -862,7 +863,7 @@ export const EditTeamModal: React.FC<{
               <option value="">-- Sélectionner un chef d’équipe --</option>
               {leadCandidates.map((c) => (
                 <option key={c.uid} value={c.uid}>
-                  {c.displayName} ({c.role})
+                  {c.displayName} — {ROLE_LABELS[c.role] || c.role}
                 </option>
               ))}
             </select>

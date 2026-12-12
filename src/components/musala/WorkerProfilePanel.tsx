@@ -396,9 +396,14 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
           // Best-effort rollback
         }
       }
+      const rawMsg = err instanceof Error ? err.message : 'Échec du téléversement de la photo.';
+      const friendlyMsg =
+        rawMsg.includes('permission-denied') || rawMsg.includes('Missing or insufficient permissions')
+          ? 'Erreur de permission lors de l’enregistrement de la photo sur votre fiche. Vérifiez que votre compte est actif et que les règles Firestore sont à jour.'
+          : rawMsg;
       setFeedback({
         tone: 'danger',
-        text: err instanceof Error ? err.message : 'Échec du téléversement de la photo.',
+        text: friendlyMsg,
       });
     } finally {
       setUploadingPhoto(false);

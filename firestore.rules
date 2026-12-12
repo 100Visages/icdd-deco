@@ -202,6 +202,33 @@ service cloud.firestore {
       );
     }
 
+    function isValidUserProfileUpdate(inData, exData, uid) {
+      return (
+        (!('uid' in inData) || (inData.uid is string && inData.uid == uid && inData.uid.size() >= 1 && inData.uid.size() <= 128)) &&
+        (!('email' in inData) || (inData.email is string && (inData.email == '' || (inData.email.size() >= 5 && inData.email.size() <= 150)))) &&
+        (!('displayName' in inData) || (inData.displayName is string && inData.displayName.size() >= 0 && inData.displayName.size() <= 120)) &&
+        (!('role' in inData) || inData.role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager', 'dg', 'admin']) &&
+        (!('status' in inData) || inData.status in ['active', 'inactive', 'suspended']) &&
+        (!('workerId' in inData) || inData.workerId == null || (inData.workerId is string && inData.workerId.size() >= 1 && inData.workerId.size() <= 128)) &&
+        (!('firstName' in inData) || (inData.firstName is string && inData.firstName.size() <= 80)) &&
+        (!('lastName' in inData) || (inData.lastName is string && inData.lastName.size() <= 80)) &&
+        (!('phone' in inData) || (inData.phone is string && inData.phone.size() <= 40)) &&
+        (!('photoUrl' in inData) || (inData.photoUrl is string && inData.photoUrl.size() <= 500000)) &&
+        (!('photoStoragePath' in inData) || (
+          inData.photoStoragePath is string &&
+          inData.photoStoragePath.size() <= 512 &&
+          !inData.photoStoragePath.matches('.*\\.\\..*')
+        )) &&
+        (!('bio' in inData) || (inData.bio is string && inData.bio.size() <= 1000)) &&
+        (!('preferredContact' in inData) || inData.preferredContact in ['whatsapp', 'phone', 'email']) &&
+        (!('emailNotifications' in inData) || inData.emailNotifications is bool) &&
+        (!('uid' in exData) || inData.uid == exData.uid) &&
+        (!('email' in exData) || inData.email == exData.email) &&
+        (!('createdAt' in exData) || inData.createdAt == exData.createdAt) &&
+        inData.updatedAt == request.time
+      );
+    }
+
     function isValidWorkerSelfUpdate(inData, exData) {
       return (
         inData.diff(exData).affectedKeys().hasOnly([
@@ -762,8 +789,8 @@ service cloud.firestore {
     // IDENTITY, ADMINS & GRANULAR PERMISSIONS
     // =========================================================================
     match /users/{uid} {
-      allow get: if isOwner(uid) || isAdmin();
-      allow list: if isAdmin();
+      allow get: if isOwner(uid) || isAdmin() || isDgCaller();
+      allow list: if isAdmin() || isDgCaller();
       allow create: if isSignedIn()
         && uid is string && uid.size() >= 1 && uid.size() <= 128
         && isValidUserProfile(incoming(), uid)
@@ -778,7 +805,7 @@ service cloud.firestore {
             && incoming().workerId == null
           )
           || (
-            isAdmin()
+            (isAdmin() || isDgCaller())
             && (
               incoming().role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager']
               || isPrimaryOwnerUid(request.auth.uid)
@@ -787,18 +814,14 @@ service cloud.firestore {
           )
         );
       allow update: if isSignedIn()
-        && isValidUserProfile(incoming(), uid)
-        && incoming().uid == existing().uid
-        && incoming().email == existing().email
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isValidUserProfileUpdate(incoming(), existing(), uid)
         && (
           (
             isOwner(uid)
-            && existing().status == 'active'
-            && incoming().role == existing().role
-            && incoming().status == existing().status
-            && incoming().workerId == existing().workerId
+            && (!('status' in existing()) || existing().status == 'active')
+            && (!('role' in existing()) || incoming().role == existing().role)
+            && (!('status' in existing()) || incoming().status == existing().status)
+            && (!('workerId' in existing()) || incoming().workerId == existing().workerId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'firstName', 'lastName', 'phone',
               'photoUrl', 'photoStoragePath', 'bio',
@@ -809,8 +832,8 @@ service cloud.firestore {
           || (
             isOwner(uid)
             && isPrimaryOwnerUid(uid)
-            && incoming().role == 'admin'
-            && incoming().status == 'active'
+            && (!('role' in incoming()) || incoming().role in ['admin', 'client', 'dg'])
+            && (!('status' in incoming()) || incoming().status == 'active')
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'firstName', 'lastName', 'phone',
               'photoUrl', 'photoStoragePath', 'bio',
@@ -819,8 +842,9 @@ service cloud.firestore {
             && (!('photoStoragePath' in incoming()) || incoming().photoStoragePath == '' || incoming().photoStoragePath.matches('^avatars/' + uid + '/.+'))
           )
           || (
-            isAdmin()
+            (isAdmin() || isDgCaller())
             && !isActiveAdminUid(uid)
+            && (!('role' in existing()) || existing().role != 'dg' || isPrimaryOwnerUid(request.auth.uid))
             && (
               incoming().role in ['client', 'worker', 'team_lead', 'customer_manager', 'project_manager']
               || (isPrimaryOwnerUid(request.auth.uid) && incoming().role == 'dg')
@@ -911,11 +935,11 @@ service cloud.firestore {
     // =========================================================================
     match /musala_workers/{workerId} {
       allow get: if isValidId(workerId) && (
-        isBusinessGovernance() || isOperationalPM() || isOperationalCM() || isOperationalLead()
+        isAdmin() || isBusinessGovernance() || isOperationalPM() || isOperationalCM() || isOperationalLead()
         || hasGrantedPermission('workers.read')
         || (isWorker() && existing().userId == request.auth.uid)
       );
-      allow list: if isBusinessGovernance() || isOperationalPM() || isOperationalCM() || isOperationalLead()
+      allow list: if isAdmin() || isBusinessGovernance() || isOperationalPM() || isOperationalCM() || isOperationalLead()
         || hasGrantedPermission('workers.read')
         || (isWorker() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(workerId) && (

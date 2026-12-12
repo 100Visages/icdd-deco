@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   Users,
@@ -29,6 +29,7 @@ import {
   MusalaAssignment,
   MusalaOrder,
   MusalaProject,
+  MusalaStaffDirectoryEntry,
   MusalaTeam,
   MusalaTrade,
   MusalaWorker,
@@ -47,6 +48,7 @@ import {
   useMusalaTeamRequests,
   useMusalaTeams,
   useMusalaTrades,
+  useMusalaUsers,
   useMusalaWorkers,
 } from '../../utils/useMusala';
 import { useQuotes } from '../../utils/useAppData';
@@ -66,6 +68,7 @@ import {
   MISSION_STATUS_LABELS,
   ORDER_STATUS_LABELS,
   REPORT_STATUS_LABELS,
+  ROLE_LABELS,
   WORKER_AVAILABILITY_LABELS,
 } from '../../utils/musalaHelpers';
 import { ConfirmModal } from '../shared/ConfirmModal';
@@ -85,7 +88,7 @@ interface ProjectManagerWorkspaceProps {
 }
 
 export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = ({ onNotify }) => {
-  const { user, userProfile, isPrimaryOwner, isDG, canDerogateD2 } = useAuth();
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, canDerogateD2 } = useAuth();
   const { orders, convertOrderToProjectAtomic, updateOrderTermsAsPm } = useMusalaOrders(true);
   const { projects, saveProject, deleteProject, publishProjectToClientPortal } = useMusalaProjects(true);
   const { workers, saveWorkerWithTeamSync, deleteWorker } = useMusalaWorkers(true);
@@ -103,7 +106,37 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const { teamRequests, reviewTeamRequest } = useMusalaTeamRequests(true);
   const { quotes, createAdminQuote, updateQuoteFull } = useQuotes(true);
   const { directory: staffDirectory } = useMusalaStaffDirectory(true);
+  const canReadFullUsers = isAdmin || isPrimaryOwner || isDG;
+  const { users: privilegedUsers, syncStaffDirectoryFromUsers } = useMusalaUsers(canReadFullUsers);
+  const lastDirSyncRef = useRef<string>('');
   const { settings } = useMusalaSettings(true);
+
+  useEffect(() => {
+    if (!canReadFullUsers || privilegedUsers.length === 0) return;
+    const dirByUid = new Map<string, MusalaStaffDirectoryEntry>(
+      staffDirectory.map((d) => [d.uid, d])
+    );
+    const needsSync = privilegedUsers.some((u) => {
+      const entry = dirByUid.get(u.uid);
+      const expectedName = (u.displayName || u.email || 'Collaborateur ICDD').slice(0, 120);
+      return (
+        !entry ||
+        entry.role !== u.role ||
+        entry.status !== u.status ||
+        (entry.workerId || null) !== (u.workerId || null) ||
+        entry.displayName !== expectedName
+      );
+    });
+    if (!needsSync) return;
+    const signature = privilegedUsers
+      .map((u) => `${u.uid}:${u.role}:${u.status}:${u.workerId || ''}:${u.displayName || ''}`)
+      .join('|');
+    if (lastDirSyncRef.current === signature) return;
+    lastDirSyncRef.current = signature;
+    syncStaffDirectoryFromUsers(privilegedUsers).catch(() => {
+      lastDirSyncRef.current = '';
+    });
+  }, [canReadFullUsers, privilegedUsers, staffDirectory]);
 
   const isBusinessOperator =
     isPrimaryOwner ||
@@ -204,6 +237,21 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         });
       }
     }
+    if (canReadFullUsers) {
+      for (const u of privilegedUsers) {
+        if (u.status === 'active' && ['owner', 'dg', 'project_manager', 'team_lead'].includes(u.role)) {
+          map.set(u.uid, {
+            uid: u.uid,
+            displayName: u.displayName || u.email || u.uid,
+            role: u.role,
+            status: u.status,
+            workerId: u.workerId ?? null,
+          });
+        } else if (map.has(u.uid)) {
+          map.delete(u.uid);
+        }
+      }
+    }
     if (user && isBusinessOperator && !map.has(user.uid)) {
       map.set(user.uid, {
         uid: user.uid,
@@ -213,8 +261,8 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         workerId: userProfile?.workerId ?? null,
       });
     }
-    return Array.from(map.values());
-  }, [staffDirectory, user, userProfile, isBusinessOperator, isPrimaryOwner, isDG]);
+    return Array.from(map.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
+  }, [staffDirectory, canReadFullUsers, privilegedUsers, user, userProfile, isBusinessOperator, isPrimaryOwner, isDG]);
 
   const activeTemporaryTeams = useMemo(
     () => teams.filter((t) => t.type === 'temporary' && t.status === 'active'),
@@ -1394,7 +1442,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
               <option value="">-- Chef d’équipe (UID) * --</option>
               {leadCandidates.map((c) => (
                 <option key={c.uid} value={c.uid}>
-                  {c.displayName} ({c.role})
+                  {c.displayName} — {ROLE_LABELS[c.role] || c.role}
                 </option>
               ))}
             </select>

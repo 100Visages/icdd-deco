@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ShieldCheck,
   Users,
@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { PRIMARY_OWNER_UID, useAuth } from '../../context/AuthContext';
 import { UserProfile, UserProfileStatus, UserRole } from '../../types';
-import { MusalaPermission, MusalaTrade, SkillLevel } from '../../types/musala';
+import { MusalaPermission, MusalaStaffDirectoryEntry, MusalaTrade, SkillLevel } from '../../types/musala';
 import {
   useMusalaActivityLogs,
   useMusalaAssignments,
@@ -31,6 +31,7 @@ import {
   useMusalaProjects,
   useMusalaReports,
   useMusalaReviews,
+  useMusalaStaffDirectory,
   useMusalaTasks,
   useMusalaTeams,
   useMusalaTrades,
@@ -62,6 +63,35 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
     syncStaffDirectoryFromUsers,
     saveUserPermissions,
   } = useMusalaUsers(true);
+  const { directory: staffDirectory } = useMusalaStaffDirectory(true);
+  const lastDirSyncRef = useRef<string>('');
+
+  useEffect(() => {
+    if (usersLoading || users.length === 0) return;
+    const dirByUid = new Map<string, MusalaStaffDirectoryEntry>(
+      staffDirectory.map((d) => [d.uid, d])
+    );
+    const needsSync = users.some((u) => {
+      const entry = dirByUid.get(u.uid);
+      const expectedName = (u.displayName || u.email || 'Collaborateur ICDD').slice(0, 120);
+      return (
+        !entry ||
+        entry.role !== u.role ||
+        entry.status !== u.status ||
+        (entry.workerId || null) !== (u.workerId || null) ||
+        entry.displayName !== expectedName
+      );
+    });
+    if (!needsSync) return;
+    const signature = users
+      .map((u) => `${u.uid}:${u.role}:${u.status}:${u.workerId || ''}:${u.displayName || ''}`)
+      .join('|');
+    if (lastDirSyncRef.current === signature) return;
+    lastDirSyncRef.current = signature;
+    syncStaffDirectoryFromUsers(users).catch(() => {
+      lastDirSyncRef.current = '';
+    });
+  }, [users, usersLoading, staffDirectory]);
   const { orders } = useMusalaOrders(true);
   const { projects } = useMusalaProjects(true);
   const { workers, updateWorkerOfficialPosition, validateWorkerSkill } = useMusalaWorkers(true);
@@ -271,7 +301,14 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
       onNotify(`Compte ${u.email} mis à jour (${ROLE_LABELS[role]} • ${status}).`);
     } catch (err) {
       console.error(err);
-      onNotify('Erreur : impossible de modifier cet utilisateur (vérifiez firestore.rules).');
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+        onNotify(
+          'Erreur de permission Firestore lors de la modification du rôle. Vérifiez que les règles Firestore à jour sont déployées et que le compte cible n’est pas un administrateur protégé.'
+        );
+      } else {
+        onNotify(msg || 'Erreur : impossible de modifier cet utilisateur.');
+      }
     } finally {
       setSavingUid(null);
     }

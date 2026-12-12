@@ -309,9 +309,15 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
           // Best-effort rollback
         }
       }
+      const rawMsg = err instanceof Error ? err.message : 'Échec du téléversement.';
+      let friendlyMsg = rawMsg;
+      if (rawMsg.includes('permission-denied') || rawMsg.includes('Missing or insufficient permissions')) {
+        friendlyMsg =
+          'Erreur de permission lors de l’enregistrement de la photo sur votre profil. Vérifiez que votre compte est actif et que les règles Firestore sont à jour.';
+      }
       setFeedback({
         tone: 'danger',
-        text: err instanceof Error ? err.message : 'Échec du téléversement.',
+        text: friendlyMsg,
       });
     } finally {
       setUploadingPhoto(false);
