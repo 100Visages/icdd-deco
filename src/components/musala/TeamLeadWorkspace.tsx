@@ -13,17 +13,28 @@ import {
   RotateCcw,
   Send,
   Shield,
+  Star,
+  Truck,
   Upload,
+  UserPlus,
   Users,
+  Briefcase,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { uploadFileToSupabase } from '../../lib/supabase';
-import { MissionStatus, MusalaTask, TaskStatus } from '../../types/musala';
+import {
+  MissionStatus,
+  MusalaTask,
+  MusalaTeamRequestType,
+  TaskStatus,
+} from '../../types/musala';
 import {
   useMusalaAssignments,
   useMusalaProjects,
   useMusalaReports,
+  useMusalaReviews,
   useMusalaTasks,
+  useMusalaTeamRequests,
   useMusalaTeams,
   useMusalaWorkers,
 } from '../../utils/useMusala';
@@ -93,6 +104,8 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
   const { assignments, updateAssignmentStatus } = useMusalaAssignments(true);
   const { tasks, saveTaskWithValidation, updateTaskStatus } = useMusalaTasks(true);
   const { reports, verifyReport, saveReport } = useMusalaReports(true);
+  const { reviews, submitInternalReview } = useMusalaReviews(true);
+  const { teamRequests, submitTeamRequest } = useMusalaTeamRequests(true);
 
   const [tab, setTab] = useState<TeamLeadTab>('teams');
   const [search, setSearch] = useState('');
@@ -127,6 +140,27 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [submittingReport, setSubmittingReport] = useState(false);
 
+  // Team Lead -> PM requests (help/resources, add worker, replace worker)
+  const [reqType, setReqType] = useState<MusalaTeamRequestType>('help_resource');
+  const [reqProjectId, setReqProjectId] = useState('');
+  const [reqTeamId, setReqTeamId] = useState('');
+  const [reqTargetWorkerId, setReqTargetWorkerId] = useState('');
+  const [reqSuggestedWorkerId, setReqSuggestedWorkerId] = useState('');
+  const [reqUrgency, setReqUrgency] = useState<'normal' | 'high' | 'urgent'>('normal');
+  const [reqReason, setReqReason] = useState('');
+  const [submittingReq, setSubmittingReq] = useState(false);
+  const [workerSearch, setWorkerSearch] = useState('');
+
+  // Internal teammate evaluation form
+  const [revProjectId, setRevProjectId] = useState('');
+  const [revWorkerId, setRevWorkerId] = useState('');
+  const [revOverall, setRevOverall] = useState(5);
+  const [revQuality, setRevQuality] = useState(5);
+  const [revPunctuality, setRevPunctuality] = useState(5);
+  const [revTeamwork, setRevTeamwork] = useState(5);
+  const [revComment, setRevComment] = useState('');
+  const [submittingRev, setSubmittingRev] = useState(false);
+
   // Strict perimeter scoping on client as defense-in-depth (matches firestore.rules; M9-D2: no technical admin bypass)
   const isFullSupervisor =
     isPrimaryOwner || isDG || userProfile?.role === 'dg' || userProfile?.role === 'project_manager';
@@ -146,6 +180,24 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
     [tasks, isFullSupervisor, user?.uid]
   );
 
+  const myProjects = useMemo(() => {
+    if (isFullSupervisor) return projects;
+    const ids = new Set<string>();
+    myTeams.forEach((t) => {
+      if (t.projectId) ids.add(t.projectId);
+    });
+    myAssignments.forEach((a) => {
+      if (a.projectId) ids.add(a.projectId);
+    });
+    myTasks.forEach((t) => {
+      if (t.projectId) ids.add(t.projectId);
+    });
+    projects.forEach((p) => {
+      if (user?.uid && (p.assignedUids || []).includes(user.uid)) ids.add(p.id);
+    });
+    return projects.filter((p) => ids.has(p.id));
+  }, [projects, isFullSupervisor, myTeams, myAssignments, myTasks, user?.uid]);
+
   const allowedWorkerIds = useMemo(() => {
     const ids = new Set<string>();
     myTeams.forEach((t) => (t.memberIds || []).forEach((id) => ids.add(id)));
@@ -159,6 +211,25 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
     if (isFullSupervisor) return workers.filter((w) => w.status === 'active');
     return workers.filter((w) => allowedWorkerIds.has(w.id));
   }, [workers, isFullSupervisor, allowedWorkerIds]);
+
+  const activeDirectoryWorkers = useMemo(() => {
+    const q = workerSearch.trim().toLowerCase();
+    return workers.filter((w) => {
+      if (w.status !== 'active') return false;
+      if (!q) return true;
+      return (
+        w.fullName.toLowerCase().includes(q) ||
+        (w.professionalId || '').toLowerCase().includes(q) ||
+        (w.primaryTradeName || w.functionTitle || '').toLowerCase().includes(q) ||
+        (w.skills || []).some((s) => s.toLowerCase().includes(q))
+      );
+    });
+  }, [workers, workerSearch]);
+
+  const myInternalReviews = useMemo(
+    () => reviews.filter((r) => r.reviewType === 'internal'),
+    [reviews]
+  );
 
   const myReports = useMemo(
     () =>
@@ -337,39 +408,131 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
     setStatusFilter('all');
   };
 
+  const handleSubmitTeamRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const proj = myProjects.find((p) => p.id === reqProjectId) || myProjects[0];
+    if (!proj) {
+      onNotify('Aucun projet actif rattaché à votre équipe.');
+      return;
+    }
+    const team = myTeams.find((t) => t.id === reqTeamId) || null;
+    const suggested = workers.find((w) => w.id === reqSuggestedWorkerId) || null;
+    const target = myWorkers.find((w) => w.id === reqTargetWorkerId) || null;
+    setSubmittingReq(true);
+    try {
+      await submitTeamRequest({
+        type: reqType,
+        project: proj,
+        team,
+        suggestedWorker: suggested,
+        targetWorker: target,
+        reason: reqReason,
+        urgency: reqUrgency,
+      });
+      setReqReason('');
+      setReqSuggestedWorkerId('');
+      setReqTargetWorkerId('');
+      onNotify('Demande transmise au Project Manager.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur lors de l’envoi de la demande.');
+    } finally {
+      setSubmittingReq(false);
+    }
+  };
+
+  const handleSubmitInternalReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const proj = myProjects.find((p) => p.id === revProjectId) || myProjects[0];
+    const worker = myWorkers.find((w) => w.id === revWorkerId);
+    if (!proj || !worker) {
+      onNotify('Sélectionnez le projet et le travailleur à évaluer.');
+      return;
+    }
+    setSubmittingRev(true);
+    try {
+      await submitInternalReview({
+        projectId: proj.id,
+        projectCode: proj.projectCode,
+        orderId: proj.sourceOrderId,
+        orderCode: proj.sourceOrderCode,
+        worker,
+        ratings: {
+          overall: revOverall,
+          quality: revQuality,
+          professionalism: revTeamwork,
+          punctuality: revPunctuality,
+          communication: revTeamwork,
+          compliance: revQuality,
+        },
+        comment: revComment,
+      });
+      setRevComment('');
+      setRevWorkerId('');
+      onNotify(`Évaluation interne enregistrée pour ${worker.fullName}.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur lors de l’évaluation.');
+    } finally {
+      setSubmittingRev(false);
+    }
+  };
+
   return (
     <div className="space-y-5 text-xs">
-      {/* Perimeter clarity header */}
-      <AlertBanner
-        tone="info"
-        title="Périmètre Chef d’équipe (isolation stricte)"
-        action={
-          <StatusBadge tone="accent" mono>
-            <Shield className="w-3 h-3" /> {myTeams.length} équipe(s)
-          </StatusBadge>
-        }
-      >
-        Vous pilotez uniquement vos équipes, missions et rapports autorisés. Étape 1 : vérifiez les rapports terrain avant validation finale par le Project Manager. Aucune donnée financière ou d’équipe étrangère n’est exposée.
-      </AlertBanner>
+      {/* Field-Command Operational Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-amber-950/20 border border-amber-400/25">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-bold text-amber-300 inline-flex items-center gap-1.5">
+              <Shield className="w-3.5 h-3.5" /> Commandement Terrain
+            </span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <span className="text-slate-200 tabular-nums">{myTeams.length} équipe(s) affectée(s)</span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <span className="text-slate-300 tabular-nums">{myProjects.length} projet(s)</span>
+          </div>
+          <p className="text-slate-300">
+            Répartissez les tâches, vérifiez les comptes-rendus avant validation PM et sollicitez du renfort si besoin.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleTabChange('tasks')}
+            className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+          >
+            Distribuer une tâche
+          </button>
+          <button
+            type="button"
+            onClick={() => handleTabChange('verify')}
+            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/15 text-white font-semibold cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Vérifier rapports ({reportsToVerify.length})
+          </button>
+        </div>
+      </div>
 
       {/* Executive KPI row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
+          accent="amber"
           label="Missions suivies"
           value={myAssignments.length}
           sub={`${myWorkers.length} travailleur(s) rattaché(s)`}
-          icon={<Compass className="w-4 h-4 text-sky-400" />}
+          icon={<Compass className="w-4 h-4 text-amber-300" />}
           onClick={() => handleTabChange('missions')}
         />
         <StatCard
+          accent="amber"
           label="Rapports à vérifier"
           value={reportsToVerify.length}
           sub="Étape 1 avant PM"
           tone={reportsToVerify.length > 0 ? 'info' : 'default'}
-          icon={<FileSearch className="w-4 h-4 text-sky-300" />}
+          icon={<FileSearch className="w-4 h-4 text-amber-300" />}
           onClick={() => handleTabChange('verify')}
         />
         <StatCard
+          accent="amber"
           label="Tâches bloquées"
           value={blockedTasks.length}
           sub={`${taskCompletionPct}% d’avancement global`}
@@ -381,6 +544,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
           }}
         />
         <StatCard
+          accent="amber"
           label="Tâches en retard"
           value={overdueTasks.length}
           sub="Échéance dépassée"
@@ -394,129 +558,398 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
       <TabStrip
         ariaLabel="Sections espace chef d’équipe"
         activeId={tab}
+        accent="amber"
         onSelect={handleTabChange}
         items={[
-          { id: 'teams', label: 'Mes équipes', icon: Users, badge: myTeams.length },
+          { id: 'teams', label: 'Équipes, Projets & Demandes', icon: Users, badge: myProjects.length || myTeams.length },
           { id: 'missions', label: 'Missions', icon: Compass, badge: myAssignments.length },
           { id: 'tasks', label: 'Tâches', icon: CheckSquare, badge: myTasks.length },
-          { id: 'verify', label: 'Rapports & vérification', icon: FileSearch, badge: reportsToVerify.length },
-          { id: 'history', label: 'Validations', icon: History, badge: reportHistory.length },
+          { id: 'verify', label: 'Rapports & PM', icon: FileSearch, badge: reportsToVerify.length },
+          { id: 'history', label: 'Évaluations & Historique', icon: History, badge: myInternalReviews.length + reportHistory.length },
         ]}
       />
 
-      {/* TAB 1: TEAMS & PERIMETER */}
+      {/* TAB 1: TEAMS, TEAM PROJECTS (CLIENT-VISIBLE INFO) & PM REQUESTS */}
       {tab === 'teams' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <SectionCard
+              title={`Équipes autorisées (${myTeams.length})`}
+              subtitle="Permanentes et temporaires (modèle BOTH)"
+            >
+              {myTeams.length === 0 ? (
+                <EmptyState
+                  icon={<Users className="w-5 h-5" />}
+                  title="Aucune équipe rattachée"
+                  description="Les équipes que vous dirigez apparaîtront automatiquement ici dès affectation par le Project Manager."
+                />
+              ) : (
+                <div className="space-y-3">
+                  {myTeams.map((team) => {
+                    const members = workers.filter((w) => (team.memberIds || []).includes(w.id));
+                    return (
+                      <div key={team.id} className="p-3.5 rounded-xl bg-slate-950/80 border border-white/10 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <StatusBadge tone="accent" mono>{team.teamCode}</StatusBadge>
+                            <span className="font-bold text-white text-sm">{team.name}</span>
+                          </div>
+                          <StatusBadge tone={team.type === 'permanent' ? 'info' : 'warning'}>
+                            {team.type === 'permanent' ? 'Permanente' : 'Temporaire'}
+                          </StatusBadge>
+                        </div>
+                        <p className="text-slate-400 text-[11px]">
+                          Spécialité : <strong className="text-slate-200">{team.department || '—'}</strong> · {members.length} membre(s)
+                        </p>
+                        {members.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {members.map((m) => (
+                              <span
+                                key={m.id}
+                                className="px-2 py-0.5 rounded-md bg-slate-900 border border-white/10 text-[11px] text-slate-200"
+                              >
+                                {m.fullName}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </SectionCard>
+
+            <SectionCard
+              title={`Membres de mon périmètre (${myWorkers.length})`}
+              subtitle="Travailleurs affectés à vos équipes ou missions"
+            >
+              {myWorkers.length === 0 ? (
+                <EmptyState
+                  icon={<Users className="w-5 h-5" />}
+                  title="Aucun travailleur dans votre périmètre"
+                />
+              ) : (
+                <div className="space-y-2.5">
+                  {myWorkers.map((w) => {
+                    const activeCount = myTasks.filter((t) => t.assigneeId === w.id && t.status !== 'approved').length;
+                    const availability = w.availability || (w.status === 'on_leave' ? 'on_leave' : 'available');
+                    const availabilityLabel = WORKER_AVAILABILITY_LABELS[availability] || availability;
+                    const availTone: BadgeTone =
+                      availability === 'available'
+                        ? 'success'
+                        : availability === 'busy'
+                          ? 'warning'
+                          : 'danger';
+                    return (
+                      <div
+                        key={w.id}
+                        className="p-3 rounded-xl bg-slate-950/75 border border-white/[0.08] flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-white truncate">{w.fullName}</span>
+                            {w.professionalId && (
+                              <StatusBadge tone="info" mono>{w.professionalId}</StatusBadge>
+                            )}
+                            <StatusBadge tone={availTone}>{availabilityLabel}</StatusBadge>
+                          </div>
+                          <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                            {w.primaryTradeCode ? `[${w.primaryTradeCode}] ` : ''}
+                            {w.primaryTradeName || w.functionTitle} · {w.primaryTeamName || 'Sans équipe fixe'}
+                            {(w.verifiedSkills || []).length > 0 ? ` · ${w.verifiedSkills!.length} comp. validée(s)` : ''}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0 space-y-1">
+                          <StatusBadge tone={w.status === 'active' ? 'success' : 'neutral'}>
+                            {w.status === 'active' ? 'Actif' : w.status}
+                          </StatusBadge>
+                          <div className="text-[10px] text-slate-400 tabular-nums">{activeCount} tâche(s)</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {myTasks.length > 0 && (
+                <div className="mt-4 pt-4 border-t border-white/[0.08]">
+                  <HorizontalBarRow
+                    label="Taux d’avancement des tâches de l’équipe"
+                    value={taskCompletionPct}
+                    max={100}
+                    valueSuffix="%"
+                    colorClass="bg-[#00D7FF]"
+                  />
+                </div>
+              )}
+            </SectionCard>
+          </div>
+
+          {/* Projets auxquels l'équipe participe + infos visibles client */}
           <SectionCard
-            title={`Équipes autorisées (${myTeams.length})`}
-            subtitle="Permanentes et temporaires (modèle BOTH)"
+            title={`Projets suivis par mon équipe (${myProjects.length})`}
+            subtitle="Étapes du chantier, informations visibles par le client et échéances de livraison (lecture seule)"
           >
-            {myTeams.length === 0 ? (
+            {myProjects.length === 0 ? (
               <EmptyState
-                icon={<Users className="w-5 h-5" />}
-                title="Aucune équipe rattachée"
-                description="Les équipes que vous dirigez apparaîtront automatiquement ici dès affectation par le Project Manager."
+                icon={<Briefcase className="w-5 h-5" />}
+                title="Aucun projet rattaché pour le moment"
               />
             ) : (
-              <div className="space-y-3">
-                {myTeams.map((team) => {
-                  const members = workers.filter((w) => (team.memberIds || []).includes(w.id));
-                  return (
-                    <div key={team.id} className="p-3.5 rounded-xl bg-slate-950/80 border border-white/10 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <StatusBadge tone="accent" mono>{team.teamCode}</StatusBadge>
-                          <span className="font-bold text-white text-sm">{team.name}</span>
-                        </div>
-                        <StatusBadge tone={team.type === 'permanent' ? 'info' : 'warning'}>
-                          {team.type === 'permanent' ? 'Permanente' : 'Temporaire'}
-                        </StatusBadge>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {myProjects.map((p) => (
+                  <div
+                    key={p.id}
+                    className="p-4 rounded-xl bg-slate-950/80 border border-white/10 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="font-mono text-sky-300 font-bold text-[11px]">
+                          {p.projectCode || p.id}
+                        </span>
+                        <h4 className="font-bold text-white text-sm">{p.name}</h4>
+                        <p className="text-[11px] text-slate-400">
+                          {p.clientName} · {p.location} · PM : {p.managerName}
+                        </p>
                       </div>
-                      <p className="text-slate-400 text-[11px]">
-                        Spécialité : <strong className="text-slate-200">{team.department || '—'}</strong> · {members.length} membre(s)
-                      </p>
-                      {members.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {members.map((m) => (
-                            <span
-                              key={m.id}
-                              className="px-2 py-0.5 rounded-md bg-slate-900 border border-white/10 text-[11px] text-slate-200"
-                            >
-                              {m.fullName}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                      <StatusBadge tone="accent" mono>{p.progressPercentage}%</StatusBadge>
                     </div>
-                  );
-                })}
+                    {p.deliveryInfo && (
+                      <div className="p-2.5 rounded-lg bg-slate-900/75 border border-white/10 text-[11px] text-slate-300 flex items-center gap-2">
+                        <Truck className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                        <span>
+                          Livraison prévue : <strong className="text-white">{p.deliveryInfo.targetDate}</strong> ({p.deliveryInfo.location})
+                          {p.deliveryInfo.notes ? ` — ${p.deliveryInfo.notes}` : ''}
+                        </span>
+                      </div>
+                    )}
+                    <div className="space-y-1">
+                      {p.stages.map((st) => (
+                        <div
+                          key={st.id}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-900/60 border border-white/5 flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <span className="text-slate-200 truncate">
+                            {st.order}. {st.name}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-slate-400">{st.status}</span>
+                            {st.publishedToClient && (
+                              <StatusBadge tone="info">Visible client</StatusBadge>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </SectionCard>
 
-          <SectionCard
-            title={`Membres de mon périmètre (${myWorkers.length})`}
-            subtitle="Travailleurs affectés à vos équipes ou missions"
-          >
-            {myWorkers.length === 0 ? (
-              <EmptyState
-                icon={<Users className="w-5 h-5" />}
-                title="Aucun travailleur dans votre périmètre"
+          {/* Demandes au PM + consultation des travailleurs ICDD */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <SectionCard
+              title="Demander de l’aide ou proposer un travailleur au PM"
+              subtitle="Ressources supplémentaires, ajout ou remplacement dans l’équipe"
+            >
+              <form onSubmit={handleSubmitTeamRequest} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <select
+                    value={reqType}
+                    onChange={(e) => setReqType(e.target.value as MusalaTeamRequestType)}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  >
+                    <option value="help_resource">Demande d’aide / ressources</option>
+                    <option value="add_worker">Proposer l’ajout d’un travailleur</option>
+                    <option value="replace_worker">Proposer un remplacement</option>
+                  </select>
+                  <select
+                    required
+                    value={reqProjectId || myProjects[0]?.id || ''}
+                    onChange={(e) => setReqProjectId(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  >
+                    <option value="">-- Projet concerné * --</option>
+                    {myProjects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.projectCode || p.id} · {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={reqTeamId}
+                    onChange={(e) => setReqTeamId(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  >
+                    <option value="">-- Équipe (optionnel) --</option>
+                    {myTeams.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.teamCode} · {t.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={reqUrgency}
+                    onChange={(e) => setReqUrgency(e.target.value as 'normal' | 'high' | 'urgent')}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  >
+                    <option value="normal">Urgence : Normale</option>
+                    <option value="high">Urgence : Haute</option>
+                    <option value="urgent">Urgence : Critique</option>
+                  </select>
+                </div>
+
+                {reqType === 'replace_worker' && (
+                  <select
+                    required
+                    value={reqTargetWorkerId}
+                    onChange={(e) => setReqTargetWorkerId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  >
+                    <option value="">-- Travailleur à remplacer * --</option>
+                    {myWorkers.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.professionalId} · {w.fullName}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {(reqType === 'add_worker' || reqType === 'replace_worker') && (
+                  <select
+                    required
+                    value={reqSuggestedWorkerId}
+                    onChange={(e) => setReqSuggestedWorkerId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  >
+                    <option value="">-- Candidat ICDD proposé * --</option>
+                    {activeDirectoryWorkers.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.professionalId} · {w.fullName} ({w.primaryTradeName || w.functionTitle} —{' '}
+                        {WORKER_AVAILABILITY_LABELS[w.availability || 'available']})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <textarea
+                  required
+                  minLength={5}
+                  rows={2}
+                  value={reqReason}
+                  onChange={(e) => setReqReason(e.target.value)}
+                  placeholder="Expliquez le besoin terrain, absence constatée ou compétence recherchée... *"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={submittingReq || myProjects.length === 0}
+                    className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {submittingReq ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" />}
+                    <span>Envoyer au PM</span>
+                  </button>
+                </div>
+              </form>
+
+              {teamRequests.length > 0 && (
+                <div className="mt-4 pt-3 border-t border-white/10 space-y-2 max-h-52 overflow-y-auto">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">
+                    Mes demandes envoyées ({teamRequests.length})
+                  </div>
+                  {teamRequests.map((r) => (
+                    <div key={r.id} className="p-2.5 rounded-lg bg-slate-950/70 border border-white/10 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white">
+                          {r.projectCode || r.projectName} ·{' '}
+                          {r.type === 'help_resource'
+                            ? 'Aide/ressources'
+                            : r.type === 'add_worker'
+                              ? 'Ajout'
+                              : 'Remplacement'}
+                        </span>
+                        <StatusBadge
+                          tone={
+                            r.status === 'approved'
+                              ? 'success'
+                              : r.status === 'rejected'
+                                ? 'danger'
+                                : 'warning'
+                          }
+                        >
+                          {r.status === 'approved'
+                            ? 'Approuvée'
+                            : r.status === 'rejected'
+                              ? 'Refusée'
+                              : 'En attente'}
+                        </StatusBadge>
+                      </div>
+                      <p className="text-slate-300 text-[11px]">{r.reason}</p>
+                      {r.pmNote && (
+                        <p className="text-sky-300 text-[11px]">Réponse PM : {r.pmNote}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </SectionCard>
+
+            {/* Consultation annuaire travailleurs ICDD pour proposition */}
+            <SectionCard
+              title={`Travailleurs ICDD disponibles (${activeDirectoryWorkers.length})`}
+              subtitle="Consultation en lecture seule pour identifier des profils à proposer au PM"
+            >
+              <input
+                value={workerSearch}
+                onChange={(e) => setWorkerSearch(e.target.value)}
+                placeholder="Filtrer par nom, métier ou compétence..."
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white mb-3"
               />
-            ) : (
-              <div className="space-y-2.5">
-                {myWorkers.map((w) => {
-                  const activeCount = myTasks.filter((t) => t.assigneeId === w.id && t.status !== 'approved').length;
-                  const availability = w.availability || (w.status === 'on_leave' ? 'on_leave' : 'available');
-                  const availabilityLabel = WORKER_AVAILABILITY_LABELS[availability] || availability;
-                  const availTone: BadgeTone =
-                    availability === 'available'
-                      ? 'success'
-                      : availability === 'busy'
-                        ? 'warning'
-                        : 'danger';
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {activeDirectoryWorkers.slice(0, 30).map((w) => {
+                  const avail = w.availability || 'available';
                   return (
                     <div
                       key={w.id}
-                      className="p-3 rounded-xl bg-slate-950/75 border border-white/[0.08] flex items-center justify-between gap-3"
+                      className="p-2.5 rounded-xl bg-slate-950/75 border border-white/10 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-white truncate">{w.fullName}</span>
-                          {w.professionalId && (
-                            <StatusBadge tone="info" mono>{w.professionalId}</StatusBadge>
-                          )}
-                          <StatusBadge tone={availTone}>{availabilityLabel}</StatusBadge>
+                        <div className="font-bold text-white truncate">
+                          {w.fullName}{' '}
+                          <span className="font-mono text-[10px] text-sky-300">{w.professionalId}</span>
                         </div>
-                        <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                          {w.primaryTradeCode ? `[${w.primaryTradeCode}] ` : ''}
-                          {w.primaryTradeName || w.functionTitle} · {w.primaryTeamName || 'Sans équipe fixe'}
-                          {(w.verifiedSkills || []).length > 0 ? ` · ${w.verifiedSkills!.length} comp. validée(s)` : ''}
-                        </p>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {w.primaryTradeName || w.functionTitle}
+                          {(w.verifiedSkills?.length || w.skills?.length)
+                            ? ` · ${(w.verifiedSkills?.length ? w.verifiedSkills : w.skills).slice(0, 3).join(', ')}`
+                            : ''}
+                        </div>
                       </div>
-                      <div className="text-right shrink-0 space-y-1">
-                        <StatusBadge tone={w.status === 'active' ? 'success' : 'neutral'}>
-                          {w.status === 'active' ? 'Actif' : w.status}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <StatusBadge
+                          tone={avail === 'available' ? 'success' : avail === 'busy' ? 'warning' : 'danger'}
+                        >
+                          {WORKER_AVAILABILITY_LABELS[avail]}
                         </StatusBadge>
-                        <div className="text-[10px] text-slate-400 tabular-nums">{activeCount} tâche(s)</div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (reqType === 'help_resource') setReqType('add_worker');
+                            setReqSuggestedWorkerId(w.id);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-[#005EA6]/70 hover:bg-[#0074cc] text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          Proposer
+                        </button>
                       </div>
                     </div>
                   );
                 })}
               </div>
-            )}
-            {myTasks.length > 0 && (
-              <div className="mt-4 pt-4 border-t border-white/[0.08]">
-                <HorizontalBarRow
-                  label="Taux d’avancement des tâches de l’équipe"
-                  value={taskCompletionPct}
-                  max={100}
-                  valueSuffix="%"
-                  colorClass="bg-[#00D7FF]"
-                />
-              </div>
-            )}
-          </SectionCard>
+            </SectionCard>
+          </div>
         </div>
       )}
 
@@ -1085,64 +1518,162 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
         </div>
       )}
 
-      {/* TAB 5: VALIDATION HISTORY (PAGINATED) */}
+      {/* TAB 5: INTERNAL TEAMMATE EVALUATIONS & VALIDATION HISTORY */}
       {tab === 'history' && (
-        <SectionCard
-          title={`Historique des validations (${reportHistory.length})`}
-          subtitle="Rapports déjà vérifiés, approuvés, retournés ou soumis par vous"
-        >
-          {reportHistory.length === 0 ? (
-            <EmptyState
-              icon={<History className="w-5 h-5" />}
-              title="Aucun historique disponible"
-            />
-          ) : (
-            <div className="space-y-2.5">
-              {pagedHistory.map((rep) => (
-                <div
-                  key={rep.id}
-                  className="p-3.5 rounded-xl bg-slate-950/75 border border-white/[0.08] space-y-1.5"
+        <div className="space-y-4">
+          <SectionCard
+            title="Évaluer le travail de mes équipiers (évaluation interne)"
+            subtitle="Contribue au suivi qualité et à l’évolution des responsabilités des travailleurs"
+          >
+            <form onSubmit={handleSubmitInternalReview} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  required
+                  value={revProjectId || myProjects[0]?.id || ''}
+                  onChange={(e) => setRevProjectId(e.target.value)}
+                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-semibold text-white">
-                      {rep.workerName} · <span className="text-slate-400 font-normal">{rep.projectName}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <StatusBadge tone="neutral" mono>{rep.progressPercentage}%</StatusBadge>
-                      <StatusBadge
-                        tone={
-                          rep.status === 'approved'
-                            ? 'success'
-                            : rep.status === 'verified'
-                            ? 'info'
-                            : rep.status === 'rejected' || rep.status === 'returned_for_correction'
-                            ? 'danger'
-                            : 'warning'
-                        }
-                      >
-                        {REPORT_STATUS_LABELS[rep.status]}
-                      </StatusBadge>
-                    </div>
-                  </div>
-                  <p className="text-slate-300 line-clamp-2">{rep.text}</p>
-                  {rep.verificationNotes && (
-                    <p className="text-[11px] text-amber-300">Note Team Lead : {rep.verificationNotes}</p>
-                  )}
-                  {rep.validationNotes && (
-                    <p className="text-[11px] text-emerald-300">Note PM : {rep.validationNotes}</p>
-                  )}
-                </div>
-              ))}
-              <PaginationBar
-                page={historyPage}
-                pageSize={HISTORY_PAGE_SIZE}
-                totalItems={reportHistory.length}
-                onPageChange={setHistoryPage}
-                label="rapports"
+                  <option value="">-- Projet * --</option>
+                  {myProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.projectCode || p.id} · {p.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  required
+                  value={revWorkerId}
+                  onChange={(e) => setRevWorkerId(e.target.value)}
+                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                >
+                  <option value="">-- Travailleur à évaluer * --</option>
+                  {myWorkers
+                    .filter((w) => !w.userId || w.userId !== user?.uid)
+                    .map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.professionalId} · {w.fullName}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {[
+                  { label: 'Note globale', val: revOverall, set: setRevOverall },
+                  { label: 'Qualité exécution', val: revQuality, set: setRevQuality },
+                  { label: 'Ponctualité', val: revPunctuality, set: setRevPunctuality },
+                  { label: 'Esprit d’équipe', val: revTeamwork, set: setRevTeamwork },
+                ].map((item) => (
+                  <label key={item.label} className="p-2.5 rounded-xl bg-slate-950 border border-white/10 block">
+                    <span className="text-[10px] text-slate-400 block mb-1">{item.label}</span>
+                    <select
+                      value={item.val}
+                      onChange={(e) => item.set(Number(e.target.value))}
+                      className="w-full bg-slate-900 text-amber-300 font-bold rounded-lg px-2 py-1 border border-white/10"
+                    >
+                      {[5, 4, 3, 2, 1].map((n) => (
+                        <option key={n} value={n}>{n} / 5 ★</option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+              <textarea
+                required
+                rows={2}
+                value={revComment}
+                onChange={(e) => setRevComment(e.target.value)}
+                placeholder="Appréciation détaillée (qualité, autonomie, points d’amélioration)..."
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
               />
-            </div>
-          )}
-        </SectionCard>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={submittingRev || myProjects.length === 0}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {submittingRev ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Star className="w-3.5 h-3.5" />}
+                  <span>Publier l’évaluation interne</span>
+                </button>
+              </div>
+            </form>
+
+            {myInternalReviews.length > 0 && (
+              <div className="mt-4 pt-3 border-t border-white/10 space-y-2 max-h-48 overflow-y-auto">
+                <div className="text-[10px] font-bold uppercase text-slate-400">
+                  Évaluations internes récentes ({myInternalReviews.length})
+                </div>
+                {myInternalReviews.map((rv) => (
+                  <div key={rv.id} className="p-2.5 rounded-xl bg-slate-950/75 border border-white/10 space-y-1">
+                    <div className="flex justify-between gap-2">
+                      <span className="font-bold text-white">
+                        {rv.workerName} <span className="font-mono text-sky-300 text-[10px]">· {rv.orderCode || rv.missionCode}</span>
+                      </span>
+                      <span className="text-amber-300 font-bold">{rv.ratings.overall} / 5 ★</span>
+                    </div>
+                    {rv.comment && <p className="text-slate-300 italic text-[11px]">“{rv.comment}”</p>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </SectionCard>
+
+          <SectionCard
+            title={`Historique des validations (${reportHistory.length})`}
+            subtitle="Rapports déjà vérifiés, approuvés, retournés ou soumis par vous"
+          >
+            {reportHistory.length === 0 ? (
+              <EmptyState
+                icon={<History className="w-5 h-5" />}
+                title="Aucun historique disponible"
+              />
+            ) : (
+              <div className="space-y-2.5">
+                {pagedHistory.map((rep) => (
+                  <div
+                    key={rep.id}
+                    className="p-3.5 rounded-xl bg-slate-950/75 border border-white/[0.08] space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-semibold text-white">
+                        {rep.workerName} · <span className="text-slate-400 font-normal">{rep.projectName}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <StatusBadge tone="neutral" mono>{rep.progressPercentage}%</StatusBadge>
+                        <StatusBadge
+                          tone={
+                            rep.status === 'approved'
+                              ? 'success'
+                              : rep.status === 'verified'
+                              ? 'info'
+                              : rep.status === 'rejected' || rep.status === 'returned_for_correction'
+                              ? 'danger'
+                              : 'warning'
+                          }
+                        >
+                          {REPORT_STATUS_LABELS[rep.status]}
+                        </StatusBadge>
+                      </div>
+                    </div>
+                    <p className="text-slate-300 line-clamp-2">{rep.text}</p>
+                    {rep.verificationNotes && (
+                      <p className="text-[11px] text-amber-300">Note Team Lead : {rep.verificationNotes}</p>
+                    )}
+                    {rep.validationNotes && (
+                      <p className="text-[11px] text-emerald-300">Note PM : {rep.validationNotes}</p>
+                    )}
+                  </div>
+                ))}
+                <PaginationBar
+                  page={historyPage}
+                  pageSize={HISTORY_PAGE_SIZE}
+                  totalItems={reportHistory.length}
+                  onPageChange={setHistoryPage}
+                  label="rapports"
+                />
+              </div>
+            )}
+          </SectionCard>
+        </div>
       )}
     </div>
   );

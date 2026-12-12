@@ -649,6 +649,21 @@
         "expiresAt": { "type": "string", "format": "date-time" }
       },
       "required": ["orderId", "orderCode", "active"]
+    },
+    "MusalaTeamRequest": {
+      "title": "MusalaTeamRequest",
+      "description": "Team Lead requests to PM for extra resources, worker addition, or worker replacement",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["help_resource", "add_worker", "replace_worker"] },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "projectName": { "type": "string", "maxLength": 200 },
+        "requestedByUid": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] }
+      },
+      "required": ["id", "type", "projectId", "requestedByUid", "reason", "status"]
     }
   },
   "firestore": {
@@ -747,6 +762,10 @@
     "/musala_worker_reviews/{reviewId}": {
       "schema": "MusalaWorkerReview",
       "description": "AFTER_MISSION worker evaluations"
+    },
+    "/musala_team_requests/{reqId}": {
+      "schema": "MusalaTeamRequest",
+      "description": "Team Lead requests to Project Manager for extra help, worker additions, or replacements"
     },
     "/musala_notifications/{notificationId}": {
       "schema": "MusalaNotification",

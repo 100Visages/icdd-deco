@@ -104,8 +104,63 @@ export async function checkSupabaseStorageConnection(): Promise<{ connected: boo
 }
 
 /**
+ * Resizes and compresses a profile image client-side (max 512px, JPEG/WEBP)
+ * so uploads stay fast on Supabase Storage and well under Firestore's 500 KB fallback cap.
+ */
+async function compressAvatarImage(file: File): Promise<File> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return file;
+  }
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 512;
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        const targetW = Math.max(1, Math.round((img.width || maxDim) * scale));
+        const targetH = Math.max(1, Math.round((img.height || maxDim) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        const outType = file.type === 'image/webp' ? 'image/webp' : 'image/jpeg';
+        const ext = outType === 'image/webp' ? 'webp' : 'jpg';
+        canvas.toBlob(
+          (blob) => {
+            URL.revokeObjectURL(objectUrl);
+            if (!blob || blob.size >= file.size) {
+              resolve(file);
+              return;
+            }
+            const base = file.name.replace(/\.[^.]+$/, '') || 'avatar';
+            resolve(new File([blob], `${base}.${ext}`, { type: outType }));
+          },
+          outType,
+          0.84
+        );
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve(file);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+    img.src = objectUrl;
+  });
+}
+
+/**
  * Dedicated profile photo uploader bound to a Firebase Auth UID (`avatars/{uid}/...`).
- * Enforces strict MIME (JPG, PNG, WEBP) and size (2 Mo max) checks before uploading.
+ * Enforces strict MIME (JPG, PNG, WEBP) and size (2 Mo max) checks before compressing & uploading.
  */
 export async function uploadUserAvatar(
   file: File,
@@ -120,8 +175,9 @@ export async function uploadUserAvatar(
     throw new Error(check.error);
   }
 
+  const optimizedFile = await compressAvatarImage(file);
   const cleanUidFolder = `avatars/${uid}`;
-  const res = await uploadFileToSupabase(file, 'avatars', cleanUidFolder, ['avatars', 'icdd-storage']);
+  const res = await uploadFileToSupabase(optimizedFile, 'avatars', cleanUidFolder, ['avatars', 'icdd-storage']);
   return {
     url: res.url,
     source: res.source,

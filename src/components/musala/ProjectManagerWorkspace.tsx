@@ -20,6 +20,8 @@ import {
   ClipboardCheck,
   ShieldAlert,
   Sparkles,
+  Globe,
+  UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -42,10 +44,12 @@ import {
   useMusalaReviews,
   useMusalaStaffDirectory,
   useMusalaTasks,
+  useMusalaTeamRequests,
   useMusalaTeams,
   useMusalaTrades,
   useMusalaWorkers,
 } from '../../utils/useMusala';
+import { useQuotes } from '../../utils/useAppData';
 import { useMusalaSettings } from '../../utils/useAdminGovernance';
 import {
   evaluateOrderConversionReadiness,
@@ -65,12 +69,13 @@ import {
   WORKER_AVAILABILITY_LABELS,
 } from '../../utils/musalaHelpers';
 import { ConfirmModal } from '../shared/ConfirmModal';
-import { ModalShell, StatusBadge } from '../shared/ui';
+import { ModalShell, StatusBadge, TabStrip } from '../shared/ui';
 import {
   EditMissionModal,
   EditProjectModal,
   EditTeamModal,
   EditWorkerModal,
+  ProjectClientPortalModal,
   ProjectDetailModal,
   WorkerDetailModal,
 } from './PMModals';
@@ -81,8 +86,8 @@ interface ProjectManagerWorkspaceProps {
 
 export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = ({ onNotify }) => {
   const { user, userProfile, isPrimaryOwner, isDG, canDerogateD2 } = useAuth();
-  const { orders, convertOrderToProjectAtomic } = useMusalaOrders(true);
-  const { projects, saveProject, deleteProject } = useMusalaProjects(true);
+  const { orders, convertOrderToProjectAtomic, updateOrderTermsAsPm } = useMusalaOrders(true);
+  const { projects, saveProject, deleteProject, publishProjectToClientPortal } = useMusalaProjects(true);
   const { workers, saveWorkerWithTeamSync, deleteWorker } = useMusalaWorkers(true);
   const { teams, saveTeamWithMemberSync, deleteTeam } = useMusalaTeams(true);
   const { trades } = useMusalaTrades(true);
@@ -95,6 +100,8 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
     assignConstatTechnician,
     validateConstat,
   } = useMusalaConstats(true);
+  const { teamRequests, reviewTeamRequest } = useMusalaTeamRequests(true);
+  const { quotes, createAdminQuote, updateQuoteFull } = useQuotes(true);
   const { directory: staffDirectory } = useMusalaStaffDirectory(true);
   const { settings } = useMusalaSettings(true);
 
@@ -127,7 +134,9 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const [constatValNote, setConstatValNote] = useState<Record<string, string>>({});
 
   const [editingProject, setEditingProject] = useState<MusalaProject | null>(null);
+  const [portalProject, setPortalProject] = useState<MusalaProject | null>(null);
   const [detailProject, setDetailProject] = useState<MusalaProject | null>(null);
+  const [teamReqNotes, setTeamReqNotes] = useState<Record<string, string>>({});
   const [editingWorker, setEditingWorker] = useState<MusalaWorker | null>(null);
   const [detailWorker, setDetailWorker] = useState<MusalaWorker | null>(null);
   const [editingTeam, setEditingTeam] = useState<MusalaTeam | null>(null);
@@ -517,38 +526,69 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const pendingConstatsCount = constats.filter(
     (c) => c.status === 'proposed' || c.status === 'completed'
   ).length;
+  const pendingTeamRequestsCount = teamRequests.filter((r) => r.status === 'pending').length;
 
   return (
     <div className="space-y-6">
-      {/* Sub-navigation */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-white/10">
-        {[
-          { id: 'dashboard', label: 'Tableau de bord PM', icon: BarChart3 },
-          { id: 'constats', label: `Constats D1 (${pendingConstatsCount})`, icon: CalendarCheck2 },
-          { id: 'projects', label: `Projets (${projects.length})`, icon: Briefcase },
-          { id: 'missions', label: `Missions & Affectations (${assignments.length})`, icon: Compass },
-          { id: 'teams', label: `Équipes BOTH (${teams.length})`, icon: Layers },
-          { id: 'workers', label: `Travailleurs (${workers.length})`, icon: Users },
-          { id: 'reports', label: `Validation Rapports (${kpis.reportsPending})`, icon: FileCheck2 },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setTab(item.id as typeof tab)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                active
-                  ? 'bg-[#005EA6] text-white border border-sky-400/50 shadow-md'
-                  : 'bg-slate-900/80 hover:bg-slate-800 text-slate-300 border border-white/10'
-              }`}
-            >
-              <Icon className="w-4 h-4 text-sky-300" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
+      {/* Quick PM Priority Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-indigo-950/25 border border-indigo-400/25 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-slate-200">
+          <span className="font-bold text-indigo-300">Priorités d’exécution</span>
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => setTab('constats')}
+            className="text-slate-200 hover:text-indigo-200 cursor-pointer tabular-nums"
+          >
+            <strong className="text-white">{pendingConstatsCount}</strong> constat(s) D1 à traiter
+          </button>
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => setTab('teams')}
+            className="text-slate-200 hover:text-indigo-200 cursor-pointer tabular-nums"
+          >
+            <strong className="text-white">{pendingTeamRequestsCount}</strong> demande(s) chef d’équipe
+          </button>
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => setTab('reports')}
+            className="text-slate-200 hover:text-indigo-200 cursor-pointer tabular-nums"
+          >
+            <strong className="text-white">{kpis.reportsPending}</strong> rapport(s) à valider
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={() => setTab('projects')}
+          className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+        >
+          Gérer les projets
+        </button>
       </div>
+
+      {/* Sub-navigation */}
+      <TabStrip
+        ariaLabel="Navigation Project Manager"
+        activeId={tab}
+        accent="indigo"
+        onSelect={(id) => setTab(id as typeof tab)}
+        items={[
+          { id: 'dashboard', label: 'Tableau de bord', icon: BarChart3 },
+          { id: 'constats', label: 'Constats D1', icon: CalendarCheck2, badge: pendingConstatsCount || undefined },
+          { id: 'projects', label: 'Projets', icon: Briefcase, badge: projects.length },
+          { id: 'missions', label: 'Missions', icon: Compass, badge: assignments.length },
+          {
+            id: 'teams',
+            label: 'Équipes & Demandes',
+            icon: Layers,
+            badge: pendingTeamRequestsCount || teams.length,
+          },
+          { id: 'workers', label: 'Travailleurs', icon: Users, badge: workers.length },
+          { id: 'reports', label: 'Rapports', icon: FileCheck2, badge: kpis.reportsPending || undefined },
+        ]}
+      />
 
       {/* PM DASHBOARD */}
       {tab === 'dashboard' && (
@@ -582,6 +622,24 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
               </div>
             ))}
           </div>
+
+          {pendingTeamRequestsCount > 0 && (
+            <div className="p-4 rounded-2xl bg-amber-950/35 border border-amber-500/35 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-amber-100">
+                <UserPlus className="w-4 h-4 text-amber-300 shrink-0" />
+                <span>
+                  <strong>{pendingTeamRequestsCount} demande(s) de chef d’équipe</strong> en attente (renfort, ressources, ajout ou remplacement de travailleur).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('teams')}
+                className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer"
+              >
+                Traiter dans Équipes
+              </button>
+            </div>
+          )}
 
           {/* Manual Order -> Project Conversion (Atomic & Rule-Enforced) */}
           <div className="p-5 rounded-2xl bg-slate-950/80 border border-white/15 space-y-3 text-xs">
@@ -949,6 +1007,15 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 font-bold">{p.progressPercentage}%</span>
                     <button
                       type="button"
+                      onClick={() => setPortalProject(p)}
+                      className="px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                      title="Gérer devis, conditions d’avance & portail client"
+                    >
+                      <Globe className="w-3.5 h-3.5" />
+                      <span>Devis & Client</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setDetailProject(p)}
                       className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-200 cursor-pointer"
                       title="Voir détail projet"
@@ -1196,9 +1263,121 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         </div>
       )}
 
-      {/* TEAMS (MODEL BOTH) */}
+      {/* TEAMS (MODEL BOTH + TEAM LEAD REQUESTS) */}
       {tab === 'teams' && (
         <div className="space-y-5 text-xs">
+          {teamRequests.length > 0 && (
+            <div className="p-4 rounded-2xl bg-slate-950/85 border border-amber-400/25 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-black text-white flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-amber-300" />
+                  <span>Demandes des chefs d’équipe ({teamRequests.length})</span>
+                </div>
+                {pendingTeamRequestsCount > 0 && (
+                  <StatusBadge tone="warning">{pendingTeamRequestsCount} en attente</StatusBadge>
+                )}
+              </div>
+              <div className="space-y-2.5 max-h-80 overflow-y-auto">
+                {teamRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="p-3 rounded-xl bg-slate-900/75 border border-white/10 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-mono text-sky-300 font-bold mr-2">
+                          {req.projectCode || req.projectId}
+                        </span>
+                        <span className="font-bold text-white">{req.projectName}</span>
+                        <span className="text-slate-400 ml-2">
+                          · Par {req.requestedByName}
+                          {req.teamName ? ` (${req.teamName})` : ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <StatusBadge tone="info">
+                          {req.type === 'help_resource'
+                            ? 'Aide / ressources'
+                            : req.type === 'add_worker'
+                              ? 'Ajout travailleur'
+                              : 'Remplacement'}
+                        </StatusBadge>
+                        <StatusBadge
+                          tone={
+                            req.status === 'approved'
+                              ? 'success'
+                              : req.status === 'rejected'
+                                ? 'danger'
+                                : 'warning'
+                          }
+                        >
+                          {req.status === 'approved'
+                            ? 'Approuvée'
+                            : req.status === 'rejected'
+                              ? 'Refusée'
+                              : 'En attente'}
+                        </StatusBadge>
+                      </div>
+                    </div>
+                    <p className="text-slate-200">{req.reason}</p>
+                    {(req.targetWorkerName || req.suggestedWorkerName) && (
+                      <div className="text-[11px] text-sky-300">
+                        {req.targetWorkerName ? `Remplacé : ${req.targetWorkerName} · ` : ''}
+                        {req.suggestedWorkerName
+                          ? `Candidat proposé : ${req.suggestedWorkerName}${req.suggestedWorkerCode ? ` (${req.suggestedWorkerCode})` : ''}`
+                          : ''}
+                      </div>
+                    )}
+                    {req.status === 'pending' ? (
+                      <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-white/10">
+                        <input
+                          value={teamReqNotes[req.id] || ''}
+                          onChange={(e) =>
+                            setTeamReqNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                          }
+                          placeholder="Réponse / décision du PM..."
+                          className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            reviewTeamRequest(req, 'approved', teamReqNotes[req.id] || '')
+                              .then(() => onNotify('Demande chef d’équipe approuvée.'))
+                              .catch((err) =>
+                                onNotify(err instanceof Error ? err.message : 'Erreur approbation.')
+                              )
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                        >
+                          Approuver
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            reviewTeamRequest(req, 'rejected', teamReqNotes[req.id] || '')
+                              .then(() => onNotify('Demande refusée.'))
+                              .catch((err) =>
+                                onNotify(err instanceof Error ? err.message : 'Erreur refus.')
+                              )
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                        >
+                          Refuser
+                        </button>
+                      </div>
+                    ) : (
+                      req.pmNote && (
+                        <div className="text-[11px] text-slate-300">
+                          Réponse PM ({req.reviewedByName || 'PM'}) : {req.pmNote}
+                        </div>
+                      )
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <form onSubmit={handleCreateTeam} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 grid grid-cols-1 sm:grid-cols-5 gap-2">
             <input required placeholder="Nom de l'équipe *" value={tName} onChange={(e) => setTName(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
             <select value={tType} onChange={(e) => setTType(e.target.value as TeamType)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white">
@@ -1536,6 +1715,118 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
           onClose={() => setEditingProject(null)}
         />
       )}
+
+      {portalProject && (() => {
+        const currentProj = projects.find((p) => p.id === portalProject.id) || portalProject;
+        const linkedOrder = currentProj.sourceOrderId
+          ? orders.find((o) => o.id === currentProj.sourceOrderId) || null
+          : null;
+        return (
+          <ProjectClientPortalModal
+            project={currentProj}
+            linkedOrder={linkedOrder}
+            quotes={quotes}
+            defaultDepositPercent={settings.defaultDepositPercent ?? 50}
+            onLinkQuote={async ({ quoteId, quoteCode, depositPercent }) => {
+              await updateQuoteFull(quoteId, {
+                projectId: currentProj.id,
+                projectCode: currentProj.projectCode,
+                depositRequiredPercent: depositPercent,
+                ...(linkedOrder
+                  ? { musalaOrderId: linkedOrder.id, musalaOrderCode: linkedOrder.orderCode }
+                  : {}),
+              });
+              await saveProject({
+                ...currentProj,
+                quoteReference: quoteCode,
+                depositRequiredPercent: depositPercent,
+              });
+              if (linkedOrder) {
+                await updateOrderTermsAsPm(linkedOrder.id, {
+                  quoteReference: quoteCode,
+                  sourceQuoteId: quoteId,
+                  depositRequiredPercent: depositPercent,
+                });
+              }
+              onNotify(`Devis ${quoteCode} associé au projet.`);
+            }}
+            onCreateQuote={async ({
+              selectedOffer,
+              totalAmount,
+              wallArea,
+              roomType,
+              depositPercent,
+              notes,
+            }) => {
+              const qCode = `ICDD-D-${new Date().getFullYear()}-${String(Date.now()).slice(-3)}`;
+              const qId = await createAdminQuote({
+                quoteCode: qCode,
+                clientName: currentProj.clientName,
+                clientPhone: linkedOrder?.clientPhone || '',
+                clientEmail: linkedOrder?.clientEmail || '',
+                siteLocation: currentProj.location,
+                selectedOffer,
+                wallArea,
+                roomType,
+                totalAmount,
+                subtotal: totalAmount,
+                currency: linkedOrder?.currency || 'USD',
+                status: 'sent',
+                internalNotes: notes || undefined,
+                projectId: currentProj.id,
+                projectCode: currentProj.projectCode,
+                depositRequiredPercent: depositPercent,
+                ...(linkedOrder
+                  ? { musalaOrderId: linkedOrder.id, musalaOrderCode: linkedOrder.orderCode }
+                  : {}),
+              });
+              await saveProject({
+                ...currentProj,
+                quoteReference: qCode,
+                depositRequiredPercent: depositPercent,
+              });
+              if (linkedOrder) {
+                await updateOrderTermsAsPm(linkedOrder.id, {
+                  quoteReference: qCode,
+                  sourceQuoteId: qId,
+                  depositRequiredPercent: depositPercent,
+                });
+              }
+              onNotify(`Devis ${qCode} créé et associé au projet.`);
+            }}
+            onSaveAndPublish={async ({
+              updatedProject,
+              depositPercent,
+              message,
+              photo,
+              showFinancials,
+            }) => {
+              if (linkedOrder) {
+                await updateOrderTermsAsPm(linkedOrder.id, {
+                  quoteReference: updatedProject.quoteReference,
+                  depositRequiredPercent: depositPercent,
+                });
+              }
+              const res = await publishProjectToClientPortal({
+                project: updatedProject,
+                order: linkedOrder,
+                assignments,
+                message,
+                photo,
+                showFinancials,
+                defaultDepositPercent: depositPercent,
+              });
+              onNotify(
+                res.portalSynced
+                  ? `Projet ${updatedProject.projectCode || updatedProject.name} publié sur le portail client.`
+                  : `Projet ${updatedProject.projectCode || updatedProject.name} enregistré.`
+              );
+              return res;
+            }}
+            onClose={() => setPortalProject(null)}
+          />
+        );
+      })()}
 
       {detailProject && (
         <ProjectDetailModal

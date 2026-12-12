@@ -30,6 +30,7 @@ import {
   requestOwnAvatarDeletion,
 } from '../../utils/clientPortalService';
 import { ROLE_LABELS } from '../../utils/musalaHelpers';
+import { getRoleVisualTheme } from '../../utils/roleTheme';
 import {
   MusalaInternalSpace,
   resolveAuthorizedMusalaSpaces,
@@ -166,6 +167,7 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
   }
 
   const effectiveRole = isDG ? 'dg' : isAdmin ? 'admin' : userProfile?.role || 'client';
+  const roleTheme = getRoleVisualTheme(effectiveRole);
   const roleLabel = isPrimaryOwner
     ? 'Propriétaire principal'
     : ROLE_LABELS[effectiveRole] || effectiveRole;
@@ -402,86 +404,263 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
 
   const content = (
     <div className="w-full max-w-5xl mx-auto space-y-6 text-white pb-24 sm:pb-16 min-w-0">
-      {/* Top Identity Header */}
-      <div className="p-5 sm:p-6 rounded-3xl bg-slate-950/85 backdrop-blur-2xl border border-white/15 shadow-2xl space-y-5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-sky-300">
-            ICDD.company • Espace Personnel
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('accueil')}
-            className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/15 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Accueil</span>
-          </button>
-        </div>
-
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-          <div className="flex items-center gap-4 min-w-0">
-            <div className="relative shrink-0">
-              {currentAvatar && !avatarLoadError ? (
-                <img
-                  src={currentAvatar}
-                  alt={userProfile?.displayName || user.displayName || 'Profil'}
-                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-[#00D7FF]/45 bg-slate-800"
-                  referrerPolicy="no-referrer"
-                  onError={() => setAvatarLoadError(true)}
-                />
-              ) : (
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-[#005EA6] to-[#00D7FF] text-white flex items-center justify-center text-2xl font-black">
-                  {(userProfile?.displayName || user.displayName || user.email || 'U')
-                    .charAt(0)
-                    .toUpperCase()}
-                </div>
-              )}
-              {uploadingPhoto && (
-                <div className="absolute inset-0 rounded-2xl bg-slate-950/75 flex items-center justify-center">
-                  <Loader2 className="w-5 h-5 text-[#00D7FF] animate-spin" />
-                </div>
-              )}
+      {/* Top Identity Header — visually tailored per role/grade */}
+      <div
+        className={`relative overflow-hidden rounded-3xl backdrop-blur-2xl border shadow-2xl ${roleTheme.heroSurfaceClass}`}
+      >
+        <div className={`h-[3px] w-full ${roleTheme.heroTopHighlightClass}`} aria-hidden="true" />
+        <div className="p-5 sm:p-7 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-[11px] font-semibold">
+              <span className={`uppercase tracking-[0.18em] font-bold ${roleTheme.eyebrowClass}`}>
+                ICDD · Profil
+              </span>
+              <span className="text-slate-600" aria-hidden="true">/</span>
+              <span className="text-slate-300">{roleTheme.gradeTag}</span>
             </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('accueil')}
+              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/15 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Accueil</span>
+            </button>
+          </div>
 
-            <div className="min-w-0 space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl sm:text-2xl font-black text-white truncate">
-                  {userProfile?.displayName || user.displayName || 'Utilisateur ICDD'}
-                </h1>
-                <StatusBadge tone={isAdmin ? 'accent' : 'info'}>{roleLabel}</StatusBadge>
-                <StatusBadge tone={statusMeta.tone}>{statusMeta.label}</StatusBadge>
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="flex items-center gap-4 sm:gap-5 min-w-0">
+              <div className="relative shrink-0 group">
+                {currentAvatar && !avatarLoadError ? (
+                  <img
+                    src={currentAvatar}
+                    alt={userProfile?.displayName || user.displayName || 'Profil'}
+                    className={`w-18 h-18 sm:w-22 sm:h-22 object-cover bg-slate-800 ${roleTheme.avatarShapeClass} ${roleTheme.avatarFrameClass}`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarLoadError(true)}
+                  />
+                ) : (
+                  <div
+                    className={`w-18 h-18 sm:w-22 sm:h-22 flex items-center justify-center text-2xl font-black ${roleTheme.avatarShapeClass} ${roleTheme.avatarFallbackClass} ${roleTheme.avatarFrameClass}`}
+                  >
+                    {(userProfile?.displayName || user.displayName || user.email || 'U')
+                      .charAt(0)
+                      .toUpperCase()}
+                  </div>
+                )}
+                {canSelfEdit && !uploadingPhoto && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Changer la photo de profil"
+                    aria-label="Changer la photo de profil"
+                    className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-slate-900 hover:bg-slate-800 border border-white/25 text-white flex items-center justify-center shadow-lg cursor-pointer transition-transform hover:scale-105"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {uploadingPhoto && (
+                  <div
+                    className={`absolute inset-0 bg-slate-950/75 flex items-center justify-center ${roleTheme.avatarShapeClass}`}
+                  >
+                    <Loader2 className="w-5 h-5 text-[#00D7FF] animate-spin" />
+                  </div>
+                )}
               </div>
-              <p className="text-xs text-slate-300 truncate">{user.email}</p>
-              {linkedWorker?.functionTitle && (
-                <p className="text-xs text-sky-200 font-semibold">
-                  Poste officiel ICDD : {linkedWorker.functionTitle}
-                  {linkedWorker.professionalId ? ` · ${linkedWorker.professionalId}` : ''}
-                </p>
+
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white truncate">
+                    {userProfile?.displayName || user.displayName || 'Utilisateur ICDD'}
+                  </h1>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-bold whitespace-nowrap ${roleTheme.roleTagClass}`}
+                  >
+                    {roleLabel}
+                  </span>
+                  <StatusBadge tone={statusMeta.tone}>{statusMeta.label}</StatusBadge>
+                </div>
+                <p className="text-xs text-slate-300">{roleTheme.profileSubtitle}</p>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
+                  <span className="truncate">{user.email}</span>
+                  {linkedWorker?.professionalId && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono text-slate-200">{linkedWorker.professionalId}</span>
+                    </>
+                  )}
+                  {linkedWorker?.functionTitle && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-slate-200 font-medium">{linkedWorker.functionTitle}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {musalaAccess.canAccessMusala && musalaAccess.defaultSpace && (
+                <button
+                  type="button"
+                  onClick={() => onOpenMusalaSpace(musalaAccess.defaultSpace!)}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${roleTheme.primaryButtonClass}`}
+                >
+                  <Briefcase className="w-4 h-4" />
+                  <span>Ouvrir Mon Musala</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {isAdmin && (isPrimaryOwner || sessionStatus === 'active') && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('admin')}
+                  className="px-3.5 py-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-100 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-violet-300" />
+                  <span>Admin Site</span>
+                </button>
               )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {musalaAccess.canAccessMusala && musalaAccess.defaultSpace && (
-              <button
-                type="button"
-                onClick={() => onOpenMusalaSpace(musalaAccess.defaultSpace!)}
-                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#005EA6] to-[#0077c8] hover:from-[#006ec4] text-white text-xs font-extrabold border border-sky-400/50 inline-flex items-center gap-2 cursor-pointer shadow-lg"
-              >
-                <Briefcase className="w-4 h-4 text-[#00D7FF]" />
-                <span>Ouvrir Mon Musala</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+          {/* Role-specific quick summary bar */}
+          <div className={`grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-2xl border ${roleTheme.highlightSurfaceClass}`}>
+            {roleTheme.key === 'customer_manager' && (
+              <>
+                <div>
+                  <div className="text-[11px] text-slate-400">Espace dédié</div>
+                  <div className="text-xs font-bold text-white mt-0.5">{roleTheme.profileHeadline}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Canal client privilégié</div>
+                  <div className="text-xs font-bold text-sky-200 mt-0.5 capitalize">
+                    {userProfile?.preferredContact || 'whatsapp'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Portail client sans compte</div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('musala_client')}
+                    className="text-xs font-bold text-[#00D7FF] hover:underline mt-0.5 cursor-pointer"
+                  >
+                    Ouvrir /musala/client →
+                  </button>
+                </div>
+              </>
             )}
-            {isAdmin && (isPrimaryOwner || sessionStatus === 'active') && (
-              <button
-                type="button"
-                onClick={() => onNavigate('admin')}
-                className="px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/15 text-slate-100 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-sky-300" />
-                <span>Admin Site</span>
-              </button>
+            {roleTheme.key === 'project_manager' && (
+              <>
+                <div>
+                  <div className="text-[11px] text-slate-400">Responsabilité</div>
+                  <div className="text-xs font-bold text-white mt-0.5">{roleTheme.profileHeadline}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Validation & Équipes</div>
+                  <div className="text-xs font-bold text-indigo-200 mt-0.5">
+                    Constats D1 · Équipes BOTH · Devis projets
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Autorité financière D2</div>
+                  <div className="text-xs font-bold text-emerald-300 mt-0.5">
+                    Conversion & dérogation tracée active
+                  </div>
+                </div>
+              </>
+            )}
+            {roleTheme.key === 'team_lead' && (
+              <>
+                <div>
+                  <div className="text-[11px] text-slate-400">Commandement</div>
+                  <div className="text-xs font-bold text-white mt-0.5">{roleTheme.profileHeadline}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Actions terrain</div>
+                  <div className="text-xs font-bold text-amber-200 mt-0.5">
+                    Répartition tâches · Vérification étape 1
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Fiche technicien liée</div>
+                  <div className="text-xs font-mono font-bold text-slate-200 mt-0.5">
+                    {linkedWorker?.professionalId || 'Encadrement uniquement'}
+                  </div>
+                </div>
+              </>
+            )}
+            {roleTheme.key === 'worker' && (
+              <>
+                <div>
+                  <div className="text-[11px] text-slate-400">Métier officiel ICDD</div>
+                  <div className="text-xs font-bold text-white mt-0.5">
+                    {linkedWorker?.primaryTradeName || linkedWorker?.functionTitle || 'Technicien ICDD'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Équipe habituelle</div>
+                  <div className="text-xs font-bold text-emerald-200 mt-0.5">
+                    {linkedWorker?.primaryTeamName || 'En attente d’affectation'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Compétences & demandes</div>
+                  <div className="text-xs font-bold text-slate-200 mt-0.5 tabular-nums">
+                    {linkedWorker?.skills?.length || 0} compétence(s) · {myPendingRequests.length} demande(s)
+                  </div>
+                </div>
+              </>
+            )}
+            {roleTheme.key === 'admin' && (
+              <>
+                <div>
+                  <div className="text-[11px] text-slate-400">Niveau d’autorité</div>
+                  <div className="text-xs font-bold text-white mt-0.5">
+                    {isPrimaryOwner ? 'Propriétaire principal (OWNER)' : isDG ? 'Direction Générale (DG)' : 'Administrateur technique'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Gouvernance</div>
+                  <div className="text-xs font-bold text-violet-200 mt-0.5">
+                    {musalaAccess.spaces.length} espace(s) Musala accessibles
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Journal & habilitations</div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenMusalaSpace('admin')}
+                    className="text-xs font-bold text-violet-300 hover:underline mt-0.5 cursor-pointer"
+                  >
+                    Ouvrir la console gouvernance →
+                  </button>
+                </div>
+              </>
+            )}
+            {roleTheme.key === 'client' && (
+              <>
+                <div>
+                  <div className="text-[11px] text-slate-400">Statut du compte</div>
+                  <div className="text-xs font-bold text-white mt-0.5">Client ICDD</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Réalisations sauvegardées</div>
+                  <div className="text-xs font-bold text-sky-200 mt-0.5 tabular-nums">
+                    {favoriteProjects.length} projet(s) favori(s)
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Suivi chantier</div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('musala_client')}
+                    className="text-xs font-bold text-[#00D7FF] hover:underline mt-0.5 cursor-pointer"
+                  >
+                    Accéder avec code secret →
+                  </button>
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -515,10 +694,11 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
         </AlertBanner>
       )}
 
-      {/* 4 Universal Profile Tabs */}
+      {/* 4 Universal Profile Tabs (role-accented) */}
       <TabStrip
         ariaLabel="Sections du profil personnel"
         activeId={activeTab}
+        accent={roleTheme.accent}
         onSelect={(id) => setActiveTab(id as ProfileTab)}
         items={[
           { id: 'info', label: 'Mes informations', icon: UserIcon },
@@ -542,6 +722,7 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
       {activeTab === 'info' && (
         <div className="space-y-4">
           <SectionCard
+            accent={roleTheme.accent}
             title="Identité & coordonnées"
             subtitle="Vos informations personnelles autorisées (liées à votre UID Firebase Auth)."
             action={
@@ -647,44 +828,48 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
       {activeTab === 'musala' && (
         <div className="space-y-4">
           <SectionCard
+            accent={roleTheme.accent}
             title="Mon Musala"
             subtitle="Vos accès opérationnels sont calculés automatiquement depuis vos rôles et permissions vérifiés côté serveur."
           >
             {musalaAccess.canAccessMusala ? (
               <div className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                  {musalaAccess.spaces.map((space) => (
-                    <button
-                      key={space.id}
-                      type="button"
-                      onClick={() => onOpenMusalaSpace(space.id)}
-                      className="text-left p-4 rounded-2xl bg-slate-950/75 hover:bg-slate-800/80 border border-white/12 hover:border-sky-400/50 transition-all group cursor-pointer flex flex-col justify-between gap-3"
-                    >
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="text-sm font-extrabold text-white group-hover:text-[#00D7FF] transition-colors">
-                            {space.label}
-                          </span>
-                          <StatusBadge
-                            tone={space.isPrimary ? 'accent' : 'info'}
-                          >
-                            {space.isPrimary
-                              ? 'Espace principal'
-                              : space.grantSource === 'admin_authority'
-                              ? 'Supervision admin'
-                              : 'Permission accordée'}
-                          </StatusBadge>
+                  {musalaAccess.spaces.map((space) => {
+                    const spaceTheme = getRoleVisualTheme(space.id);
+                    return (
+                      <button
+                        key={space.id}
+                        type="button"
+                        onClick={() => onOpenMusalaSpace(space.id)}
+                        className={`text-left p-4 rounded-2xl border transition-all group cursor-pointer flex flex-col justify-between gap-3 ${spaceTheme.highlightSurfaceClass} hover:bg-slate-800/85`}
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-sm font-extrabold text-white group-hover:underline">
+                              {space.label}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${spaceTheme.roleTagClass}`}
+                            >
+                              {space.isPrimary
+                                ? 'Espace principal'
+                                : space.grantSource === 'admin_authority'
+                                ? 'Supervision admin'
+                                : 'Permission accordée'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-300 leading-relaxed">
+                            {space.description}
+                          </p>
                         </div>
-                        <p className="text-xs text-slate-400 leading-relaxed">
-                          {space.description}
-                        </p>
-                      </div>
-                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-300 group-hover:text-white">
-                        <span>Accéder à cet espace</span>
-                        <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                      </div>
-                    </button>
-                  ))}
+                        <div className={`inline-flex items-center gap-1.5 text-xs font-bold ${spaceTheme.eyebrowClass} group-hover:text-white`}>
+                          <span>Accéder à {spaceTheme.musalaTitle}</span>
+                          <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
                 <p className="text-[11px] text-slate-500">
                   Vous ne voyez ici que les espaces autorisés pour votre compte. Tout accès direct à un espace non autorisé est bloqué par les règles serveur.
@@ -750,6 +935,7 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
         <div className="space-y-4">
           {linkedWorker && (
             <SectionCard
+              accent={roleTheme.accent}
               title="Activité professionnelle Musala"
               subtitle={`Fiche liée : ${linkedWorker.professionalId} — ${linkedWorker.functionTitle}`}
               action={
@@ -786,6 +972,7 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
           )}
 
           <SectionCard
+            accent={roleTheme.accent}
             title={`Réalisations favorites (${favoriteProjects.length})`}
             action={
               <button
@@ -841,6 +1028,7 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
       {activeTab === 'settings' && (
         <div className="space-y-4">
           <SectionCard
+            accent={roleTheme.accent}
             title="Préférences de communication"
             subtitle="Paramètres personnels stockés sur votre profil Firestore."
           >
@@ -898,6 +1086,7 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
           </SectionCard>
 
           <SectionCard
+            accent={roleTheme.accent}
             title="Sécurité & session"
             subtitle="Gestion de votre mot de passe Firebase Auth et déconnexion."
           >

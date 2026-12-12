@@ -1640,4 +1640,143 @@ describe('ICDD + Musala Firestore Security Rules (32 Scenarios)', () => {
     await assertSucceeds(getDoc(doc(workerADb, 'musala_skills', 'sk_pm_ok')));
     await assertFails(deleteDoc(doc(pmDb, 'musala_skills', 'sk_pm_ok')));
   });
+
+  it('38. Team Lead CAN submit musala_team_requests & internal musala_worker_reviews on assigned project; Worker rejected; PM approves request', async () => {
+    const leadADb = testEnv.authenticatedContext(LEAD_A_UID).firestore();
+    const leadBDb = testEnv.authenticatedContext(LEAD_B_UID).firestore();
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+
+    // Assigned Lead A submits a team help/replacement request on proj_1
+    await assertSucceeds(
+      setDoc(doc(leadADb, 'musala_team_requests', 'treq_lead_a'), {
+        id: 'treq_lead_a',
+        type: 'replace_worker',
+        projectId: 'proj_1',
+        projectName: 'Projet 1',
+        requestedByUid: LEAD_A_UID,
+        requestedByName: 'Lead A',
+        targetWorkerId: WORKER_A_ID,
+        targetWorkerName: 'Worker A',
+        suggestedWorkerId: WORKER_B_ID,
+        suggestedWorkerName: 'Worker B',
+        reason: 'Remplacement temporaire pour indisponibilité',
+        urgency: 'high',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Unassigned Lead B and Worker A CANNOT submit team requests
+    await assertFails(
+      setDoc(doc(leadBDb, 'musala_team_requests', 'treq_lead_b'), {
+        id: 'treq_lead_b',
+        type: 'help_resource',
+        projectId: 'proj_1',
+        projectName: 'Projet 1',
+        requestedByUid: LEAD_B_UID,
+        requestedByName: 'Lead B',
+        reason: 'Demande non autorisée sur projet non affecté',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(workerADb, 'musala_team_requests', 'treq_worker'), {
+        id: 'treq_worker',
+        type: 'help_resource',
+        projectId: 'proj_1',
+        projectName: 'Projet 1',
+        requestedByUid: WORKER_A_UID,
+        requestedByName: 'Worker A',
+        reason: 'Un travailleur ne peut pas créer une demande équipe',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // PM approves the pending request
+    await assertSucceeds(
+      updateDoc(doc(pmDb, 'musala_team_requests', 'treq_lead_a'), {
+        status: 'approved',
+        pmNote: 'Remplacement validé pour la semaine',
+        reviewedByUid: PM_UID,
+        reviewedByName: 'PM 1',
+        reviewedAt: '2026-12-12T10:00:00Z',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Assigned Lead A submits internal evaluation for Worker A on proj_1
+    await assertSucceeds(
+      setDoc(doc(leadADb, 'musala_worker_reviews', 'rev_lead_a'), {
+        id: 'rev_lead_a',
+        reviewType: 'internal',
+        reviewerUid: LEAD_A_UID,
+        reviewerName: 'Lead A',
+        workerId: WORKER_A_ID,
+        workerName: 'Worker A',
+        projectId: 'proj_1',
+        missionCode: 'M-01',
+        ratings: {
+          quality: 5,
+          professionalism: 4,
+          punctuality: 5,
+          communication: 4,
+          compliance: 5,
+          overall: 5,
+        },
+        comment: 'Très bon travail sur site.',
+        moderationStatus: 'visible',
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('39. PM CAN manage quotes and publish musala_client_views, while Worker and Team Lead CANNOT', async () => {
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+    const leadADb = testEnv.authenticatedContext(LEAD_A_UID).firestore();
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+
+    await assertSucceeds(
+      setDoc(doc(pmDb, 'quotes', 'quote_pm_1'), {
+        id: 'quote_pm_1',
+        clientName: 'Client 1',
+        serviceType: 'Peinture',
+        totalAmount: 12000,
+        status: 'sent',
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(leadADb, 'quotes', 'quote_lead_bad'), {
+        id: 'quote_lead_bad',
+        clientName: 'Client X',
+        totalAmount: 1000,
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(pmDb, 'musala_client_views', VALID_TOKEN_HASH), {
+        projectCode: 'ICDD-P-2026-001',
+        title: 'Projet 1',
+        status: 'in_progress',
+        progressPercentage: 45,
+        active: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(workerADb, 'musala_client_views', VALID_TOKEN_HASH), {
+        projectCode: 'ICDD-P-2026-001',
+        title: 'Hijack',
+        active: true,
+      })
+    );
+  });
 });

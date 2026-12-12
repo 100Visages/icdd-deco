@@ -638,11 +638,31 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
                   onUpsertAdmin={upsertSecondaryAdmin}
                   onNotify={notify}
                 />
-                <div className="rounded-2xl bg-slate-900/60 border border-white/10 p-4 sm:p-5">
-                  <h3 className="text-sm font-bold text-white mb-4">
-                    Utilisateurs, rôles métier, matrice des permissions &amp; logs d’audit
-                  </h3>
-                  <AdminWorkspace onNotify={(m) => notify(m, 'success')} />
+                <div className="rounded-2xl bg-slate-900/60 border border-white/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">
+                      Utilisateurs, rôles métier, matrice des permissions &amp; logs d’audit
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-1">
+                      La gestion complète des comptes travailleurs, métiers, équipes et journaux d’audit est centralisée dans la console Musala.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveModule('musala')}
+                      className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Ouvrir la console Musala
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('musala')}
+                      className="px-3.5 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Musala plein écran
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

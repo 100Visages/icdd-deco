@@ -174,6 +174,9 @@ export interface ClientQuote {
   archived?: boolean;
   musalaOrderId?: string;
   musalaOrderCode?: string;
+  projectId?: string;
+  projectCode?: string;
+  depositRequiredPercent?: number;
   transferredBy?: string;
   transferredAt?: string;
   createdAt?: any;

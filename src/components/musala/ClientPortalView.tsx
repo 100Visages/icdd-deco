@@ -14,6 +14,8 @@ import {
   Loader2,
   ShieldCheck,
   LogOut,
+  Truck,
+  Wallet,
 } from 'lucide-react';
 import { NavTab } from '../../types';
 import { EligibleReviewTarget, MusalaClientView } from '../../types/musala';
@@ -316,24 +318,125 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({ onNavigate }
             </div>
           )}
 
-          {portalView.authorizedFinancials?.showToClient && (
-            <div className="p-5 rounded-2xl bg-slate-950/80 border border-white/15 space-y-2">
-              <h2 className="font-black text-white flex items-center gap-2 text-sm">
-                <FileText className="w-4 h-4 text-sky-300" /> Informations commerciales
-              </h2>
-              {portalView.authorizedFinancials.acceptedAmount != null && (
-                <p className="text-slate-300">
-                  Montant : <strong className="text-white">{portalView.authorizedFinancials.acceptedAmount} {portalView.authorizedFinancials.currency || 'USD'}</strong>
+          {portalView.authorizedFinancials?.showToClient && (() => {
+            const fin = portalView.authorizedFinancials!;
+            const currency = fin.currency || 'USD';
+            const total = fin.acceptedAmount ?? 0;
+            const paid = fin.depositAmount ?? 0;
+            const remaining =
+              fin.remainingAmount != null
+                ? fin.remainingAmount
+                : total > 0
+                  ? Math.max(0, total - paid)
+                  : 0;
+            return (
+              <div className="p-5 rounded-2xl bg-slate-950/80 border border-white/15 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-black text-white flex items-center gap-2 text-sm">
+                    <Wallet className="w-4 h-4 text-sky-300" /> Paiements & situation financière
+                  </h2>
+                  {fin.quoteReference && (
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 font-bold">
+                      Devis : {fin.quoteReference}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-[11px]">
+                  <div className="p-2.5 rounded-xl bg-slate-900/75 border border-white/10">
+                    <div className="text-slate-400">Montant convenu</div>
+                    <div className="font-bold text-white mt-0.5">
+                      {fin.acceptedAmount != null ? `${total} ${currency}` : 'À confirmer'}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-900/75 border border-white/10">
+                    <div className="text-slate-400">Déjà payé</div>
+                    <div className="font-bold text-emerald-300 mt-0.5">
+                      {paid} {currency}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-900/75 border border-white/10">
+                    <div className="text-slate-400">Reste à payer</div>
+                    <div className="font-bold text-amber-300 mt-0.5">
+                      {fin.acceptedAmount != null ? `${remaining} ${currency}` : '—'}
+                    </div>
+                  </div>
+                </div>
+                <p className="text-slate-300 text-[11px]">
+                  Statut avance{fin.depositRequiredPercent != null ? ` (${fin.depositRequiredPercent}% requis)` : ''} :{' '}
+                  <strong className={fin.depositPaid ? 'text-emerald-300' : 'text-amber-300'}>
+                    {fin.depositPaid ? 'Acompte confirmé ✓' : 'En attente de règlement'}
+                  </strong>
                 </p>
-              )}
-              <p className="text-slate-300">
-                Acompte : <strong className={portalView.authorizedFinancials.depositPaid ? 'text-emerald-300' : 'text-amber-300'}>
-                  {portalView.authorizedFinancials.depositPaid ? 'Reçu' : 'En attente'}
-                </strong>
-              </p>
-            </div>
-          )}
+                {Array.isArray(fin.paymentsSummary) && fin.paymentsSummary.length > 0 && (
+                  <div className="space-y-1 pt-2 border-t border-white/10 max-h-32 overflow-y-auto text-[11px]">
+                    <div className="text-[10px] uppercase font-bold text-slate-400">
+                      Historique des paiements ({fin.paymentsSummary.length})
+                    </div>
+                    {fin.paymentsSummary.map((p, i) => (
+                      <div key={i} className="flex justify-between gap-2 text-slate-300">
+                        <span>
+                          {p.date} · {p.method}
+                          {p.reference ? ` (${p.reference})` : ''}
+                        </span>
+                        <span className="font-bold text-emerald-300">
+                          {p.amount} {p.currency || currency}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
+
+        {/* Livraison & Prochaines étapes */}
+        {(portalView.deliveryInfo || portalView.stagesSummary.length > 0) && (() => {
+          const upcomingStages = portalView.stagesSummary.filter((s) => s.status !== 'completed');
+          return (
+            <div className="p-5 rounded-2xl bg-slate-950/80 border border-white/15 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <h2 className="font-black text-white text-sm flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-sky-300" /> Informations de livraison
+                </h2>
+                <p className="text-slate-300">
+                  Lieu : <strong className="text-white">{portalView.deliveryInfo?.location || portalView.siteLocation}</strong>
+                </p>
+                <p className="text-slate-300">
+                  Date cible : <strong className="text-sky-300">{portalView.deliveryInfo?.targetDate || 'À confirmer'}</strong>
+                </p>
+                {portalView.deliveryInfo?.notes && (
+                  <p className="text-slate-300 bg-slate-900/75 p-2.5 rounded-xl border border-white/10 text-[11px]">
+                    {portalView.deliveryInfo.notes}
+                  </p>
+                )}
+              </div>
+              <div className="space-y-2">
+                <h2 className="font-black text-white text-sm flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-sky-300" /> Prochaines étapes
+                </h2>
+                {upcomingStages.length === 0 ? (
+                  <p className="text-slate-300 text-[11px]">
+                    {portalView.stagesSummary.length > 0
+                      ? 'Toutes les étapes publiées sont terminées. Préparation de la livraison finale.'
+                      : `Phase actuelle : ${portalView.activeStageName || ORDER_STATUS_LABELS[portalView.orderStatus] || portalView.orderStatus}`}
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {upcomingStages.map((st) => (
+                      <div key={st.id} className="p-2 rounded-lg bg-slate-900/75 border border-white/10 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-white">{st.order}. {st.name}</span>
+                        <span className="text-sky-300 uppercase font-bold text-[10px]">
+                          {st.status === 'in_progress' ? 'En cours' : 'À venir'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Étapes publiées uniquement */}
         <div className="p-5 rounded-2xl bg-slate-950/80 border border-white/15 space-y-3">
@@ -342,13 +445,25 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({ onNavigate }
             <p className="text-slate-400">Les étapes techniques apparaîtront ici dès leur validation et publication par ICDD.</p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {portalView.stagesSummary.map((st) => (
-                <div key={st.id} className="p-3.5 rounded-xl bg-emerald-950/30 border border-emerald-500/30 space-y-1">
-                  <div className="font-bold text-white">{st.order}. {st.name}</div>
-                  <div className="text-[10px] uppercase font-bold text-emerald-300">{st.status}</div>
-                  {st.clientNote && <p className="text-slate-300 text-[11px]">{st.clientNote}</p>}
-                </div>
-              ))}
+              {portalView.stagesSummary.map((st) => {
+                const isDone = st.status === 'completed';
+                return (
+                  <div
+                    key={st.id}
+                    className={`p-3.5 rounded-xl border space-y-1 ${
+                      isDone
+                        ? 'bg-emerald-950/30 border-emerald-500/30'
+                        : 'bg-slate-900/75 border-sky-400/25'
+                    }`}
+                  >
+                    <div className="font-bold text-white">{st.order}. {st.name}</div>
+                    <div className={`text-[10px] uppercase font-bold ${isDone ? 'text-emerald-300' : 'text-sky-300'}`}>
+                      {isDone ? 'Terminée ✓' : st.status === 'in_progress' ? 'En cours' : st.status}
+                    </div>
+                    {st.clientNote && <p className="text-slate-300 text-[11px]">{st.clientNote}</p>}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

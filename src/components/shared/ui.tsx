@@ -11,6 +11,47 @@ import {
 } from 'lucide-react';
 
 export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'accent';
+export type AccentTheme = 'sky' | 'indigo' | 'amber' | 'emerald' | 'violet';
+
+const ACCENT_ACTIVE_TAB: Record<AccentTheme, string> = {
+  sky: 'bg-[#005EA6] text-white border-sky-400/55 shadow-sm shadow-sky-950/50',
+  indigo: 'bg-indigo-600 text-white border-indigo-400/55 shadow-sm shadow-indigo-950/50',
+  amber: 'bg-amber-500 text-slate-950 border-amber-300/70 shadow-sm shadow-amber-950/40',
+  emerald: 'bg-emerald-600 text-white border-emerald-400/55 shadow-sm shadow-emerald-950/50',
+  violet: 'bg-violet-600 text-white border-violet-400/55 shadow-sm shadow-violet-950/50',
+};
+
+const ACCENT_ICON_IDLE: Record<AccentTheme, string> = {
+  sky: 'text-sky-400',
+  indigo: 'text-indigo-400',
+  amber: 'text-amber-400',
+  emerald: 'text-emerald-400',
+  violet: 'text-violet-400',
+};
+
+const ACCENT_ICON_ACTIVE: Record<AccentTheme, string> = {
+  sky: 'text-[#00D7FF]',
+  indigo: 'text-indigo-100',
+  amber: 'text-slate-950',
+  emerald: 'text-emerald-100',
+  violet: 'text-violet-100',
+};
+
+const ACCENT_HOVER_BORDER: Record<AccentTheme, string> = {
+  sky: 'hover:border-sky-400/45 hover:bg-slate-800/85',
+  indigo: 'hover:border-indigo-400/45 hover:bg-slate-800/85',
+  amber: 'hover:border-amber-400/45 hover:bg-slate-800/85',
+  emerald: 'hover:border-emerald-400/45 hover:bg-slate-800/85',
+  violet: 'hover:border-violet-400/45 hover:bg-slate-800/85',
+};
+
+const ACCENT_CARD_TOP: Record<AccentTheme, string> = {
+  sky: 'border-t-sky-400/35',
+  indigo: 'border-t-indigo-400/35',
+  amber: 'border-t-amber-400/35',
+  emerald: 'border-t-emerald-400/35',
+  violet: 'border-t-violet-400/35',
+};
 
 const TONE_STYLES: Record<BadgeTone, string> = {
   neutral: 'bg-slate-800/80 text-slate-300 border-slate-700/70',
@@ -43,10 +84,15 @@ export const SectionCard: React.FC<{
   children: React.ReactNode;
   className?: string;
   bodyClassName?: string;
-}> = ({ title, subtitle, action, children, className = '', bodyClassName = 'p-4 sm:p-5' }) => (
-  <section className={`rounded-2xl bg-slate-900/75 border border-white/[0.08] shadow-sm ${className}`}>
+  accent?: AccentTheme;
+}> = ({ title, subtitle, action, children, className = '', bodyClassName = 'p-4 sm:p-5', accent }) => (
+  <section
+    className={`rounded-2xl bg-slate-900/80 border border-white/10 ${
+      accent ? ACCENT_CARD_TOP[accent] : ''
+    } ${className}`}
+  >
     {(title || action) && (
-      <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           {title && <h3 className="text-sm font-bold text-white tracking-tight">{title}</h3>}
           {subtitle && <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">{subtitle}</p>}
@@ -64,8 +110,9 @@ export const StatCard: React.FC<{
   sub?: string;
   icon?: React.ReactNode;
   tone?: 'default' | 'success' | 'warning' | 'danger' | 'info';
+  accent?: AccentTheme;
   onClick?: () => void;
-}> = ({ label, value, sub, icon, tone = 'default', onClick }) => {
+}> = ({ label, value, sub, icon, tone = 'default', accent = 'sky', onClick }) => {
   const borderTone =
     tone === 'danger'
       ? 'border-rose-500/35 bg-rose-950/25'
@@ -75,7 +122,7 @@ export const StatCard: React.FC<{
       ? 'border-emerald-500/25 bg-slate-900/80'
       : tone === 'info'
       ? 'border-sky-500/25 bg-slate-900/80'
-      : 'border-white/[0.08] bg-slate-900/80';
+      : 'border-white/10 bg-slate-900/80';
 
   const valueTone =
     tone === 'success'
@@ -93,8 +140,8 @@ export const StatCard: React.FC<{
     <Tag
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`text-left w-full rounded-2xl border p-4 sm:p-5 transition ${borderTone} ${
-        onClick ? 'hover:border-sky-400/40 hover:bg-slate-800/80 cursor-pointer' : ''
+      className={`text-left w-full rounded-2xl border p-4 sm:p-5 transition-colors duration-150 ${borderTone} ${
+        onClick ? `${ACCENT_HOVER_BORDER[accent]} cursor-pointer` : ''
       }`}
     >
       <div className="flex items-start justify-between gap-2">
@@ -332,15 +379,17 @@ export const TabStrip: React.FC<{
   activeId: string;
   onSelect: (id: string) => void;
   ariaLabel?: string;
-}> = ({ items, activeId, onSelect, ariaLabel = 'Navigation des onglets' }) => (
+  accent?: AccentTheme;
+}> = ({ items, activeId, onSelect, ariaLabel = 'Navigation des onglets', accent = 'sky' }) => (
   <div
     role="tablist"
     aria-label={ariaLabel}
-    className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-2 border-b border-white/10"
+    className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar p-1.5 rounded-2xl bg-slate-950/75 border border-white/10"
   >
     {items.map((item) => {
       const Icon = item.icon;
       const active = activeId === item.id;
+      const isAmberActive = active && accent === 'amber';
       return (
         <button
           key={item.id}
@@ -348,18 +397,29 @@ export const TabStrip: React.FC<{
           type="button"
           aria-selected={active}
           onClick={() => onSelect(item.id)}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0 ${
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors duration-150 cursor-pointer ${
             active
-              ? 'bg-[#005EA6] text-white border border-sky-400/50 shadow-sm'
-              : 'bg-slate-900/75 text-slate-300 border border-white/[0.08] hover:bg-slate-800/80 hover:text-white'
+              ? ACCENT_ACTIVE_TAB[accent]
+              : 'bg-transparent text-slate-300 border-transparent hover:bg-slate-800/80 hover:text-white'
           }`}
         >
-          {Icon && <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#00D7FF]' : 'text-sky-400/80'}`} aria-hidden="true" />}
+          {Icon && (
+            <Icon
+              className={`w-3.5 h-3.5 shrink-0 ${
+                active ? ACCENT_ICON_ACTIVE[accent] : ACCENT_ICON_IDLE[accent]
+              }`}
+              aria-hidden="true"
+            />
+          )}
           <span>{item.label}</span>
           {typeof item.badge === 'number' && item.badge > 0 && (
             <span
-              className={`ml-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
-                active ? 'bg-white/20 text-white' : 'bg-sky-500/20 text-sky-300'
+              className={`ml-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                isAmberActive
+                  ? 'bg-slate-950/20 text-slate-950'
+                  : active
+                  ? 'bg-white/20 text-white'
+                  : 'bg-white/10 text-slate-200'
               }`}
             >
               {item.badge}

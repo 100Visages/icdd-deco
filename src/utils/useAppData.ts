@@ -725,7 +725,7 @@ export function useQuotes(enabled = true) {
       resourceType: 'quotes',
       resourceId: id,
       details: `Devis ${quoteCode} pour ${quote.clientName} (${quote.totalAmount ?? quote.estimatedBudgetMax ?? 0} USD)`,
-      actorRole: 'admin',
+      actorRole: 'staff',
     });
     return id;
   };
@@ -744,7 +744,7 @@ export function useQuotes(enabled = true) {
       resourceType: 'quotes',
       resourceId: quoteId,
       details: `Mise à jour devis ${quoteId} (statut=${updates.status || 'inchangé'})`,
-      actorRole: 'admin',
+      actorRole: 'staff',
     });
   };
 
@@ -759,7 +759,7 @@ export function useQuotes(enabled = true) {
       resourceType: 'quotes',
       resourceId: quoteId,
       details: `Statut devis → ${status}`,
-      actorRole: 'admin',
+      actorRole: 'staff',
     });
   };
 

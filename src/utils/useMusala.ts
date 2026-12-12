@@ -22,6 +22,7 @@ import { PRIMARY_OWNER_UID, useAuth } from '../context/AuthContext';
 import { UserProfile, UserProfileStatus, UserRole } from '../types';
 import {
   DEFAULT_SEED_TRADES,
+  EligibleReviewTarget,
   MusalaActivityLog,
   MusalaAssignment,
   MusalaClientAccess,
@@ -29,6 +30,7 @@ import {
   MusalaConstat,
   MusalaNotification,
   MusalaOrder,
+  MusalaOrderPaymentEntry,
   MusalaPermission,
   MusalaPositionRequest,
   MusalaProgressReport,
@@ -38,17 +40,20 @@ import {
   MusalaStaffDirectoryEntry,
   MusalaTask,
   MusalaTeam,
+  MusalaTeamRequest,
+  MusalaTeamRequestType,
   MusalaTrade,
   MusalaUserPermissionsDoc,
   MusalaWorker,
   MusalaWorkerReview,
   MissionStatus,
+  PublishedClientMessage,
   SkillLevel,
   WorkerAvailability,
   WorkerMatchingEvaluation,
   WorkerSkillStatus,
 } from '../types/musala';
-import { generateSecretAccessToken, sha256Hex } from './musalaHelpers';
+import { generateSecretAccessToken, ORDER_STATUS_LABELS, sha256Hex } from './musalaHelpers';
 import { omitUndefined } from './firestoreClean';
 import {
   buildAtomicOrderToProjectConversion,
@@ -60,12 +65,15 @@ import {
   buildWorkerSkillDeclarationUpdate,
   closeTemporaryTeamAssignmentHistory,
   computeMissionReassignment,
+  computeOrderPaymentSummary,
   computeTeamMembersBidirectionalSync,
   computeUserWorkerBidirectionalLinkPlan,
   computeWorkerPermanentTeamSync,
   recomputeProjectAssignedUids,
   validateAndBuildTradePayload,
+  validateCmOrderFinancialUpdate,
   validateTaskStageMembership,
+  validateTeamRequestInput,
   validateWorkerAssignable,
 } from './musalaCoreLogic';
 import {
@@ -554,6 +562,25 @@ export function useMusalaOrders(enabled = true) {
 
   const saveOrder = async (order: MusalaOrder, actionLabel = 'order.save') => {
     const docId = order.id || `ord_${Date.now()}`;
+    const existing = orders.find((o) => o.id === docId);
+    if (
+      existing &&
+      userProfile?.role === 'customer_manager' &&
+      !isAdmin &&
+      !isPrimaryOwner &&
+      !isDG
+    ) {
+      const guard = validateCmOrderFinancialUpdate({
+        existingOrder: existing,
+        nextAcceptedAmount: order.acceptedAmount,
+        nextQuoteAccepted: order.quoteAccepted,
+        nextDepositRequiredPercent: order.depositRequiredPercent,
+        canOverrideLockedTerms: false,
+      });
+      if (!guard.ok) {
+        throw new Error('error' in guard ? guard.error : 'Modification financière non autorisée.');
+      }
+    }
     await setDoc(
       doc(db, 'musala_orders', docId),
       omitUndefined({
@@ -569,9 +596,134 @@ export function useMusalaOrders(enabled = true) {
       resourceType: 'musala_orders',
       resourceId: docId,
       details: `Commande ${order.orderCode} (${order.clientName}) — statut: ${order.status}`,
-      actorRole: user?.uid === PRIMARY_OWNER_UID ? 'owner' : 'customer_manager',
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'customer_manager',
     });
     return docId;
+  };
+
+  /**
+   * Append-only transactional payment entry on a Musala order.
+   * Guarantees paymentHistory can only grow and depositAmount cannot decrease.
+   */
+  const recordAppendOnlyOrderPayment = async (
+    orderId: string,
+    params: {
+      amount: number;
+      method: string;
+      reference?: string;
+      note?: string;
+      defaultDepositPercent?: number;
+    }
+  ) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const numericAmount = Number(params.amount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      throw new Error('Saisissez un montant de paiement positif.');
+    }
+
+    const todayIso = new Date().toISOString().split('T')[0];
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Responsable Client'
+    ).slice(0, 120);
+    const orderRef = doc(db, 'musala_orders', orderId);
+
+    const result = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(orderRef);
+      if (!snap.exists()) throw new Error('Commande introuvable.');
+      const liveOrder = { id: snap.id, ...(snap.data() as Omit<MusalaOrder, 'id'>) };
+      const currency = liveOrder.currency || 'USD';
+      const entry: MusalaOrderPaymentEntry = {
+        id: `pay_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        date: todayIso,
+        amount: numericAmount,
+        currency,
+        method: (params.method || 'Autre').trim(),
+        ...(params.reference?.trim() ? { reference: params.reference.trim().slice(0, 80) } : {}),
+        recordedByUid: currentUser.uid,
+        recordedByName: actorName,
+        ...(params.note?.trim() ? { note: params.note.trim().slice(0, 300) } : {}),
+      };
+      const nextHistory = [...(liveOrder.paymentHistory || []), entry];
+      const nextTotal = nextHistory.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+      const summary = computeOrderPaymentSummary(
+        { ...liveOrder, paymentHistory: nextHistory, depositAmount: nextTotal },
+        params.defaultDepositPercent ?? 50
+      );
+      const nextExchangeHistory = [
+        ...(liveOrder.exchangeHistory || []),
+        {
+          date: todayIso,
+          author: actorName,
+          note: `Paiement enregistré : ${numericAmount} ${currency} (${entry.method}${entry.reference ? ` · réf ${entry.reference}` : ''}). Total encaissé : ${nextTotal} ${currency}.`,
+        },
+      ];
+
+      tx.update(orderRef, {
+        paymentHistory: nextHistory,
+        depositAmount: nextTotal,
+        depositPaid: summary.depositThresholdMet,
+        exchangeHistory: nextExchangeHistory,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        orderCode: liveOrder.orderCode,
+        entry,
+        summary,
+        nextTotal,
+      };
+    });
+
+    await logMusalaActivity({
+      action: 'order.record_payment',
+      resourceType: 'musala_orders',
+      resourceId: orderId,
+      details: `Paiement ${result.entry.amount} ${result.entry.currency} (${result.entry.method}) sur ${result.orderCode} — total: ${result.nextTotal}`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'customer_manager',
+    });
+
+    return result;
+  };
+
+  /**
+   * Scoped PM update linking a quote / deposit percent to an order without exposing/altering CM payment history.
+   */
+  const updateOrderTermsAsPm = async (
+    orderId: string,
+    params: {
+      quoteReference?: string;
+      sourceQuoteId?: string;
+      depositRequiredPercent?: number;
+    }
+  ) => {
+    const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (typeof params.quoteReference === 'string') {
+      patch.quoteReference = params.quoteReference.trim().slice(0, 80);
+    }
+    if (typeof params.sourceQuoteId === 'string' && params.sourceQuoteId.trim()) {
+      patch.sourceQuoteId = params.sourceQuoteId.trim().slice(0, 128);
+    }
+    if (
+      typeof params.depositRequiredPercent === 'number' &&
+      Number.isFinite(params.depositRequiredPercent)
+    ) {
+      patch.depositRequiredPercent = Math.min(
+        100,
+        Math.max(0, Math.round(params.depositRequiredPercent))
+      );
+    }
+    await updateDoc(doc(db, 'musala_orders', orderId), patch);
+    await logMusalaActivity({
+      action: 'order.pm_quote_terms',
+      resourceType: 'musala_orders',
+      resourceId: orderId,
+      details: `Conditions devis/acompte PM mises à jour (réf=${params.quoteReference || '—'}, acompte=${params.depositRequiredPercent ?? '—'}%)`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
+    });
   };
 
   /**
@@ -963,6 +1115,8 @@ export function useMusalaOrders(enabled = true) {
     loading,
     error,
     saveOrder,
+    recordAppendOnlyOrderPayment,
+    updateOrderTermsAsPm,
     markOrderConverted,
     convertOrderToProjectAtomic,
     deleteOrder,
@@ -1058,7 +1212,178 @@ export function useMusalaProjects(enabled = true) {
     });
   };
 
-  return { projects, loading, error, saveProject, deleteProject };
+  /**
+   * Allows PM / DG / OWNER to save project updates and publish progress, stages,
+   * delivery details, approved photos, messages, and payment summary to the client portal.
+   */
+  const publishProjectToClientPortal = async (params: {
+    project: MusalaProject;
+    order?: MusalaOrder | null;
+    assignments?: MusalaAssignment[];
+    message?: { title: string; body: string; type: PublishedClientMessage['type'] };
+    photo?: { url: string; title: string };
+    showFinancials?: boolean;
+    defaultDepositPercent?: number;
+  }): Promise<{ projectId: string; portalSynced: boolean }> => {
+    const projectId = await saveProject(params.project);
+    let linkedOrder = params.order || null;
+    if (!linkedOrder && params.project.sourceOrderId) {
+      try {
+        const ordSnap = await getDoc(doc(db, 'musala_orders', params.project.sourceOrderId));
+        if (ordSnap.exists()) {
+          linkedOrder = { id: ordSnap.id, ...(ordSnap.data() as Omit<MusalaOrder, 'id'>) };
+        }
+      } catch {
+        // Order lookup optional if PM only edits project internally
+      }
+    }
+
+    const tokenHash = linkedOrder?.activeAccessTokenHash || null;
+    if (!tokenHash) {
+      return { projectId, portalSynced: false };
+    }
+
+    const existingSnap = await getDoc(doc(db, 'musala_client_views', tokenHash));
+    const prev = existingSnap.exists() ? (existingSnap.data() as MusalaClientView) : null;
+    const todayIso = new Date().toISOString().split('T')[0];
+
+    const messages = [...(prev?.messages || [])];
+    if (params.message?.title?.trim() && params.message?.body?.trim()) {
+      messages.unshift({
+        id: `msg_${Date.now()}`,
+        date: todayIso,
+        author: userProfile?.displayName || user?.displayName || 'Project Manager ICDD',
+        title: params.message.title.trim(),
+        body: params.message.body.trim(),
+        type: params.message.type || 'update',
+      });
+    }
+
+    const approvedMediaUrls = [...(prev?.approvedMediaUrls || [])];
+    if (params.photo?.url?.trim()) {
+      approvedMediaUrls.unshift({
+        url: params.photo.url.trim(),
+        title: params.photo.title?.trim() || 'Suivi chantier ICDD',
+        date: todayIso,
+      });
+    }
+
+    const publishedStages = (params.project.stages || [])
+      .filter((s) => s.publishedToClient)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        status: s.status === 'completed_internal' ? 'completed' : s.status,
+        order: s.order,
+        clientNote: s.clientNote,
+        publishedAt: s.publishedAt,
+      }));
+
+    const activeStage =
+      (params.project.stages || []).find((s) => s.id === params.project.activeStageId) ||
+      (params.project.stages || []).find((s) => s.status === 'in_progress') ||
+      (params.project.stages || [])[0];
+
+    const eligibleReviews: EligibleReviewTarget[] = (params.assignments || [])
+      .filter(
+        (a) =>
+          a.projectId === params.project.id &&
+          (a.status === 'validated' || a.status === 'closed')
+      )
+      .map((a) => ({
+        missionId: a.id,
+        missionCode: a.missionCode,
+        missionTitle: a.title,
+        workerId: a.workerId,
+        workerProfessionalId: a.workerProfessionalId,
+        workerName: a.workerName,
+        workerPhotoUrl: a.workerPhotoUrl,
+        workerRole: a.role,
+      }));
+
+    const paySummary = linkedOrder
+      ? computeOrderPaymentSummary(
+          linkedOrder,
+          params.project.depositRequiredPercent ?? params.defaultDepositPercent ?? 50
+        )
+      : null;
+
+    const shouldShowFin =
+      params.showFinancials !== undefined
+        ? params.showFinancials
+        : Boolean(prev?.authorizedFinancials?.showToClient || linkedOrder?.acceptedAmount || linkedOrder?.depositAmount);
+
+    await setDoc(
+      doc(db, 'musala_client_views', tokenHash),
+      omitUndefined({
+        id: tokenHash,
+        active: true,
+        orderId: linkedOrder?.id || prev?.orderId || params.project.sourceOrderId || params.project.id,
+        orderCode: linkedOrder?.orderCode || prev?.orderCode || params.project.sourceOrderCode || '',
+        orderStatus: linkedOrder?.status || prev?.orderStatus || 'project_created',
+        clientName: linkedOrder?.clientName || params.project.clientName,
+        serviceType: params.project.serviceType,
+        siteLocation: params.project.location,
+        projectId: params.project.id,
+        projectCode: params.project.projectCode || null,
+        projectName: params.project.name,
+        status: params.project.status,
+        progressPercentage: params.project.progressPercentage,
+        activeStageName:
+          activeStage?.name ||
+          publishedStages.slice(-1)[0]?.name ||
+          ORDER_STATUS_LABELS[linkedOrder?.status || 'project_created'],
+        stagesSummary: publishedStages,
+        approvedMediaUrls,
+        messages,
+        deliveryInfo: {
+          location: params.project.deliveryInfo?.location || params.project.location,
+          targetDate:
+            params.project.deliveryInfo?.targetDate ||
+            params.project.targetEndDate ||
+            'À confirmer',
+          notes: params.project.deliveryInfo?.notes,
+        },
+        authorizedFinancials:
+          shouldShowFin && linkedOrder && paySummary
+            ? {
+                showToClient: true,
+                quoteReference: params.project.quoteReference || linkedOrder.quoteReference,
+                acceptedAmount: paySummary.referenceAmount > 0 ? paySummary.referenceAmount : undefined,
+                depositAmount: paySummary.recordedPaymentTotal,
+                depositRequiredPercent: paySummary.requiredDepositPercent,
+                remainingAmount: paySummary.remainingAmount,
+                depositPaid: paySummary.depositThresholdMet,
+                currency: paySummary.currency,
+                paymentsSummary: (linkedOrder.paymentHistory || []).map((p) => ({
+                  date: p.date,
+                  amount: p.amount,
+                  currency: p.currency,
+                  method: p.method,
+                  reference: p.reference,
+                })),
+              }
+            : { showToClient: false, currency: linkedOrder?.currency || 'USD' },
+        ...(eligibleReviews.length > 0 || prev?.eligibleReviews
+          ? { eligibleReviews: eligibleReviews.length > 0 ? eligibleReviews : prev?.eligibleReviews || [] }
+          : {}),
+        updatedAt: serverTimestamp(),
+      }),
+      { merge: true }
+    );
+
+    await logMusalaActivity({
+      action: 'project.publish_client_portal',
+      resourceType: 'musala_client_views',
+      resourceId: params.project.projectCode || params.project.id,
+      details: `Mise à jour projet & portail client publiée (${params.project.progressPercentage}%)`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
+    });
+
+    return { projectId, portalSynced: true };
+  };
+
+  return { projects, loading, error, saveProject, deleteProject, publishProjectToClientPortal };
 }
 
 // ============================================================================
@@ -2820,7 +3145,7 @@ export function useMusalaReports(enabled = true) {
 }
 
 // ============================================================================
-// AFTER_MISSION WORKER REVIEWS
+// AFTER_MISSION & TEAM LEAD INTERNAL WORKER REVIEWS
 // ============================================================================
 export function useMusalaReviews(enabled = true) {
   const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus } = useAuth();
@@ -2843,8 +3168,9 @@ export function useMusalaReviews(enabled = true) {
       userProfile?.role === 'dg' ||
       userProfile?.role === 'project_manager' ||
       userProfile?.role === 'customer_manager';
+    const isLead = userProfile?.role === 'team_lead';
 
-    if (!canListAll && !userProfile?.workerId) {
+    if (!canListAll && !isLead && !userProfile?.workerId) {
       setReviews([]);
       setLoading(false);
       return;
@@ -2854,6 +3180,8 @@ export function useMusalaReviews(enabled = true) {
     const colRef = collection(db, 'musala_worker_reviews');
     const q = canListAll
       ? query(colRef, limit(200))
+      : isLead
+      ? query(colRef, where('reviewerUid', '==', user.uid), limit(100))
       : query(colRef, where('workerId', '==', userProfile!.workerId), limit(100));
 
     const unsubscribe = onSnapshot(
@@ -2871,6 +3199,75 @@ export function useMusalaReviews(enabled = true) {
     );
     return () => unsubscribe();
   }, [enabled, sessionStatus, user?.uid, userProfile?.role, userProfile?.workerId, isAdmin]);
+
+  const submitInternalReview = async (params: {
+    projectId: string;
+    projectCode?: string;
+    missionId?: string;
+    missionCode?: string;
+    orderId?: string;
+    orderCode?: string;
+    worker: MusalaWorker;
+    ratings: MusalaWorkerReview['ratings'];
+    comment: string;
+  }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    if (params.worker.userId && params.worker.userId === currentUser.uid) {
+      throw new Error('Vous ne pouvez pas vous évaluer vous-même.');
+    }
+    const reviewId = `irev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const reviewerName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Chef d’équipe'
+    ).slice(0, 120);
+    const reviewerRole = isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'team_lead';
+
+    await setDoc(
+      doc(db, 'musala_worker_reviews', reviewId),
+      omitUndefined({
+        id: reviewId,
+        reviewType: 'internal' as const,
+        orderId: params.orderId || params.projectId,
+        orderCode: params.orderCode || params.projectCode || '',
+        projectId: params.projectId,
+        missionId: params.missionId || `internal_${params.projectId}`,
+        missionCode: params.missionCode || params.projectCode || 'INTERNE',
+        workerId: params.worker.id,
+        workerProfessionalId: params.worker.professionalId || '',
+        workerName: params.worker.fullName,
+        reviewerUid: currentUser.uid,
+        reviewerName,
+        reviewerRole,
+        ratings: params.ratings,
+        comment: params.comment.trim().slice(0, 2000),
+        moderated: false,
+        moderationStatus: 'visible' as const,
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    if (params.worker.userId) {
+      await sendMusalaNotification({
+        userId: params.worker.userId,
+        title: `Nouvelle évaluation interne (${params.ratings.overall}/5)`,
+        message: `${reviewerName} a publié une évaluation interne sur votre travail.`,
+        type: 'validation',
+      });
+    }
+
+    await logMusalaActivity({
+      action: 'review.submit_internal',
+      resourceType: 'musala_worker_reviews',
+      resourceId: reviewId,
+      details: `Évaluation interne de ${params.worker.fullName} (${params.ratings.overall}/5) sur projet ${params.projectCode || params.projectId}`,
+      actorRole: reviewerRole,
+    });
+
+    return reviewId;
+  };
 
   const moderateReview = async (
     reviewId: string,
@@ -2890,7 +3287,190 @@ export function useMusalaReviews(enabled = true) {
     });
   };
 
-  return { reviews, loading, error, moderateReview };
+  return { reviews, loading, error, submitInternalReview, moderateReview };
+}
+
+// ============================================================================
+// TEAM LEAD -> PM HELP / WORKER ADDITION OR REPLACEMENT REQUESTS
+// ============================================================================
+export function useMusalaTeamRequests(enabled = true) {
+  const { user, userProfile, isPrimaryOwner, isDG, sessionStatus } = useAuth();
+  const [teamRequests, setTeamRequests] = useState<MusalaTeamRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const canReviewAll =
+    isPrimaryOwner ||
+    isDG ||
+    userProfile?.role === 'dg' ||
+    userProfile?.role === 'project_manager';
+  const isLead = userProfile?.role === 'team_lead';
+
+  useEffect(() => {
+    if (!enabled || sessionStatus !== 'active' || !user || (!canReviewAll && !isLead)) {
+      setTeamRequests([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    const colRef = collection(db, 'musala_team_requests');
+    const q = canReviewAll
+      ? query(colRef, limit(150))
+      : query(colRef, where('requestedByUid', '==', user.uid), limit(80));
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MusalaTeamRequest, 'id'>),
+        }));
+        list.sort((a, b) => {
+          const ta = (a.createdAt as Timestamp | undefined)?.toMillis?.() || 0;
+          const tb = (b.createdAt as Timestamp | undefined)?.toMillis?.() || 0;
+          return tb - ta;
+        });
+        setTeamRequests(list);
+        setError(null);
+        setLoading(false);
+      },
+      (err) => {
+        setError(logListenerError(err, OperationType.LIST, 'musala_team_requests'));
+        setTeamRequests([]);
+        setLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, [enabled, sessionStatus, user?.uid, canReviewAll, isLead]);
+
+  const submitTeamRequest = async (params: {
+    type: MusalaTeamRequestType;
+    project: MusalaProject;
+    team?: MusalaTeam | null;
+    suggestedWorker?: MusalaWorker | null;
+    targetWorker?: MusalaWorker | null;
+    reason: string;
+    urgency?: 'normal' | 'high' | 'urgent';
+  }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const check = validateTeamRequestInput({
+      type: params.type,
+      projectId: params.project.id,
+      reason: params.reason,
+      suggestedWorkerId: params.suggestedWorker?.id,
+      targetWorkerId: params.targetWorker?.id,
+    });
+    if (!check.ok) {
+      throw new Error('error' in check ? check.error : 'Demande invalide.');
+    }
+
+    const reqId = `treq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const requesterName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Chef d’équipe'
+    ).slice(0, 120);
+
+    await setDoc(
+      doc(db, 'musala_team_requests', reqId),
+      omitUndefined({
+        id: reqId,
+        type: params.type,
+        projectId: params.project.id,
+        projectCode: params.project.projectCode,
+        projectName: params.project.name,
+        ...(params.team ? { teamId: params.team.id, teamName: params.team.name } : {}),
+        requestedByUid: currentUser.uid,
+        requestedByName: requesterName,
+        ...(params.suggestedWorker
+          ? {
+              suggestedWorkerId: params.suggestedWorker.id,
+              suggestedWorkerName: params.suggestedWorker.fullName,
+              suggestedWorkerCode: params.suggestedWorker.professionalId,
+            }
+          : {}),
+        ...(params.targetWorker
+          ? {
+              targetWorkerId: params.targetWorker.id,
+              targetWorkerName: params.targetWorker.fullName,
+            }
+          : {}),
+        reason: params.reason.trim().slice(0, 1500),
+        urgency: params.urgency || 'normal',
+        status: 'pending' as const,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    if (params.project.managerId && params.project.managerId !== currentUser.uid) {
+      await sendMusalaNotification({
+        userId: params.project.managerId,
+        title: `Demande équipe (${params.project.projectCode || params.project.name})`,
+        message: `${requesterName} : ${params.reason.trim().slice(0, 180)}`,
+        type: 'team_request',
+      });
+    }
+
+    await logMusalaActivity({
+      action: 'team_request.create',
+      resourceType: 'musala_team_requests',
+      resourceId: reqId,
+      details: `Demande ${params.type} sur ${params.project.projectCode || params.project.name}${params.suggestedWorker ? ` (candidat: ${params.suggestedWorker.fullName})` : ''}`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'team_lead',
+    });
+
+    return reqId;
+  };
+
+  const reviewTeamRequest = async (
+    req: MusalaTeamRequest,
+    decision: 'approved' | 'rejected',
+    pmNote = ''
+  ) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const reviewerName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Project Manager'
+    ).slice(0, 120);
+    const nowIso = new Date().toISOString();
+
+    await updateDoc(
+      doc(db, 'musala_team_requests', req.id),
+      omitUndefined({
+        status: decision,
+        pmNote: pmNote.trim().slice(0, 1000),
+        reviewedByUid: currentUser.uid,
+        reviewedByName: reviewerName,
+        reviewedAt: nowIso,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await sendMusalaNotification({
+      userId: req.requestedByUid,
+      title: decision === 'approved' ? 'Demande équipe approuvée' : 'Demande équipe refusée',
+      message: `${req.projectCode || req.projectName} : ${pmNote.trim() || (decision === 'approved' ? 'Validée par le PM.' : 'Non retenue par le PM.')}`,
+      type: 'team_request',
+    });
+
+    await logMusalaActivity({
+      action: `team_request.${decision}`,
+      resourceType: 'musala_team_requests',
+      resourceId: req.id,
+      details: `Demande équipe ${req.id} ${decision === 'approved' ? 'approuvée' : 'refusée'}`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
+    });
+  };
+
+  return { teamRequests, loading, error, submitTeamRequest, reviewTeamRequest };
 }
 
 // ============================================================================

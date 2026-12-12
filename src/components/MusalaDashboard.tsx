@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ShieldCheck,
   ArrowLeft,
-  Clock,
+  Loader2,
   AlertCircle,
   CheckCircle2,
   KeyRound,
@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { NavTab, UserRole } from '../types';
 import { ROLE_LABELS } from '../utils/musalaHelpers';
+import { getRoleVisualTheme } from '../utils/roleTheme';
 import {
   MusalaInternalSpace,
   resolveAuthorizedMusalaSpaces,
@@ -81,7 +82,7 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
     return (
       <div className="w-full h-full pt-28 pb-12 px-4 flex items-center justify-center text-white">
         <div className="p-8 rounded-3xl bg-slate-950/80 backdrop-blur-2xl border border-white/15 text-center space-y-2 shadow-2xl">
-          <Clock className="w-8 h-8 text-sky-300 mx-auto animate-pulse" />
+          <Loader2 className="w-8 h-8 text-sky-300 mx-auto animate-spin" />
           <p className="text-sm font-bold text-slate-200">Vérification de la session et des permissions...</p>
         </div>
       </div>
@@ -231,84 +232,107 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
   const activeSpace: MusalaInternalSpace = access.spaces.some((s) => s.id === selectedSpace)
     ? selectedSpace
     : access.defaultSpace || (effectiveRole as MusalaInternalSpace);
+  const spaceTheme = getRoleVisualTheme(activeSpace);
 
   return (
-    <div id="musala-view-container" className="w-full h-full pt-24 sm:pt-28 pb-16 px-4 sm:px-6 md:px-10 overflow-y-auto text-white">
+    <div id="musala-view-container" className="w-full h-full pt-24 sm:pt-28 pb-16 px-4 sm:px-6 md:px-10 overflow-y-auto text-white custom-scrollbar">
       <div className="max-w-7xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 sm:p-6 rounded-3xl bg-slate-950/85 backdrop-blur-2xl border border-white/20 shadow-2xl">
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => onNavigate('accueil')}
-              className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
-              title="Retour à l'accueil"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <div>
-              <div className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-sky-300">
-                Système Opérationnel Interne • ICDD
-              </div>
-              <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white mt-0.5">
-                Musala — {ROLE_LABELS[activeSpace]}
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="px-3 py-1.5 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 text-xs font-bold">
-              {isPrimaryOwner ? 'Propriétaire principal' : ROLE_LABELS[effectiveRole]}
-            </span>
-            <button
-              onClick={() => onNavigate('profil')}
-              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold border border-white/15 cursor-pointer flex items-center gap-1.5"
-              title="Revenir à votre profil personnel ICDD"
-            >
-              <UserIcon className="w-3.5 h-3.5 text-[#00D7FF]" />
-              <span>Mon profil</span>
-            </button>
-            <button
-              onClick={() => onNavigate('musala_client')}
-              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-white/15 cursor-pointer flex items-center gap-1.5"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-sky-300" />
-              <span>/musala/client</span>
-            </button>
-            {isAdmin && (
+        {/* Role-Themed Musala Header */}
+        <div
+          className={`relative overflow-hidden rounded-3xl backdrop-blur-2xl border shadow-2xl ${spaceTheme.heroSurfaceClass}`}
+        >
+          <div className={`h-[3px] w-full ${spaceTheme.heroTopHighlightClass}`} aria-hidden="true" />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-5 sm:p-6">
+            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
               <button
-                onClick={() => onNavigate('admin')}
-                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold border border-white/15 cursor-pointer flex items-center gap-1.5"
+                type="button"
+                onClick={() => onNavigate('accueil')}
+                className="p-2.5 rounded-xl bg-white/8 hover:bg-white/15 text-white transition-colors cursor-pointer shrink-0 border border-white/10"
+                title="Retour à l'accueil"
+                aria-label="Retour à l'accueil"
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-sky-300" />
-                <span>Admin Boutique</span>
+                <ArrowLeft className="w-4 h-4" />
               </button>
-            )}
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-[11px] font-semibold flex-wrap">
+                  <span className={`uppercase tracking-[0.18em] font-bold ${spaceTheme.eyebrowClass}`}>
+                    ICDD · Musala
+                  </span>
+                  <span className="text-slate-600" aria-hidden="true">/</span>
+                  <span className="text-slate-300 truncate">{spaceTheme.gradeTag}</span>
+                </div>
+                <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white mt-0.5">
+                  {spaceTheme.musalaTitle}
+                </h1>
+                <p className="text-xs text-slate-300 mt-0.5">{spaceTheme.musalaSubtitle}</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
+              <span
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap ${spaceTheme.roleTagClass}`}
+              >
+                {isPrimaryOwner ? 'Propriétaire principal' : ROLE_LABELS[effectiveRole]}
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('profil')}
+                className="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-white text-xs font-semibold border border-white/15 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                title="Revenir à votre profil personnel ICDD"
+              >
+                <UserIcon className={`w-3.5 h-3.5 ${spaceTheme.eyebrowClass}`} />
+                <span>Mon profil</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('musala_client')}
+                className="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-white/15 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-sky-300" />
+                <span>Portail client</span>
+              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('admin')}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-white text-xs font-semibold border border-white/15 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-violet-300" />
+                  <span>Admin Site</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
         {/* Workspace Switcher — strictly lists ONLY spaces authorized by server-backed role/permissions */}
         {access.spaces.length > 1 && (
-          <div className="flex items-center gap-2 flex-wrap p-3 rounded-2xl bg-slate-950/70 border border-white/10 text-xs">
-            <span className="text-slate-400 font-bold uppercase text-[10px] tracking-wider px-2">
+          <div className="flex items-center gap-2 flex-wrap p-2 rounded-2xl bg-slate-950/75 border border-white/10 text-xs">
+            <span className="text-slate-400 font-semibold text-[11px] px-2.5 whitespace-nowrap">
               Espace actif :
             </span>
-            {access.spaces.map((sp) => (
-              <button
-                key={sp.id}
-                onClick={() => {
-                  setSelectedSpace(sp.id);
-                  setDeniedSpaceNotice(null);
-                  onSpaceChange?.(sp.id, false);
-                }}
-                className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-colors ${
-                  activeSpace === sp.id
-                    ? 'bg-sky-500/30 border border-sky-400/60 text-white'
-                    : 'bg-slate-900/70 hover:bg-slate-800 text-slate-300 border border-white/10'
-                }`}
-              >
-                {sp.label}
-              </button>
-            ))}
+            {access.spaces.map((sp) => {
+              const spTheme = getRoleVisualTheme(sp.id);
+              const isSelected = activeSpace === sp.id;
+              return (
+                <button
+                  key={sp.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedSpace(sp.id);
+                    setDeniedSpaceNotice(null);
+                    onSpaceChange?.(sp.id, false);
+                  }}
+                  className={`px-3.5 py-1.5 rounded-xl font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 border ${
+                    isSelected
+                      ? spTheme.primaryButtonClass
+                      : 'bg-transparent hover:bg-slate-800/80 text-slate-300 border-transparent'
+                  }`}
+                >
+                  {sp.label}
+                </button>
+              );
+            })}
           </div>
         )}
 

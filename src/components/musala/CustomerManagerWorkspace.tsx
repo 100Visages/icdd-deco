@@ -13,6 +13,9 @@ import {
   MapPin,
   Phone,
   Lock,
+  Users,
+  AlertCircle,
+  ArrowRight,
 } from 'lucide-react';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
@@ -21,7 +24,6 @@ import {
   EligibleReviewTarget,
   MusalaClientView,
   MusalaOrder,
-  MusalaOrderPaymentEntry,
   MusalaOrderStatus,
   PreferredContactChannel,
   PublishedClientMessage,
@@ -32,32 +34,41 @@ import {
   useMusalaConstats,
   useMusalaOrders,
   useMusalaProjects,
+  useMusalaWorkers,
 } from '../../utils/useMusala';
 import { useMusalaSettings } from '../../utils/useAdminGovernance';
-import { computeOrderPaymentSummary } from '../../utils/musalaCoreLogic';
+import {
+  checkOrderCommercialCompleteness,
+  computeOrderPaymentSummary,
+  isValidatedQuoteTermsLocked,
+  validateCmOrderFinancialUpdate,
+} from '../../utils/musalaCoreLogic';
 import {
   CONSTAT_STATUS_LABELS,
   generateOrderCode,
   getConstatDayLabel,
   getNextConstatDates,
   ORDER_STATUS_LABELS,
+  WORKER_AVAILABILITY_LABELS,
 } from '../../utils/musalaHelpers';
-import { AlertBanner, StatusBadge } from '../shared/ui';
+import { StatCard, StatusBadge } from '../shared/ui';
 
 interface CustomerManagerWorkspaceProps {
   onNotify: (msg: string) => void;
 }
 
 export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> = ({ onNotify }) => {
-  const { user, userProfile, hasPermission } = useAuth();
+  const { user, userProfile, hasPermission, isPrimaryOwner, isDG } = useAuth();
   const canFinancials = hasPermission('orders.financials');
   const canPublish = hasPermission('client_portal.publish');
   const canManageAccess = hasPermission('client_portal.manage');
+  const canOverrideLockedTerms = isPrimaryOwner || isDG;
 
   const {
     orders,
     loading,
     saveOrder,
+    recordAppendOnlyOrderPayment,
     issueClientAccessToken,
     revokeClientAccessToken,
     publishToClientView,
@@ -65,7 +76,9 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
   const { projects, saveProject } = useMusalaProjects(true);
   const { assignments } = useMusalaAssignments(true);
   const { constats, proposeConstat } = useMusalaConstats(true);
+  const { workers } = useMusalaWorkers(true);
   const { settings } = useMusalaSettings(true);
+  const [showWorkerAvailability, setShowWorkerAvailability] = useState(false);
 
   const [selectedOrderId, setSelectedOrderId] = useState<string>('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -127,6 +140,12 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
   const selectedOrderConstats = selectedOrder
     ? constats.filter((c) => c.orderId === selectedOrder.id)
     : [];
+  const commercialCompleteness = selectedOrder
+    ? checkOrderCommercialCompleteness(selectedOrder, selectedOrderConstats)
+    : null;
+  const quoteTermsLocked = selectedOrder
+    ? isValidatedQuoteTermsLocked(selectedOrder) && !canOverrideLockedTerms
+    : false;
 
   React.useEffect(() => {
     if (!selectedOrder) return;
@@ -232,18 +251,37 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
   const handleSaveCommercialReadiness = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedOrder) return;
+    const nextAccepted =
+      canFinancials && acceptedDraft.trim() ? Number(acceptedDraft) : selectedOrder.acceptedAmount;
+    const finCheck = validateCmOrderFinancialUpdate({
+      existingOrder: selectedOrder,
+      nextAcceptedAmount: nextAccepted,
+      nextQuoteAccepted: quoteAcceptedDraft,
+      canOverrideLockedTerms,
+    });
+    if (!finCheck.ok) {
+      onNotify('error' in finCheck ? finCheck.error : 'Modification financière non autorisée.');
+      return;
+    }
     setSavingCommercial(true);
     try {
       const nextOrder: MusalaOrder = {
         ...selectedOrder,
         quoteReference: quoteRefDraft.trim() || undefined,
-        quoteAccepted: quoteAcceptedDraft,
+        quoteAccepted: quoteTermsLocked ? selectedOrder.quoteAccepted : quoteAcceptedDraft,
         constatValidated: constatValidatedDraft,
         ...(canFinancials
           ? {
               estimatedAmount: estimatedDraft.trim() ? Number(estimatedDraft) : undefined,
-              acceptedAmount: acceptedDraft.trim() ? Number(acceptedDraft) : undefined,
-              depositAmount: depositDraft.trim() ? Number(depositDraft) : undefined,
+              acceptedAmount: quoteTermsLocked
+                ? selectedOrder.acceptedAmount
+                : acceptedDraft.trim()
+                  ? Number(acceptedDraft)
+                  : undefined,
+              depositAmount:
+                canOverrideLockedTerms && depositDraft.trim()
+                  ? Number(depositDraft)
+                  : selectedOrder.depositAmount,
               depositPaid: depositPaidDraft,
             }
           : {}),
@@ -252,7 +290,9 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
       onNotify(`Suivi commercial & préparation mis à jour pour ${selectedOrder.orderCode}.`);
     } catch (err) {
       console.error(err);
-      onNotify('Erreur lors de la mise à jour commerciale.');
+      onNotify(
+        err instanceof Error ? err.message : 'Erreur lors de la mise à jour commerciale.'
+      );
     } finally {
       setSavingCommercial(false);
     }
@@ -268,49 +308,28 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
     }
     setRecordingPayment(true);
     try {
-      const todayIso = new Date().toISOString().split('T')[0];
-      const actorName = userProfile?.displayName || user.displayName || 'Responsable Client';
-      const entry: MusalaOrderPaymentEntry = {
-        id: `pay_${Date.now()}`,
-        date: todayIso,
+      const res = await recordAppendOnlyOrderPayment(selectedOrder.id, {
         amount: numericAmount,
-        currency: selectedOrder.currency || 'USD',
-        method: payMethod.trim() || 'Autre',
-        reference: payReference.trim() || undefined,
-        recordedByUid: user.uid,
-        recordedByName: actorName,
-        note: payNote.trim() || undefined,
-      };
-      const nextHistory = [...(selectedOrder.paymentHistory || []), entry];
-      const nextTotal = nextHistory.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-      const summary = computeOrderPaymentSummary(
-        { ...selectedOrder, paymentHistory: nextHistory, depositAmount: nextTotal },
-        settings.defaultDepositPercent ?? 50
-      );
-      const nextOrder: MusalaOrder = {
-        ...selectedOrder,
-        paymentHistory: nextHistory,
-        depositAmount: nextTotal,
-        depositPaid: summary.depositThresholdMet,
-        exchangeHistory: [
-          ...(selectedOrder.exchangeHistory || []),
-          {
-            date: todayIso,
-            author: actorName,
-            note: `Paiement enregistré : ${numericAmount} ${entry.currency} (${entry.method}${entry.reference ? ` · réf ${entry.reference}` : ''}). Total encaissé : ${nextTotal} ${entry.currency}.`,
-          },
-        ],
-      };
-      await saveOrder(nextOrder, 'order.record_payment');
+        method: payMethod,
+        reference: payReference,
+        note: payNote,
+        defaultDepositPercent: settings.defaultDepositPercent ?? 50,
+      });
       setPayAmount('');
       setPayReference('');
       setPayNote('');
       onNotify(
-        `Paiement de ${numericAmount} ${entry.currency} enregistré (${summary.depositThresholdMet ? 'seuil acompte atteint ✓' : `total ${nextTotal}/${summary.requiredDepositAmount} ${entry.currency}`}).`
+        `Paiement de ${res.entry.amount} ${res.entry.currency} enregistré (${
+          res.summary.depositThresholdMet
+            ? 'seuil acompte atteint ✓'
+            : `total ${res.nextTotal}/${res.summary.requiredDepositAmount} ${res.entry.currency}`
+        }).`
       );
     } catch (err) {
       console.error(err);
-      onNotify('Erreur lors de l’enregistrement du paiement.');
+      onNotify(
+        err instanceof Error ? err.message : 'Erreur lors de l’enregistrement du paiement.'
+      );
     } finally {
       setRecordingPayment(false);
     }
@@ -408,6 +427,10 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
         : [];
 
       const latestConstat = selectedOrder.constatAppointments?.slice(-1)[0] || null;
+      const paySummary = computeOrderPaymentSummary(
+        selectedOrder,
+        linkedProject?.depositRequiredPercent ?? settings.defaultDepositPercent ?? 50
+      );
 
       await publishToClientView(
         hash,
@@ -437,19 +460,32 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
           authorizedFinancials: pubShowFinancials
             ? {
                 showToClient: true,
-                quoteReference: selectedOrder.quoteReference,
-                acceptedAmount: selectedOrder.acceptedAmount ?? selectedOrder.estimatedAmount,
-                depositAmount: selectedOrder.depositAmount,
-                depositPaid: selectedOrder.depositPaid,
-                currency: selectedOrder.currency || 'USD',
+                quoteReference: linkedProject?.quoteReference || selectedOrder.quoteReference,
+                acceptedAmount: paySummary.referenceAmount > 0 ? paySummary.referenceAmount : undefined,
+                depositAmount: paySummary.recordedPaymentTotal,
+                depositRequiredPercent: paySummary.requiredDepositPercent,
+                remainingAmount: paySummary.remainingAmount,
+                depositPaid: paySummary.depositThresholdMet,
+                currency: paySummary.currency,
+                paymentsSummary: (selectedOrder.paymentHistory || []).map((p) => ({
+                  date: p.date,
+                  amount: p.amount,
+                  currency: p.currency,
+                  method: p.method,
+                  reference: p.reference,
+                })),
               }
-            : { showToClient: false, currency: selectedOrder.currency || 'USD' },
+            : { showToClient: false, currency: paySummary.currency },
           stagesSummary: publishedStages,
           approvedMediaUrls,
           messages,
           deliveryInfo: {
-            location: selectedOrder.siteLocation,
-            targetDate: linkedProject?.targetEndDate || 'À confirmer',
+            location: linkedProject?.deliveryInfo?.location || selectedOrder.siteLocation,
+            targetDate:
+              linkedProject?.deliveryInfo?.targetDate ||
+              linkedProject?.targetEndDate ||
+              'À confirmer',
+            notes: linkedProject?.deliveryInfo?.notes,
           },
           eligibleReviews,
         },
@@ -489,33 +525,171 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
     }
   };
 
+  const activeWorkersCount = workers.filter((w) => w.status === 'active').length;
+  const availableWorkersCount = workers.filter(
+    (w) => w.status === 'active' && (w.availability || 'available') === 'available'
+  ).length;
+  const openConstatsCount = constats.filter(
+    (c) => c.status === 'proposed' || c.status === 'confirmed'
+  ).length;
+  const readyOrConvertedCount = orders.filter(
+    (o) => o.status === 'ready_for_project' || o.status === 'converted_to_project'
+  ).length;
+
   return (
     <div className="space-y-6">
-      <AlertBanner
-        tone="info"
-        title="Séparation des rôles : Commercial (vous) vs Opérations (Project Manager)"
-        action={<StatusBadge tone="accent">Constats : Mar · Jeu · Sam</StatusBadge>}
-      >
-        Votre périmètre couvre l’accueil client, les constats terrain, le suivi financier, les codes d’accès secrets et la publication sur le portail client. La création de projets, la gestion des équipes/missions et la validation technique relèvent exclusivement du <strong>Project Manager</strong>.
-      </AlertBanner>
+      {/* CM COMMERCIAL DESK: 3-STEP WORKFLOW STRIP */}
+      <div className="rounded-2xl bg-sky-950/25 border border-sky-400/25 p-4 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+              Bureau Commercial · Circuit client
+            </div>
+            <p className="text-xs text-slate-300 mt-0.5">
+              De la prise de commande jusqu’à la publication sur le portail client. La conversion en projet et le pilotage technique relèvent du Project Manager.
+            </p>
+          </div>
+          <StatusBadge tone="accent">Constats : Mar · Jeu · Sam</StatusBadge>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+          <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/65 border border-sky-400/20">
+            <span className="w-7 h-7 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 font-mono text-xs font-extrabold flex items-center justify-center shrink-0">
+              1
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="font-bold text-white">Réception & complétude</div>
+              <div className="text-[11px] text-slate-400 truncate">Client, besoin, site & contact</div>
+            </div>
+            <ArrowRight className="w-3.5 h-3.5 text-sky-400/70 hidden md:block shrink-0" />
+          </div>
+          <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/65 border border-sky-400/20">
+            <span className="w-7 h-7 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 font-mono text-xs font-extrabold flex items-center justify-center shrink-0">
+              2
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="font-bold text-white">Constat D1 (Mar · Jeu · Sam)</div>
+              <div className="text-[11px] text-slate-400 truncate">Rendez-vous & prise de mesures</div>
+            </div>
+            <ArrowRight className="w-3.5 h-3.5 text-sky-400/70 hidden md:block shrink-0" />
+          </div>
+          <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/65 border border-sky-400/20">
+            <span className="w-7 h-7 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 font-mono text-xs font-extrabold flex items-center justify-center shrink-0">
+              3
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="font-bold text-white">Devis, paiements & portail</div>
+              <div className="text-[11px] text-slate-400 truncate">Code secret & suivi client</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* CM QUICK METRICS */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <StatCard
+          accent="sky"
+          label="Commandes suivies"
+          value={orders.length}
+          hint={`${readyOrConvertedCount} prête(s) ou en projet`}
+          icon={<ClipboardList className="w-4 h-4" />}
+        />
+        <StatCard
+          accent="sky"
+          label="Constats ouverts"
+          value={openConstatsCount}
+          hint="Jours autorisés : Mar · Jeu · Sam"
+          icon={<Calendar className="w-4 h-4" />}
+        />
+        <StatCard
+          accent="sky"
+          label="Techniciens disponibles"
+          value={`${availableWorkersCount} / ${activeWorkersCount}`}
+          hint="Consultation des disponibilités"
+          icon={<Users className="w-4 h-4" />}
+        />
+      </div>
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-black text-white flex items-center gap-2">
+          <h2 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
             <ClipboardList className="w-5 h-5 text-sky-300" />
-            <span>Gestion des Commandes, Constats & Portail Client ({orders.length})</span>
+            <span>Commandes, Constats & Portail Client ({orders.length})</span>
           </h2>
-          <p className="text-xs text-slate-400">
-            Constats terrain planifiables uniquement le <strong>Mardi</strong>, <strong>Jeudi</strong> et <strong>Samedi</strong>.
+          <p className="text-xs text-slate-400 mt-0.5">
+            Sélectionnez une commande à gauche pour planifier son constat, enregistrer les paiements ou publier le suivi client.
           </p>
         </div>
-        <button
-          onClick={() => setIsCreateOpen(true)}
-          className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white text-xs font-extrabold border border-sky-400/40 flex items-center gap-2 cursor-pointer self-start"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Nouvelle Commande</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowWorkerAvailability((prev) => !prev)}
+            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-white/15 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Users className="w-4 h-4 text-sky-300" />
+            <span>
+              {showWorkerAvailability
+                ? 'Masquer disponibilités'
+                : `Disponibilités (${activeWorkersCount})`}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsCreateOpen(true)}
+            className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white text-xs font-extrabold border border-sky-400/40 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 shadow-lg shadow-sky-950/30"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nouvelle Commande</span>
+          </button>
+        </div>
       </div>
+
+      {/* READ-ONLY WORKER AVAILABILITY & SKILLS PANEL FOR CM */}
+      {showWorkerAvailability && (
+        <div className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-black text-white flex items-center gap-2">
+              <Users className="w-4 h-4 text-sky-300" />
+              <span>Techniciens & disponibilités ICDD (consultation seule — l’affectation relève du PM)</span>
+            </div>
+            <StatusBadge tone="info">
+              {workers.filter((w) => w.status === 'active' && (w.availability || 'available') === 'available').length}{' '}
+              disponible(s)
+            </StatusBadge>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto">
+            {workers
+              .filter((w) => w.status === 'active')
+              .map((w) => {
+                const avail = w.availability || 'available';
+                return (
+                  <div
+                    key={w.id}
+                    className="p-3 rounded-xl bg-slate-900/75 border border-white/10 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white truncate">{w.fullName}</span>
+                      <StatusBadge
+                        tone={avail === 'available' ? 'success' : avail === 'busy' ? 'warning' : 'danger'}
+                      >
+                        {WORKER_AVAILABILITY_LABELS[avail]}
+                      </StatusBadge>
+                    </div>
+                    <div className="text-[11px] text-sky-300">
+                      {w.primaryTradeName || w.functionTitle}
+                      {w.specialty ? ` · ${w.specialty}` : ''}
+                    </div>
+                    {(w.verifiedSkills?.length || w.skills?.length) ? (
+                      <div className="text-[10px] text-slate-400 truncate">
+                        Compétences : {(w.verifiedSkills?.length ? w.verifiedSkills : w.skills).join(', ')}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
 
       {/* ONE-TIME PLAINTEXT TOKEN BANNER */}
       {issuedTokenBanner && (
@@ -636,6 +810,32 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
                     {selectedOrder.description}
                   </p>
                 )}
+                {commercialCompleteness && (
+                  <div
+                    className={`p-3 rounded-xl border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                      commercialCompleteness.complete
+                        ? 'bg-emerald-950/30 border-emerald-500/30 text-emerald-200'
+                        : 'bg-amber-950/30 border-amber-500/30 text-amber-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      {commercialCompleteness.complete ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                      )}
+                      <span>
+                        <strong>Complétude commerciale avant devis :</strong>{' '}
+                        {commercialCompleteness.complete
+                          ? 'Dossier complet (coordonnées, besoin et constat D1 enregistrés).'
+                          : `Éléments manquants : ${commercialCompleteness.missingItems.join(', ')}.`}
+                      </span>
+                    </div>
+                    <StatusBadge tone={commercialCompleteness.complete ? 'success' : 'warning'}>
+                      {commercialCompleteness.complete ? 'Prêt pour devis' : 'Incomplet'}
+                    </StatusBadge>
+                  </div>
+                )}
                 {canFinancials ? (
                   <>
                     {(() => {
@@ -654,7 +854,11 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
                               <>
                                 {' '}
                                 ({paySummary.requiredDepositAmount} {paySummary.currency} sur{' '}
-                                {paySummary.referenceAmount} {paySummary.currency})
+                                {paySummary.referenceAmount} {paySummary.currency} · Reste :{' '}
+                                <strong className="text-white">
+                                  {paySummary.remainingAmount} {paySummary.currency}
+                                </strong>
+                                )
                               </>
                             )}
                           </div>
@@ -667,6 +871,15 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
                         </div>
                       );
                     })()}
+                    {quoteTermsLocked && (
+                      <div className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-500/35 text-[11px] text-amber-200 flex items-center gap-2">
+                        <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span>
+                          Devis accepté et verrouillé ({selectedOrder.acceptedAmount}{' '}
+                          {selectedOrder.currency || 'USD'}). Seuls le DG ou le Propriétaire peuvent réviser le montant accepté ; utilisez le formulaire ci-dessous pour enregistrer de nouveaux paiements traçables.
+                        </span>
+                      </div>
+                    )}
                     <form onSubmit={handleSaveCommercialReadiness} className="space-y-3 pt-2 border-t border-white/10 text-xs">
                       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                         <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10">
@@ -690,23 +903,34 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
                           />
                         </div>
                         <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10">
-                          <label className="text-slate-400 block text-[10px] uppercase mb-1">Devis accepté</label>
+                          <label className="text-slate-400 block text-[10px] uppercase mb-1">
+                            Devis accepté {quoteTermsLocked ? '🔒' : ''}
+                          </label>
                           <input
                             type="number"
                             min={0}
+                            disabled={quoteTermsLocked}
                             value={acceptedDraft}
                             onChange={(e) => setAcceptedDraft(e.target.value)}
-                            className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-bold"
+                            className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-bold disabled:opacity-60"
                           />
                         </div>
                         <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10">
-                          <label className="text-slate-400 block text-[10px] uppercase mb-1">Acompte versé</label>
+                          <label className="text-slate-400 block text-[10px] uppercase mb-1">
+                            Total encaissé {canOverrideLockedTerms ? '' : '🔒'}
+                          </label>
                           <input
                             type="number"
                             min={0}
+                            disabled={!canOverrideLockedTerms}
                             value={depositDraft}
                             onChange={(e) => setDepositDraft(e.target.value)}
-                            className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-bold"
+                            title={
+                              canOverrideLockedTerms
+                                ? 'Autorité DG/Propriétaire'
+                                : 'Utilisez « + Enregistrer paiement » ci-dessous (paiements traçables non modifiables).'
+                            }
+                            className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-bold disabled:opacity-60"
                           />
                         </div>
                       </div>
@@ -724,9 +948,10 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
                           <label className="flex items-center gap-1.5 cursor-pointer">
                             <input
                               type="checkbox"
+                              disabled={quoteTermsLocked}
                               checked={quoteAcceptedDraft}
                               onChange={(e) => setQuoteAcceptedDraft(e.target.checked)}
-                              className="accent-[#00D7FF]"
+                              className="accent-[#00D7FF] disabled:opacity-60"
                             />
                             <span>Devis accepté</span>
                           </label>

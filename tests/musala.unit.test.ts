@@ -16,6 +16,14 @@ import {
   getNextConstatDates,
   sha256Hex,
 } from '../src/utils/musalaHelpers.ts';
+import {
+  checkOrderCommercialCompleteness,
+  computeOrderPaymentSummary,
+  isValidatedQuoteTermsLocked,
+  validateCmOrderFinancialUpdate,
+  validateTeamRequestInput,
+} from '../src/utils/musalaCoreLogic.ts';
+import type { MusalaConstat, MusalaOrder } from '../src/types/musala.ts';
 
 let passed = 0;
 let failed = 0;
@@ -166,6 +174,169 @@ async function main() {
     assert.equal(isValid('icdd-storage', '../secrets.env'), false);
     assert.equal(isValid('icdd-storage', '/etc/passwd'), false);
     assert.equal(isValid('unknown-bucket', 'a.jpg'), false);
+  });
+
+  await test('11. computeOrderPaymentSummary computes deposit threshold & remainingAmount accurately', () => {
+    const baseOrder: MusalaOrder = {
+      id: 'ord_pay',
+      orderCode: 'ICDD-C-2026-010',
+      clientName: 'Client A',
+      clientPhone: '+243800000001',
+      siteLocation: 'Gombe',
+      serviceType: 'Peinture',
+      description: 'Peinture complète',
+      status: 'quote_accepted',
+      receivedDate: '2026-12-01',
+      acceptedAmount: 10000,
+      depositRequiredPercent: 50,
+      currency: 'USD',
+      paymentHistory: [
+        { id: 'p1', date: '2026-12-02', amount: 3000, currency: 'USD', method: 'bank' },
+        { id: 'p2', date: '2026-12-03', amount: 2000, currency: 'USD', method: 'cash' },
+      ],
+    };
+    const met = computeOrderPaymentSummary(baseOrder);
+    assert.equal(met.requiredDepositAmount, 5000);
+    assert.equal(met.recordedPaymentTotal, 5000);
+    assert.equal(met.remainingAmount, 5000);
+    assert.equal(met.depositThresholdMet, true);
+
+    const partial = computeOrderPaymentSummary({
+      ...baseOrder,
+      paymentHistory: [{ id: 'p1', date: '2026-12-02', amount: 2500, currency: 'USD', method: 'cash' }],
+    });
+    assert.equal(partial.recordedPaymentTotal, 2500);
+    assert.equal(partial.remainingAmount, 7500);
+    assert.equal(partial.depositThresholdMet, false);
+  });
+
+  await test('12. CM cannot modify accepted quote amount/status/depositPercent once validated, unless DG/Owner override', () => {
+    const lockedOrder: MusalaOrder = {
+      id: 'ord_lock',
+      orderCode: 'ICDD-C-2026-011',
+      clientName: 'Client B',
+      clientPhone: '+243800000002',
+      siteLocation: 'Limete',
+      serviceType: 'Électricité',
+      description: 'Tableau électrique',
+      status: 'quote_accepted',
+      receivedDate: '2026-12-01',
+      quoteAccepted: true,
+      acceptedAmount: 8000,
+      depositRequiredPercent: 50,
+    };
+    assert.equal(isValidatedQuoteTermsLocked(lockedOrder), true);
+
+    const cmAlterAmount = validateCmOrderFinancialUpdate({
+      existingOrder: lockedOrder,
+      nextAcceptedAmount: 7000,
+      canOverrideLockedTerms: false,
+    });
+    assert.equal(cmAlterAmount.ok, false);
+
+    const cmUnaccept = validateCmOrderFinancialUpdate({
+      existingOrder: lockedOrder,
+      nextQuoteAccepted: false,
+      canOverrideLockedTerms: false,
+    });
+    assert.equal(cmUnaccept.ok, false);
+
+    const cmAlterDeposit = validateCmOrderFinancialUpdate({
+      existingOrder: lockedOrder,
+      nextDepositRequiredPercent: 30,
+      canOverrideLockedTerms: false,
+    });
+    assert.equal(cmAlterDeposit.ok, false);
+
+    const dgOverride = validateCmOrderFinancialUpdate({
+      existingOrder: lockedOrder,
+      nextAcceptedAmount: 7500,
+      canOverrideLockedTerms: true,
+    });
+    assert.equal(dgOverride.ok, true);
+  });
+
+  await test('13. validateTeamRequestInput enforces valid help/add/replace rules', () => {
+    assert.equal(
+      validateTeamRequestInput({
+        type: 'help_resource',
+        projectId: 'proj_1',
+        reason: 'Besoin d’un échafaudage supplémentaire',
+      }).ok,
+      true
+    );
+    assert.equal(
+      validateTeamRequestInput({
+        type: 'add_worker',
+        projectId: 'proj_1',
+        reason: 'Renfort peinture',
+      }).ok,
+      false
+    );
+    assert.equal(
+      validateTeamRequestInput({
+        type: 'replace_worker',
+        projectId: 'proj_1',
+        targetWorkerId: 'w_1',
+        suggestedWorkerId: 'w_1',
+        reason: 'Remplacement congé',
+      }).ok,
+      false
+    );
+    assert.equal(
+      validateTeamRequestInput({
+        type: 'replace_worker',
+        projectId: 'proj_1',
+        targetWorkerId: 'w_1',
+        suggestedWorkerId: 'w_2',
+        reason: 'Travailleur w_1 en arrêt maladie',
+      }).ok,
+      true
+    );
+  });
+
+  await test('14. checkOrderCommercialCompleteness flags missing client/need/D1 info before quote prep', () => {
+    const incomplete: MusalaOrder = {
+      id: 'ord_inc',
+      orderCode: 'ICDD-C-2026-012',
+      clientName: 'Client C',
+      clientPhone: '123',
+      siteLocation: '',
+      serviceType: 'Plomberie',
+      description: 'OK',
+      status: 'new_request',
+      receivedDate: '2026-12-01',
+    };
+    const res1 = checkOrderCommercialCompleteness(incomplete, []);
+    assert.equal(res1.complete, false);
+    assert.ok(res1.missingItems.length >= 3);
+
+    const completeOrder: MusalaOrder = {
+      ...incomplete,
+      clientPhone: '+243811112222',
+      siteLocation: 'Ngaliema',
+      description: 'Installation complète sanitaires 3 salles',
+    };
+    const constats: MusalaConstat[] = [
+      {
+        id: 'cst_1',
+        constatCode: 'ICDD-V-2026-001',
+        orderId: 'ord_inc',
+        orderCode: 'ICDD-C-2026-012',
+        siteLocation: 'Ngaliema',
+        serviceType: 'Plomberie',
+        technicalBrief: 'Visite terrain',
+        proposedDate: '2026-12-10',
+        dayLabel: 'Jeudi',
+        timeSlot: '09:00',
+        proposedByUid: 'cm_1',
+        proposedByName: 'CM',
+        status: 'proposed',
+      },
+    ];
+    const res2 = checkOrderCommercialCompleteness(completeOrder, constats);
+    assert.equal(res2.complete, true);
+    assert.equal(res2.missingItems.length, 0);
   });
 
   console.log(`\n=== SUMMARY: ${passed} passed, ${failed} failed ===`);

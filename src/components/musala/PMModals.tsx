@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, Star } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Eye, FileText, Loader2, Send, ShieldAlert, Star, Wallet } from 'lucide-react';
+import { ClientQuote } from '../../types';
 import {
   DEFAULT_SEED_TRADES,
   MissionStatus,
   MusalaAssignment,
   MusalaConstat,
+  MusalaOrder,
   MusalaProgressReport,
   MusalaProject,
+  MusalaStage,
   MusalaTask,
   MusalaTeam,
   MusalaTrade,
@@ -14,6 +17,7 @@ import {
   MusalaWorkerReview,
   ProjectPriority,
   ProjectStatus,
+  PublishedClientMessage,
   SkillLevel,
   TeamType,
   WorkerAvailability,
@@ -28,6 +32,7 @@ import {
   WORKER_SKILL_STATUS_LABELS,
 } from '../../utils/musalaHelpers';
 import {
+  computeOrderPaymentSummary,
   getEffectiveSkillStatus,
   rankWorkersForOperation,
   resolveWorkerTradeSelection,
@@ -50,7 +55,20 @@ export const EditProjectModal: React.FC<{
   const [serviceType, setServiceType] = useState(project.serviceType);
   const [status, setStatus] = useState<ProjectStatus>(project.status);
   const [priority, setPriority] = useState<ProjectPriority>(project.priority);
+  const [progressPercentage, setProgressPercentage] = useState<number>(project.progressPercentage ?? 0);
   const [targetEndDate, setTargetEndDate] = useState(project.targetEndDate);
+  const [quoteReference, setQuoteReference] = useState(project.quoteReference || '');
+  const [depositRequiredPercent, setDepositRequiredPercent] = useState<string>(
+    project.depositRequiredPercent != null ? String(project.depositRequiredPercent) : ''
+  );
+  const [depositTerms, setDepositTerms] = useState(project.depositTerms || '');
+  const [deliveryLocation, setDeliveryLocation] = useState(
+    project.deliveryInfo?.location || project.location || ''
+  );
+  const [deliveryTargetDate, setDeliveryTargetDate] = useState(
+    project.deliveryInfo?.targetDate || project.targetEndDate || ''
+  );
+  const [deliveryNotes, setDeliveryNotes] = useState(project.deliveryInfo?.notes || '');
   const [description, setDescription] = useState(project.description);
   const [saving, setSaving] = useState(false);
 
@@ -59,6 +77,9 @@ export const EditProjectModal: React.FC<{
     if (!name.trim()) return;
     setSaving(true);
     try {
+      const parsedPct = depositRequiredPercent.trim()
+        ? Math.min(100, Math.max(0, Math.round(Number(depositRequiredPercent) || 0)))
+        : undefined;
       await onSave({
         ...project,
         name: name.trim(),
@@ -67,7 +88,16 @@ export const EditProjectModal: React.FC<{
         serviceType: serviceType.trim(),
         status,
         priority,
+        progressPercentage: Math.min(100, Math.max(0, Math.round(Number(progressPercentage) || 0))),
         targetEndDate,
+        ...(quoteReference.trim() ? { quoteReference: quoteReference.trim() } : {}),
+        ...(parsedPct !== undefined ? { depositRequiredPercent: parsedPct } : {}),
+        ...(depositTerms.trim() ? { depositTerms: depositTerms.trim() } : {}),
+        deliveryInfo: {
+          location: deliveryLocation.trim() || location.trim() || 'Kinshasa',
+          targetDate: deliveryTargetDate || targetEndDate || 'À confirmer',
+          ...(deliveryNotes.trim() ? { notes: deliveryNotes.trim() } : {}),
+        },
         description: description.trim(),
       });
       onClose();
@@ -121,9 +151,44 @@ export const EditProjectModal: React.FC<{
               <option value="urgent">Urgente</option>
             </select>
           </div>
-          <div className="sm:col-span-2">
+          <div>
+            <label className="block text-slate-300 mb-1 font-medium">Avancement global ({progressPercentage}%)</label>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={progressPercentage}
+              onChange={(e) => setProgressPercentage(Number(e.target.value))}
+              className="w-full accent-[#00D7FF]"
+            />
+          </div>
+          <div>
             <label className="block text-slate-300 mb-1 font-medium">Date cible de fin</label>
             <input type="date" value={targetEndDate} onChange={(e) => setTargetEndDate(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1 font-medium">Réf. devis lié</label>
+            <input value={quoteReference} onChange={(e) => setQuoteReference(e.target.value)} placeholder="ICDD-D-..." className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono" />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1 font-medium">Condition d’avance (%)</label>
+            <input type="number" min={0} max={100} value={depositRequiredPercent} onChange={(e) => setDepositRequiredPercent(e.target.value)} placeholder="50" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-slate-300 mb-1 font-medium">Conditions d’acompte / règlement</label>
+            <input value={depositTerms} onChange={(e) => setDepositTerms(e.target.value)} placeholder="Ex. 50% au démarrage, 50% à la livraison" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1 font-medium">Lieu de livraison client</label>
+            <input value={deliveryLocation} onChange={(e) => setDeliveryLocation(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1 font-medium">Date de livraison estimée</label>
+            <input type="date" value={deliveryTargetDate} onChange={(e) => setDeliveryTargetDate(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-slate-300 mb-1 font-medium">Notes de livraison visibles client</label>
+            <input value={deliveryNotes} onChange={(e) => setDeliveryNotes(e.target.value)} placeholder="Ex. Réception prévue avec le client sur site" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
           </div>
         </div>
         <div>
@@ -1124,6 +1189,584 @@ export const EditMissionModal: React.FC<{
           </button>
         </div>
       </form>
+    </ModalShell>
+  );
+};
+
+// ============================================================================
+// PROJECT QUOTES, DEPOSIT TERMS & CLIENT PORTAL PUBLICATION MODAL (PM)
+// ============================================================================
+export const ProjectClientPortalModal: React.FC<{
+  project: MusalaProject;
+  linkedOrder: MusalaOrder | null;
+  quotes: ClientQuote[];
+  defaultDepositPercent: number;
+  onLinkQuote: (params: { quoteId: string; quoteCode: string; depositPercent: number }) => Promise<void>;
+  onCreateQuote: (params: {
+    selectedOffer: string;
+    totalAmount: number;
+    wallArea: number;
+    roomType: string;
+    depositPercent: number;
+    notes: string;
+  }) => Promise<void>;
+  onSaveAndPublish: (params: {
+    updatedProject: MusalaProject;
+    depositPercent: number;
+    message?: { title: string; body: string; type: PublishedClientMessage['type'] };
+    photo?: { url: string; title: string };
+    showFinancials: boolean;
+  }) => Promise<{ portalSynced: boolean }>;
+  onClose: () => void;
+}> = ({
+  project,
+  linkedOrder,
+  quotes,
+  defaultDepositPercent,
+  onLinkQuote,
+  onCreateQuote,
+  onSaveAndPublish,
+  onClose,
+}) => {
+  const [section, setSection] = useState<'portal' | 'quote'>('portal');
+  const [stages, setStages] = useState<MusalaStage[]>(project.stages || []);
+  const [progressPercentage, setProgressPercentage] = useState<number>(project.progressPercentage ?? 0);
+  const [status, setStatus] = useState<ProjectStatus>(project.status);
+  const [deliveryLocation, setDeliveryLocation] = useState(
+    project.deliveryInfo?.location || project.location || ''
+  );
+  const [deliveryTargetDate, setDeliveryTargetDate] = useState(
+    project.deliveryInfo?.targetDate || project.targetEndDate || ''
+  );
+  const [deliveryNotes, setDeliveryNotes] = useState(project.deliveryInfo?.notes || '');
+  const [msgTitle, setMsgTitle] = useState('');
+  const [msgBody, setMsgBody] = useState('');
+  const [msgType, setMsgType] = useState<PublishedClientMessage['type']>('update');
+  const [photoUrl, setPhotoUrl] = useState('');
+  const [photoTitle, setPhotoTitle] = useState('');
+  const [showFinancials, setShowFinancials] = useState(true);
+
+  const [depositPercent, setDepositPercent] = useState<number>(
+    project.depositRequiredPercent ?? linkedOrder?.depositRequiredPercent ?? defaultDepositPercent ?? 50
+  );
+  const [depositTerms, setDepositTerms] = useState(project.depositTerms || '');
+
+  // Quote linking / creation
+  const [selectedQuoteId, setSelectedQuoteId] = useState(
+    linkedOrder?.sourceQuoteId || quotes.find((q) => q.projectId === project.id || q.quoteCode === project.quoteReference)?.id || ''
+  );
+  const [newQuoteOffer, setNewQuoteOffer] = useState(project.serviceType || 'Décoration & Finition');
+  const [newQuoteAmount, setNewQuoteAmount] = useState(
+    linkedOrder?.acceptedAmount ? String(linkedOrder.acceptedAmount) : linkedOrder?.estimatedAmount ? String(linkedOrder.estimatedAmount) : ''
+  );
+  const [newQuoteArea, setNewQuoteArea] = useState('25');
+  const [newQuoteRoom, setNewQuoteRoom] = useState('Chantier complet');
+  const [newQuoteNotes, setNewQuoteNotes] = useState('');
+
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const paySummary = linkedOrder
+    ? computeOrderPaymentSummary(linkedOrder, depositPercent)
+    : null;
+
+  const toggleStagePub = (stageId: string) => {
+    const todayIso = new Date().toISOString().split('T')[0];
+    setStages((prev) =>
+      prev.map((s) =>
+        s.id === stageId
+          ? {
+              ...s,
+              publishedToClient: !s.publishedToClient,
+              publishedAt: !s.publishedToClient ? todayIso : undefined,
+            }
+          : s
+      )
+    );
+  };
+
+  const updateStageNote = (stageId: string, clientNote: string) => {
+    setStages((prev) => prev.map((s) => (s.id === stageId ? { ...s, clientNote } : s)));
+  };
+
+  const handlePublish = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const updatedProject: MusalaProject = {
+        ...project,
+        status,
+        progressPercentage: Math.min(100, Math.max(0, Math.round(progressPercentage))),
+        stages,
+        depositRequiredPercent: Math.min(100, Math.max(0, Math.round(depositPercent))),
+        ...(depositTerms.trim() ? { depositTerms: depositTerms.trim() } : {}),
+        deliveryInfo: {
+          location: deliveryLocation.trim() || project.location,
+          targetDate: deliveryTargetDate || project.targetEndDate || 'À confirmer',
+          ...(deliveryNotes.trim() ? { notes: deliveryNotes.trim() } : {}),
+        },
+      };
+      const res = await onSaveAndPublish({
+        updatedProject,
+        depositPercent,
+        ...(msgTitle.trim() && msgBody.trim()
+          ? { message: { title: msgTitle.trim(), body: msgBody.trim(), type: msgType } }
+          : {}),
+        ...(photoUrl.trim()
+          ? { photo: { url: photoUrl.trim(), title: photoTitle.trim() || 'Suivi chantier ICDD' } }
+          : {}),
+        showFinancials,
+      });
+      setMsgTitle('');
+      setMsgBody('');
+      setPhotoUrl('');
+      setPhotoTitle('');
+      setFeedback(
+        res.portalSynced
+          ? 'Projet sauvegardé et publié sur le portail client.'
+          : 'Projet sauvegardé (aucun jeton client actif sur la commande liée pour la synchro portail).'
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Erreur lors de la publication.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleLinkExistingQuote = async () => {
+    const q = quotes.find((item) => item.id === selectedQuoteId);
+    if (!q) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await onLinkQuote({
+        quoteId: q.id,
+        quoteCode: q.quoteCode || q.id,
+        depositPercent,
+      });
+      setFeedback(`Devis ${q.quoteCode || q.id} associé au projet.`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Erreur lors de la liaison du devis.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCreateProjectQuote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const numeric = Number(newQuoteAmount);
+    if (!Number.isFinite(numeric) || numeric <= 0) {
+      setFeedback('Indiquez un montant total valide pour créer le devis.');
+      return;
+    }
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await onCreateQuote({
+        selectedOffer: newQuoteOffer.trim() || project.serviceType,
+        totalAmount: numeric,
+        wallArea: Math.max(1, Number(newQuoteArea) || 1),
+        roomType: newQuoteRoom.trim() || 'Chantier',
+        depositPercent,
+        notes: newQuoteNotes.trim(),
+      });
+      setFeedback('Nouveau devis créé et associé au projet.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Erreur lors de la création du devis.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalShell
+      title={`Pilotage client, devis & acompte — ${project.projectCode || project.id}`}
+      subtitle={`${project.name} · ${project.clientName}${linkedOrder ? ` · Cmd ${linkedOrder.orderCode}` : ''}`}
+      onClose={onClose}
+      maxWidth="3xl"
+    >
+      <div className="space-y-4 text-xs">
+        <div className="flex flex-wrap gap-2 border-b border-white/10 pb-3">
+          <button
+            type="button"
+            onClick={() => setSection('portal')}
+            className={`px-3.5 py-1.5 rounded-lg font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+              section === 'portal' ? 'bg-[#005EA6] text-white' : 'bg-slate-800/80 text-slate-300'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" /> Portail client & livraison
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('quote')}
+            className={`px-3.5 py-1.5 rounded-lg font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+              section === 'quote' ? 'bg-[#005EA6] text-white' : 'bg-slate-800/80 text-slate-300'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" /> Devis, acompte & paiements
+          </button>
+        </div>
+
+        {feedback && (
+          <div className="p-3 rounded-xl bg-sky-950/60 border border-sky-400/35 text-sky-100">
+            {feedback}
+          </div>
+        )}
+
+        {section === 'portal' && (
+          <form onSubmit={handlePublish} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-slate-300 mb-1 font-medium">Statut du projet</label>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as ProjectStatus)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white"
+                >
+                  <option value="planning">Planification</option>
+                  <option value="prep">Préparation</option>
+                  <option value="in_progress">En cours</option>
+                  <option value="inspection">Contrôle qualité</option>
+                  <option value="delayed">En retard</option>
+                  <option value="completed">Terminé</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-300 mb-1 font-medium">Avancement ({progressPercentage}%)</label>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={progressPercentage}
+                  onChange={(e) => setProgressPercentage(Number(e.target.value))}
+                  className="w-full accent-[#00D7FF] mt-2"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 mb-1 font-medium">Date livraison cible</label>
+                <input
+                  type="date"
+                  value={deliveryTargetDate}
+                  onChange={(e) => setDeliveryTargetDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 mb-1 font-medium">Lieu de livraison</label>
+                <input
+                  value={deliveryLocation}
+                  onChange={(e) => setDeliveryLocation(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-slate-300 mb-1 font-medium">Information / note de livraison client</label>
+                <input
+                  value={deliveryNotes}
+                  onChange={(e) => setDeliveryNotes(e.target.value)}
+                  placeholder="Ex. Livraison & réception finale programmées avec le chef de chantier"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold text-slate-300 uppercase">
+                Étapes visibles par le client ({stages.filter((s) => s.publishedToClient).length}/{stages.length} publiée(s))
+              </div>
+              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                {stages.map((st) => (
+                  <div
+                    key={st.id}
+                    className={`p-2.5 rounded-xl border space-y-1.5 ${
+                      st.publishedToClient
+                        ? 'bg-emerald-950/25 border-emerald-500/35'
+                        : 'bg-slate-950/70 border-white/10'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white">
+                        {st.order}. {st.name}{' '}
+                        <span className="text-[10px] font-normal text-slate-400">({st.status})</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleStagePub(st.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase cursor-pointer ${
+                          st.publishedToClient
+                            ? 'bg-emerald-600/30 text-emerald-200 border border-emerald-400/40'
+                            : 'bg-slate-800 text-slate-300 border border-white/10'
+                        }`}
+                      >
+                        {st.publishedToClient ? 'Publiée client ✓' : 'Interne'}
+                      </button>
+                    </div>
+                    {st.publishedToClient && (
+                      <input
+                        value={st.clientNote || ''}
+                        onChange={(e) => updateStageNote(st.id, e.target.value)}
+                        placeholder="Note client pour cette étape (optionnel)..."
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-slate-200 text-[11px]"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10 space-y-2.5">
+              <div className="font-bold text-slate-200">Message & photo de chantier (optionnel)</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  value={msgTitle}
+                  onChange={(e) => setMsgTitle(e.target.value)}
+                  placeholder="Titre du message client"
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-white"
+                />
+                <select
+                  value={msgType}
+                  onChange={(e) => setMsgType(e.target.value as PublishedClientMessage['type'])}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-white"
+                >
+                  <option value="update">Mise à jour d’avancement</option>
+                  <option value="planning">Changement de planning</option>
+                  <option value="attention">Point d’attention</option>
+                </select>
+              </div>
+              <textarea
+                rows={2}
+                value={msgBody}
+                onChange={(e) => setMsgBody(e.target.value)}
+                placeholder="Communication officielle du PM destinée au client..."
+                className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-white"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="url"
+                  value={photoUrl}
+                  onChange={(e) => setPhotoUrl(e.target.value)}
+                  placeholder="URL photo validée (optionnel)"
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-white"
+                />
+                <input
+                  value={photoTitle}
+                  onChange={(e) => setPhotoTitle(e.target.value)}
+                  placeholder="Légende photo"
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+              <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showFinancials}
+                  onChange={(e) => setShowFinancials(e.target.checked)}
+                  className="accent-[#00D7FF]"
+                />
+                <span>Afficher paiements & reste à payer sur le portail client</span>
+              </label>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl bg-white/5 text-slate-300 font-semibold cursor-pointer"
+                >
+                  Fermer
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                  <span>Enregistrer & Publier</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {section === 'quote' && (
+          <div className="space-y-4">
+            {/* Read-only payment follow-up */}
+            <div className="p-4 rounded-xl bg-slate-950/75 border border-white/10 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-white flex items-center gap-2">
+                  <Wallet className="w-4 h-4 text-emerald-300" />
+                  <span>Conditions d’avance & suivi des paiements (lecture seule encaissements)</span>
+                </div>
+                {project.quoteReference && (
+                  <StatusBadge tone="info">Devis lié : {project.quoteReference}</StatusBadge>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 mb-1 font-medium">Acompte requis (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={depositPercent}
+                    onChange={(e) => setDepositPercent(Number(e.target.value) || 0)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 mb-1 font-medium">Conditions de règlement</label>
+                  <input
+                    value={depositTerms}
+                    onChange={(e) => setDepositTerms(e.target.value)}
+                    placeholder="Ex. 50% avant chantier, solde à la livraison"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    handlePublish({ preventDefault: () => {} } as React.FormEvent)
+                  }
+                  className="px-3.5 py-1.5 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] disabled:opacity-50 text-white font-bold cursor-pointer"
+                >
+                  Enregistrer conditions d’avance
+                </button>
+              </div>
+              {paySummary ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  <div className="p-2.5 rounded-lg bg-slate-900/80 border border-white/10">
+                    <div className="text-slate-400">Montant référence</div>
+                    <div className="font-bold text-white">
+                      {paySummary.referenceAmount} {paySummary.currency}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-900/80 border border-white/10">
+                    <div className="text-slate-400">Acompte requis ({paySummary.requiredDepositPercent}%)</div>
+                    <div className="font-bold text-amber-300">
+                      {paySummary.requiredDepositAmount} {paySummary.currency}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-900/80 border border-white/10">
+                    <div className="text-slate-400">Encaissé</div>
+                    <div className="font-bold text-emerald-300">
+                      {paySummary.recordedPaymentTotal} {paySummary.currency}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-900/80 border border-white/10">
+                    <div className="text-slate-400">Reste à payer</div>
+                    <div className="font-bold text-sky-300">
+                      {paySummary.remainingAmount} {paySummary.currency}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-slate-400 text-[11px]">
+                  Ce projet n’est pas encore rattaché à une commande commerciale avec historique d’encaissements.
+                </p>
+              )}
+              {linkedOrder?.paymentHistory && linkedOrder.paymentHistory.length > 0 && (
+                <div className="space-y-1 max-h-28 overflow-y-auto pt-1 border-t border-white/10 text-[11px]">
+                  {linkedOrder.paymentHistory.map((p) => (
+                    <div key={p.id} className="flex justify-between gap-2 text-slate-300">
+                      <span>
+                        {p.date} · {p.method}
+                        {p.reference ? ` (${p.reference})` : ''}
+                      </span>
+                      <span className="font-bold text-emerald-300">
+                        {p.amount} {p.currency}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Link existing quote */}
+            <div className="p-4 rounded-xl bg-slate-950/75 border border-white/10 space-y-2">
+              <div className="font-bold text-white">Associer un devis existant au projet</div>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={selectedQuoteId}
+                  onChange={(e) => setSelectedQuoteId(e.target.value)}
+                  className="flex-1 min-w-[220px] px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+                >
+                  <option value="">-- Sélectionner un devis ICDD --</option>
+                  {quotes.map((q) => (
+                    <option key={q.id} value={q.id}>
+                      {q.quoteCode || q.id} · {q.clientName} · {q.totalAmount ?? q.estimatedBudgetMax ?? 0} {q.currency || 'USD'} ({q.status})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!selectedQuoteId || saving}
+                  onClick={handleLinkExistingQuote}
+                  className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] disabled:opacity-50 text-white font-bold cursor-pointer"
+                >
+                  Associer ce devis
+                </button>
+              </div>
+            </div>
+
+            {/* Create new quote linked to project */}
+            <form onSubmit={handleCreateProjectQuote} className="p-4 rounded-xl bg-slate-950/75 border border-white/10 space-y-3">
+              <div className="font-bold text-white">Créer un nouveau devis rattaché à ce projet</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  required
+                  value={newQuoteOffer}
+                  onChange={(e) => setNewQuoteOffer(e.target.value)}
+                  placeholder="Intitulé / offre *"
+                  className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+                />
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={newQuoteAmount}
+                  onChange={(e) => setNewQuoteAmount(e.target.value)}
+                  placeholder="Montant total (USD) *"
+                  className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  value={newQuoteArea}
+                  onChange={(e) => setNewQuoteArea(e.target.value)}
+                  placeholder="Surface estimée (m²)"
+                  className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+                />
+                <input
+                  value={newQuoteRoom}
+                  onChange={(e) => setNewQuoteRoom(e.target.value)}
+                  placeholder="Zone / pièce concernée"
+                  className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+                />
+              </div>
+              <input
+                value={newQuoteNotes}
+                onChange={(e) => setNewQuoteNotes(e.target.value)}
+                placeholder="Précisions techniques ou modalités du devis..."
+                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+                >
+                  Créer & associer le devis
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
     </ModalShell>
   );
 };

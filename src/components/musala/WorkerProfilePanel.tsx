@@ -528,8 +528,8 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
         </AlertBanner>
       )}
 
-      {/* Header card with avatar controls */}
-      <SectionCard bodyClassName="p-4 sm:p-6">
+      {/* Header card with avatar controls — Passeport Professionnel Terrain (Émeraude) */}
+      <SectionCard accent="emerald" className="bg-gradient-to-br from-slate-950/95 via-slate-900/90 to-emerald-950/25 border-emerald-400/25" bodyClassName="p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
           <div className="flex items-center gap-4 min-w-0">
             <div className="relative shrink-0">
@@ -537,18 +537,29 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                 <img
                   src={currentAvatar}
                   alt={worker.fullName}
-                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border-2 border-[#00D7FF]/45 bg-slate-800"
+                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border-2 border-emerald-400/55 bg-slate-800 shadow-lg shadow-emerald-950/40"
                   referrerPolicy="no-referrer"
                   onError={() => setAvatarLoadError(true)}
                 />
               ) : (
-                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-gradient-to-br from-[#005EA6] to-[#00D7FF]/80 text-white flex items-center justify-center text-2xl font-black border border-white/20">
+                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-400 text-slate-950 flex items-center justify-center text-2xl font-black border-2 border-emerald-400/45 shadow-lg">
                   {(worker.fullName || 'T').charAt(0).toUpperCase()}
                 </div>
               )}
+              {isOwnWorkerDoc && !uploadingPhoto && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Changer la photo"
+                  aria-label="Changer la photo"
+                  className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-slate-900 hover:bg-slate-800 border border-white/25 text-emerald-300 flex items-center justify-center shadow-lg cursor-pointer transition-transform hover:scale-105"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                </button>
+              )}
               {uploadingPhoto && (
                 <div className="absolute inset-0 rounded-2xl bg-slate-950/75 flex items-center justify-center">
-                  <Loader2 className="w-6 h-6 text-[#00D7FF] animate-spin" />
+                  <Loader2 className="w-6 h-6 text-emerald-300 animate-spin" />
                 </div>
               )}
             </div>
@@ -558,22 +569,24 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                 <h2 className="text-lg sm:text-xl font-extrabold text-white truncate">
                   {worker.fullName}
                 </h2>
-                {worker.professionalId && (
-                  <StatusBadge tone="accent" mono>
-                    {worker.professionalId}
-                  </StatusBadge>
-                )}
                 <StatusBadge tone={statusMeta.tone}>{statusMeta.label}</StatusBadge>
                 <StatusBadge tone={availabilityTone}>{availabilityLabel}</StatusBadge>
               </div>
-              <p className="text-xs text-slate-300 flex items-center gap-1.5 flex-wrap">
-                <Briefcase className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <span>Métier / Poste officiel ICDD :</span>
-                <strong className="text-white">
-                  {worker.primaryTradeCode ? `[${worker.primaryTradeCode}] ` : ''}
-                  {worker.primaryTradeName || worker.functionTitle || 'Non attribué'}
-                </strong>
-              </p>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-300">
+                {worker.professionalId && (
+                  <>
+                    <span className="font-mono font-bold text-emerald-300">{worker.professionalId}</span>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                  </>
+                )}
+                <span className="inline-flex items-center gap-1.5">
+                  <Briefcase className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <strong className="text-white">
+                    {worker.primaryTradeCode ? `[${worker.primaryTradeCode}] ` : ''}
+                    {worker.primaryTradeName || worker.functionTitle || 'Non attribué'}
+                  </strong>
+                </span>
+              </div>
               {worker.unavailableUntil && (
                 <p className="text-[11px] text-amber-300">
                   Indisponible jusqu’au : <strong>{worker.unavailableUntil}</strong>
@@ -583,7 +596,7 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
               {worker.declaredSpecialty && (
                 <p className="text-xs text-slate-400">
                   Spécialité déclarée :{' '}
-                  <span className="text-sky-200 font-semibold">{worker.declaredSpecialty}</span>
+                  <span className="text-emerald-200 font-semibold">{worker.declaredSpecialty}</span>
                 </p>
               )}
               <p className="text-[11px] text-slate-500">
@@ -607,7 +620,7 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                 onClick={() => fileInputRef.current?.click()}
                 className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
-                <Camera className="w-3.5 h-3.5 text-sky-300" />
+                <Camera className="w-3.5 h-3.5 text-emerald-300" />
                 <span>{worker.photoUrl ? 'Remplacer la photo' : 'Ajouter une photo'}</span>
               </button>
               {hasRemovablePhoto && (
@@ -624,7 +637,7 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
               <button
                 type="button"
                 onClick={openEditModal}
-                className="px-3.5 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] border border-sky-400/45 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/45 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Edit3 className="w-3.5 h-3.5" />
                 <span>Modifier mon profil</span>
@@ -637,12 +650,14 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
       {/* Real KPIs (never invented) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
+          accent="emerald"
           label="Missions effectuées"
           value={assignments.length}
           sub="Total affectations"
-          icon={<Compass className="w-4 h-4 text-sky-400" />}
+          icon={<Compass className="w-4 h-4 text-emerald-400" />}
         />
         <StatCard
+          accent="emerald"
           label="Missions terminées"
           value={completedMissionsCount}
           sub="Validées ou clôturées"
@@ -650,6 +665,7 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
           icon={<CheckCircle2 className="w-4 h-4 text-emerald-400" />}
         />
         <StatCard
+          accent="emerald"
           label="Moyenne AFTER_MISSION"
           value={avgScore === '—' ? '—' : `${avgScore} / 5`}
           sub={`${visibleReviews.length} avis visible(s)`}
@@ -657,16 +673,18 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
           icon={<Star className="w-4 h-4 text-amber-400" />}
         />
         <StatCard
+          accent="emerald"
           label="Équipes temporaires"
           value={temporaryTeams.length}
           sub="Chantiers actifs"
-          icon={<Users className="w-4 h-4 text-[#00D7FF]" />}
+          icon={<Users className="w-4 h-4 text-teal-300" />}
         />
       </div>
 
       {/* Personal + Professional Info Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <SectionCard
+          accent="emerald"
           title="Informations personnelles"
           subtitle="Coordonnées liées à votre compte authentifié ICDD"
         >

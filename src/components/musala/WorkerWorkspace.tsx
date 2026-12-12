@@ -1,14 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   Award,
   Bell,
+  Briefcase,
+  Calendar,
   CheckCircle2,
   CheckSquare,
+  Clock,
   Compass,
   FileText,
-  History,
   Home,
   Loader2,
   Play,
@@ -65,14 +67,10 @@ interface WorkerWorkspaceProps {
 
 type WorkerSection =
   | 'home'
-  | 'team'
-  | 'constats'
   | 'missions'
   | 'tasks'
+  | 'team'
   | 'skills'
-  | 'reports'
-  | 'reviews'
-  | 'history'
   | 'profile';
 
 const TASK_TONE: Record<TaskStatus, BadgeTone> = {
@@ -189,6 +187,133 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
     return reports.slice(start, start + REPORTS_PAGE_SIZE);
   }, [reports, reportsPage]);
 
+  const headerPhotoSrc = myProfile?.photoUrl || userProfile?.photoUrl || user?.photoURL || '';
+  useEffect(() => {
+    setHeaderAvatarError(false);
+  }, [headerPhotoSrc]);
+
+  const assignedTemporaryTeams = useMemo(() => {
+    if (!myProfile?.id) return [];
+    const tempIds = new Set(myProfile.temporaryTeamIds || []);
+    return teams.filter(
+      (t) =>
+        t.type === 'temporary' &&
+        (tempIds.has(t.id) || (t.memberIds || []).includes(myProfile.id))
+    );
+  }, [teams, myProfile?.id, myProfile?.temporaryTeamIds]);
+
+  const assignedProjects = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        projectId: string;
+        projectName: string;
+        missionCount: number;
+        taskCount: number;
+        activeCount: number;
+        nextDueDate: string;
+      }
+    >();
+    assignments.forEach((a) => {
+      if (!a.projectId) return;
+      const existing = map.get(a.projectId) || {
+        projectId: a.projectId,
+        projectName: a.projectName || a.projectId,
+        missionCount: 0,
+        taskCount: 0,
+        activeCount: 0,
+        nextDueDate: '',
+      };
+      existing.missionCount += 1;
+      if (!['validated', 'closed'].includes(a.status)) existing.activeCount += 1;
+      if (a.dueDate && (!existing.nextDueDate || a.dueDate < existing.nextDueDate)) {
+        existing.nextDueDate = a.dueDate;
+      }
+      map.set(a.projectId, existing);
+    });
+    tasks.forEach((t) => {
+      if (!t.projectId) return;
+      const existing = map.get(t.projectId) || {
+        projectId: t.projectId,
+        projectName: t.projectId,
+        missionCount: 0,
+        taskCount: 0,
+        activeCount: 0,
+        nextDueDate: '',
+      };
+      existing.taskCount += 1;
+      if (t.status !== 'approved') existing.activeCount += 1;
+      if (t.dueDate && (!existing.nextDueDate || t.dueDate < existing.nextDueDate)) {
+        existing.nextDueDate = t.dueDate;
+      }
+      map.set(t.projectId, existing);
+    });
+    return Array.from(map.values());
+  }, [assignments, tasks]);
+
+  const scheduleItems = useMemo(() => {
+    const items: Array<{
+      id: string;
+      kind: 'constat' | 'mission' | 'task';
+      date: string;
+      timeLabel: string;
+      title: string;
+      subtitle: string;
+      statusLabel: string;
+      tone: BadgeTone;
+      targetTab: WorkerSection;
+    }> = [];
+
+    myConstats
+      .filter((c) => c.status === 'assigned' || c.status === 'rescheduled')
+      .forEach((c) => {
+        items.push({
+          id: `cst_${c.id}`,
+          kind: 'constat',
+          date: c.proposedDate || '9999-12-31',
+          timeLabel: c.proposedDate ? `${c.dayLabel} ${c.proposedDate} · ${c.timeSlot}` : c.timeSlot,
+          title: `Constat ${c.constatCode} — ${c.serviceType}`,
+          subtitle: c.siteLocation,
+          statusLabel: c.status === 'rescheduled' ? 'Reprogrammé' : 'Constat D1',
+          tone: 'warning',
+          targetTab: 'missions',
+        });
+      });
+
+    currentMissions.forEach((m) => {
+      items.push({
+        id: `mis_${m.id}`,
+        kind: 'mission',
+        date: m.startDate || m.dueDate || '9999-12-31',
+        timeLabel:
+          m.startDate || m.dueDate
+            ? `${m.startDate || '—'} → ${m.dueDate || '—'}`
+            : 'Dates à confirmer',
+        title: `${m.missionCode} · ${m.title}`,
+        subtitle: m.projectName || 'Chantier ICDD',
+        statusLabel: MISSION_STATUS_LABELS[m.status] || m.status,
+        tone: MISSION_TONE[m.status] || 'info',
+        targetTab: 'missions',
+      });
+    });
+
+    openTasks.forEach((t) => {
+      items.push({
+        id: `tsk_${t.id}`,
+        kind: 'task',
+        date: t.dueDate || '9999-12-31',
+        timeLabel: t.dueDate ? `Échéance : ${t.dueDate}` : 'Sans échéance',
+        title: t.title,
+        subtitle: `Priorité : ${t.priority}`,
+        statusLabel: TASK_STATUS_LABELS[t.status] || t.status,
+        tone: TASK_TONE[t.status] || 'neutral',
+        targetTab: 'tasks',
+      });
+    });
+
+    return items.sort((a, b) => a.date.localeCompare(b.date));
+  }, [myConstats, currentMissions, openTasks]);
+
   const handleUploadPhoto = async (slot: 'before' | 'after', e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -262,20 +387,20 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
 
   return (
     <div className="space-y-5 text-xs">
-      {/* Identity Card (no financial/admin exposure) */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/85 border border-white/12 flex flex-wrap items-center justify-between gap-4">
+      {/* Worker Identity & Quick Action Card (Carnet Terrain — Émeraude) */}
+      <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-slate-900/90 via-slate-900/85 to-emerald-950/25 border border-emerald-400/25 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
           {!headerAvatarError && (myProfile?.photoUrl || userProfile?.photoUrl || user?.photoURL) ? (
             <img
               src={myProfile?.photoUrl || userProfile?.photoUrl || user?.photoURL || ''}
               alt={myProfile?.fullName || userProfile?.displayName || 'Profil travailleur'}
               loading="lazy"
-              className="w-12 h-12 rounded-2xl object-cover border border-[#00D7FF]/45 shrink-0 bg-slate-800"
+              className="w-13 h-13 rounded-2xl object-cover border-2 border-emerald-400/50 shrink-0 bg-slate-800"
               referrerPolicy="no-referrer"
               onError={() => setHeaderAvatarError(true)}
             />
           ) : (
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#005EA6] to-[#00D7FF]/80 text-white flex items-center justify-center text-base font-black border border-[#00D7FF]/45 shrink-0">
+            <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-400 text-slate-950 flex items-center justify-center text-base font-black border border-emerald-400/50 shrink-0">
               {(myProfile?.fullName || userProfile?.displayName || user?.email || 'T')
                 .charAt(0)
                 .toUpperCase()}
@@ -286,9 +411,6 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
               <h2 className="text-base font-extrabold text-white truncate">
                 {myProfile?.fullName || userProfile?.displayName || user?.email}
               </h2>
-              {myProfile?.professionalId && (
-                <StatusBadge tone="accent" mono>{myProfile.professionalId}</StatusBadge>
-              )}
               {(myProfile?.availability || myProfile?.status === 'on_leave') && (() => {
                 const avail = myProfile.availability || (myProfile.status === 'on_leave' ? 'on_leave' : 'available');
                 const tone: BadgeTone = avail === 'available' ? 'success' : avail === 'busy' ? 'warning' : 'danger';
@@ -299,76 +421,143 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
                 );
               })()}
             </div>
-            <p className="text-slate-400 truncate mt-0.5">
-              {myProfile?.primaryTradeCode ? `[${myProfile.primaryTradeCode}] ` : ''}
-              {myProfile?.primaryTradeName || myProfile?.functionTitle || 'Personnel ICDD'} · Équipe habituelle :{' '}
-              <strong className="text-slate-100">
-                {primaryTeam?.name || myProfile?.primaryTeamName || 'Non rattachée'}
-              </strong>
-            </p>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-300 mt-0.5">
+              {myProfile?.professionalId && (
+                <>
+                  <span className="font-mono font-bold text-emerald-300">{myProfile.professionalId}</span>
+                  <span className="text-slate-600" aria-hidden="true">·</span>
+                </>
+              )}
+              <span>
+                {myProfile?.primaryTradeCode ? `[${myProfile.primaryTradeCode}] ` : ''}
+                {myProfile?.primaryTradeName || myProfile?.functionTitle || 'Personnel ICDD'}
+              </span>
+              <span className="text-slate-600" aria-hidden="true">·</span>
+              <span>
+                Équipe :{' '}
+                <strong className="text-white">
+                  {primaryTeam?.name || myProfile?.primaryTeamName || 'Non rattachée'}
+                </strong>
+              </span>
+            </div>
           </div>
         </div>
-        <div className="text-right shrink-0">
-          <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-            Moyenne avis
+        <div className="flex items-center gap-4 shrink-0">
+          {scheduleItems[0] && (
+            <button
+              type="button"
+              onClick={() => setSection(scheduleItems[0].targetTab)}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>Prochaine intervention</span>
+            </button>
+          )}
+          <div className="text-right shrink-0">
+            <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+              Moyenne avis
+            </div>
+            <div className="text-lg font-extrabold text-amber-300 tabular-nums">
+              {avgScore} / 5 ★
+            </div>
+            <div className="text-[10px] text-slate-400 tabular-nums">{visibleReviews.length} évaluation(s)</div>
           </div>
-          <div className="text-lg font-extrabold text-amber-300 tabular-nums">
-            {avgScore} / 5 ★
-          </div>
-          <div className="text-[10px] text-slate-400">{visibleReviews.length} évaluation(s)</div>
         </div>
       </div>
 
-      {/* Accessible nav */}
+      {/* Accessible nav (6 cohesive tabs) */}
       <TabStrip
         ariaLabel="Navigation espace travailleur"
         activeId={section}
+        accent="emerald"
         onSelect={(id) => setSection(id as WorkerSection)}
         items={[
-          { id: 'home', label: 'Mon activité', icon: Home, badge: unreadNotifs.length },
-          { id: 'constats', label: 'Mes constats', icon: CalendarCheck2, badge: pendingConstatsCount },
-          { id: 'missions', label: 'Mes missions', icon: Compass, badge: currentMissions.length },
-          { id: 'tasks', label: 'Mes tâches', icon: CheckSquare, badge: openTasks.length },
-          { id: 'reports', label: 'Mes rapports', icon: FileText, badge: reports.length },
-          { id: 'team', label: 'Mon équipe', icon: Users },
-          { id: 'skills', label: 'Compétences', icon: Award },
-          { id: 'reviews', label: 'Mes évaluations', icon: Star, badge: visibleReviews.length },
-          { id: 'history', label: 'Historique', icon: History },
-          { id: 'profile', label: 'Mon profil', icon: UserIcon, badge: pendingPositionReqCount || undefined },
+          { id: 'home', label: 'Activité & Planning', icon: Home, badge: unreadNotifs.length },
+          {
+            id: 'missions',
+            label: 'Missions & Constats',
+            icon: Compass,
+            badge: currentMissions.length + pendingConstatsCount,
+          },
+          { id: 'tasks', label: 'Tâches & Rapports', icon: CheckSquare, badge: openTasks.length },
+          { id: 'team', label: 'Mon équipe', icon: Users, badge: assignedProjects.length || undefined },
+          { id: 'skills', label: 'Compétences & Avis', icon: Award },
+          { id: 'profile', label: 'Mon profil & Photo', icon: UserIcon, badge: pendingPositionReqCount || undefined },
         ]}
       />
 
-      {/* A. ACCUEIL */}
+      {/* A. ACTIVITÉ & EMPLOI DU TEMPS */}
       {section === 'home' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <StatCard
-              label="Missions actives"
-              value={currentMissions.length}
-              icon={<Compass className="w-4 h-4 text-sky-400" />}
+              accent="emerald"
+              label="Missions & Constats"
+              value={currentMissions.length + pendingConstatsCount}
+              sub={`${pendingConstatsCount} constat(s) à faire`}
+              icon={<Compass className="w-4 h-4 text-emerald-400" />}
               onClick={() => setSection('missions')}
             />
             <StatCard
+              accent="emerald"
               label="Tâches ouvertes"
               value={openTasks.length}
               tone={openTasks.length > 0 ? 'info' : 'success'}
-              icon={<CheckSquare className="w-4 h-4 text-[#00D7FF]" />}
+              icon={<CheckSquare className="w-4 h-4 text-teal-300" />}
               onClick={() => setSection('tasks')}
             />
             <StatCard
+              accent="emerald"
               label="Rapports soumis"
               value={reports.length}
               icon={<FileText className="w-4 h-4 text-slate-300" />}
-              onClick={() => setSection('reports')}
+              onClick={() => setSection('tasks')}
             />
             <StatCard
+              accent="emerald"
               label="Missions validées"
               value={pastMissions.length}
               tone="success"
               icon={<CheckCircle2 className="w-4 h-4 text-emerald-400" />}
-              onClick={() => setSection('history')}
+              onClick={() => setSection('skills')}
             />
           </div>
+
+          <SectionCard
+            accent="emerald"
+            title={`Mon emploi du temps (${scheduleItems.length})`}
+            subtitle="Vue chronologique de vos constats D1, missions actives et tâches à réaliser"
+          >
+            {scheduleItems.length === 0 ? (
+              <EmptyState
+                icon={<Calendar className="w-5 h-5" />}
+                title="Aucune intervention planifiée"
+                description="Vos visites de constat, missions et tâches avec leurs créneaux apparaîtront ici."
+              />
+            ) : (
+              <div className="space-y-2">
+                {scheduleItems.slice(0, 10).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSection(item.targetTab)}
+                    className="w-full text-left p-3 rounded-xl bg-slate-950/75 hover:bg-slate-950 border border-white/10 transition flex flex-wrap items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-mono text-sky-300">
+                          <Clock className="w-3 h-3" /> {item.timeLabel}
+                        </span>
+                        <span className="font-bold text-white truncate">{item.title}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 truncate">{item.subtitle}</p>
+                    </div>
+                    <StatusBadge tone={item.tone}>{item.statusLabel}</StatusBadge>
+                  </button>
+                ))}
+              </div>
+            )}
+          </SectionCard>
 
           <SectionCard
             title={`Notifications récentes (${unreadNotifs.length} non lue(s))`}
@@ -405,9 +594,15 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
         </div>
       )}
 
-      {/* B2. MES CONSTATS TERRAIN (Décision D1 — Isolation stricte, sans données financières/clients) */}
-      {section === 'constats' && (
+      {/* B. CONSTATS TERRAIN (inclus dans Missions & Constats) */}
+      {section === 'missions' && (
         <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <CalendarCheck2 className="w-4 h-4 text-amber-300" />
+              Mes visites de constat terrain ({myConstats.length})
+            </h3>
+          </div>
           {myConstats.length === 0 ? (
             <EmptyState
               icon={<CalendarCheck2 className="w-5 h-5" />}
@@ -526,87 +721,143 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
         </div>
       )}
 
-      {/* B. MON ÉQUIPE */}
+      {/* B2. MON ÉQUIPE & MES PROJETS (strictement isolé aux affectations du travailleur) */}
       {section === 'team' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <SectionCard title="Mon équipe habituelle" subtitle="Équipe permanente d’affectation">
-            {primaryTeam ? (
-              <div className="p-4 rounded-xl bg-slate-950/75 border border-white/10 space-y-2">
-                <StatusBadge tone="accent" mono>{primaryTeam.teamCode}</StatusBadge>
-                <div className="text-base font-extrabold text-white">{primaryTeam.name}</div>
-                <div className="text-slate-300">Spécialité : {primaryTeam.department || '—'}</div>
-                <div className="text-slate-400">
-                  Chef d’équipe : <strong className="text-white">{primaryTeam.leadName || '—'}</strong>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <SectionCard title="Mon équipe habituelle" subtitle="Uniquement votre équipe permanente d’affectation">
+              {primaryTeam ? (
+                <div className="p-4 rounded-xl bg-slate-950/75 border border-white/10 space-y-2">
+                  <StatusBadge tone="accent" mono>{primaryTeam.teamCode}</StatusBadge>
+                  <div className="text-base font-extrabold text-white">{primaryTeam.name}</div>
+                  <div className="text-slate-300">Spécialité : {primaryTeam.department || '—'}</div>
+                  <div className="text-slate-400">
+                    Chef d’équipe : <strong className="text-white">{primaryTeam.leadName || '—'}</strong>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <EmptyState
-                icon={<Users className="w-5 h-5" />}
-                title="Aucune équipe habituelle rattachée"
-              />
-            )}
-          </SectionCard>
+              ) : (
+                <EmptyState
+                  icon={<Users className="w-5 h-5" />}
+                  title="Aucune équipe habituelle rattachée"
+                />
+              )}
+            </SectionCard>
+
+            <SectionCard
+              title="Mes équipes temporaires"
+              subtitle="Affectations ponctuelles sur vos chantiers uniquement"
+            >
+              {(() => {
+                const activeTempMissions = currentMissions.filter((m) => m.temporaryTeamName);
+                const tempHistory = (myProfile?.teamHistory || []).filter((h) => h.type === 'temporary');
+                if (
+                  assignedTemporaryTeams.length === 0 &&
+                  activeTempMissions.length === 0 &&
+                  tempHistory.length === 0
+                ) {
+                  return (
+                    <EmptyState
+                      icon={<Users className="w-5 h-5" />}
+                      title="Aucune équipe temporaire enregistrée"
+                    />
+                  );
+                }
+                return (
+                  <div className="space-y-3">
+                    {assignedTemporaryTeams.length > 0 && (
+                      <div className="space-y-2">
+                        {assignedTemporaryTeams.map((t) => (
+                          <div
+                            key={t.id}
+                            className="p-3.5 rounded-xl bg-sky-950/25 border border-sky-400/25 flex items-center justify-between gap-3"
+                          >
+                            <div>
+                              <div className="font-bold text-white">{t.name}</div>
+                              <div className="text-slate-400 text-[11px]">
+                                {t.teamCode} · {t.department || 'Chantier'}
+                              </div>
+                            </div>
+                            <StatusBadge tone="info">Lead : {t.leadName || '—'}</StatusBadge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {activeTempMissions.length > 0 && (
+                      <div className="space-y-2">
+                        {activeTempMissions.map((m) => (
+                          <div
+                            key={m.id}
+                            className="p-3.5 rounded-xl bg-amber-950/20 border border-amber-400/30 flex items-center justify-between gap-3"
+                          >
+                            <div>
+                              <div className="font-bold text-amber-200">{m.temporaryTeamName}</div>
+                              <div className="text-slate-300 text-[11px]">
+                                Mission {m.missionCode} · {m.projectName}
+                              </div>
+                            </div>
+                            <StatusBadge tone="warning">Lead : {m.teamLeadName || '—'}</StatusBadge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {tempHistory.length > 0 && (
+                      <div className="space-y-1.5 pt-2 border-t border-white/10">
+                        <div className="text-[11px] font-semibold text-slate-400">
+                          Historique des affectations temporaires
+                        </div>
+                        {tempHistory.map((h, idx) => (
+                          <div
+                            key={`${h.teamId}-${idx}`}
+                            className="p-2.5 rounded-xl bg-slate-950/70 border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="text-slate-200">
+                              <span className="font-mono text-sky-300 mr-1">{h.teamCode}</span>
+                              {h.teamName}
+                              {h.missionCode ? ` · ${h.missionCode}` : ''}
+                            </span>
+                            <span className="font-mono text-slate-400">
+                              {h.startDate} → {h.endDate || 'En cours'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </SectionCard>
+          </div>
 
           <SectionCard
-            title="Équipes temporaires & historique chantier"
-            subtitle="Affectations ponctuelles par chantier (modèle BOTH)"
+            title={`Projets auxquels je participe (${assignedProjects.length})`}
+            subtitle="Liste limitée uniquement aux chantiers où vous avez une mission ou tâche affectée"
           >
-            {(() => {
-              const activeTempMissions = currentMissions.filter((m) => m.temporaryTeamName);
-              const tempHistory = (myProfile?.teamHistory || []).filter((h) => h.type === 'temporary');
-              if (activeTempMissions.length === 0 && tempHistory.length === 0) {
-                return (
-                  <EmptyState
-                    icon={<Users className="w-5 h-5" />}
-                    title="Aucune équipe temporaire enregistrée"
-                  />
-                );
-              }
-              return (
-                <div className="space-y-3">
-                  {activeTempMissions.length > 0 && (
-                    <div className="space-y-2">
-                      {activeTempMissions.map((m) => (
-                        <div
-                          key={m.id}
-                          className="p-3.5 rounded-xl bg-amber-950/20 border border-amber-400/30 flex items-center justify-between gap-3"
-                        >
-                          <div>
-                            <div className="font-bold text-amber-200">{m.temporaryTeamName}</div>
-                            <div className="text-slate-300 text-[11px]">
-                              Mission {m.missionCode} · {m.projectName}
-                            </div>
-                          </div>
-                          <StatusBadge tone="warning">Lead : {m.teamLeadName || '—'}</StatusBadge>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {tempHistory.length > 0 && (
-                    <div className="space-y-1.5 pt-2 border-t border-white/10">
-                      <div className="text-[11px] font-semibold text-slate-400">
-                        Historique des affectations temporaires
+            {assignedProjects.length === 0 ? (
+              <EmptyState
+                icon={<Briefcase className="w-5 h-5" />}
+                title="Aucun projet affecté pour le moment"
+              />
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {assignedProjects.map((p) => (
+                  <div
+                    key={p.projectId}
+                    className="p-3.5 rounded-xl bg-slate-950/75 border border-white/10 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">{p.projectName}</div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {p.missionCount} mission(s) · {p.taskCount} tâche(s)
+                        {p.nextDueDate ? ` · Prochaine échéance : ${p.nextDueDate}` : ''}
                       </div>
-                      {tempHistory.map((h, idx) => (
-                        <div
-                          key={`${h.teamId}-${idx}`}
-                          className="p-2.5 rounded-xl bg-slate-950/70 border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px]"
-                        >
-                          <span className="text-slate-200">
-                            <span className="font-mono text-sky-300 mr-1">{h.teamCode}</span>
-                            {h.teamName}
-                            {h.missionCode ? ` · ${h.missionCode}` : ''}
-                          </span>
-                          <span className="font-mono text-slate-400">
-                            {h.startDate} → {h.endDate || 'En cours'}
-                          </span>
-                        </div>
-                      ))}
                     </div>
-                  )}
-                </div>
-              );
-            })()}
+                    <StatusBadge tone={p.activeCount > 0 ? 'info' : 'success'}>
+                      {p.activeCount > 0 ? `${p.activeCount} actif(s)` : 'Clôturé'}
+                    </StatusBadge>
+                  </div>
+                ))}
+              </div>
+            )}
           </SectionCard>
         </div>
       )}
@@ -614,6 +865,12 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
       {/* C. MES MISSIONS */}
       {section === 'missions' && (
         <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <Compass className="w-4 h-4 text-sky-400" />
+              Mes missions terrain ({currentMissions.length})
+            </h3>
+          </div>
           {currentMissions.length === 0 ? (
             <EmptyState
               icon={<Compass className="w-5 h-5" />}
@@ -808,7 +1065,7 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
         </div>
       )}
 
-      {/* E. MES COMPÉTENCES */}
+      {/* E. COMPÉTENCES, RESPONSABILITÉS, ÉVALUATIONS & HISTORIQUE */}
       {section === 'skills' && (() => {
         const todayIso = new Date().toISOString().slice(0, 10);
         const catalogSkills = Array.from(
@@ -817,8 +1074,46 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
           )
         );
         const records = myProfile?.skillRecords || [];
+        const myPositionRequests = positionRequests.filter((r) => r.workerUid === user?.uid);
         return (
           <div className="space-y-4">
+            <SectionCard
+              title="Mes responsabilités & évolution de poste"
+              subtitle="Rôle opérationnel actuel et suivi de vos demandes de changement de poste"
+              action={
+                <button
+                  type="button"
+                  onClick={() => setSection('profile')}
+                  className="px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-200 text-xs font-semibold cursor-pointer"
+                >
+                  Demander un changement de poste
+                </button>
+              }
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3 rounded-xl bg-slate-950/75 border border-white/10">
+                  <div className="text-[11px] text-slate-400">Métier / Poste officiel</div>
+                  <div className="text-sm font-bold text-white mt-0.5">
+                    {myProfile?.primaryTradeName || myProfile?.functionTitle || 'Personnel ICDD'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-950/75 border border-white/10">
+                  <div className="text-[11px] text-slate-400">Équipe habituelle</div>
+                  <div className="text-sm font-bold text-sky-200 mt-0.5">
+                    {primaryTeam?.name || myProfile?.primaryTeamName || 'Non rattachée'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-950/75 border border-white/10">
+                  <div className="text-[11px] text-slate-400">Demandes d’évolution</div>
+                  <div className="text-sm font-bold text-amber-200 mt-0.5">
+                    {myPositionRequests.length === 0
+                      ? 'Aucune demande'
+                      : `${myPositionRequests.length} demande(s) (${pendingPositionReqCount} en attente)`}
+                  </div>
+                </div>
+              </div>
+            </SectionCard>
+
             {myProfile && myProfile.userId === user?.uid && (
               <SectionCard
                 title="Déclarer ou documenter une compétence"
@@ -970,8 +1265,8 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
         );
       })()}
 
-      {/* F. MES RAPPORTS */}
-      {section === 'reports' && (
+      {/* F. MES RAPPORTS (inclus dans Tâches & Rapports) */}
+      {section === 'tasks' && (
         <div className="space-y-4">
           <SectionCard
             title="Soumettre un rapport d’activité"
@@ -1164,9 +1459,13 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
         </div>
       )}
 
-      {/* G. MES ÉVALUATIONS (AFTER_MISSION) */}
-      {section === 'reviews' && (
+      {/* G. MES ÉVALUATIONS (inclus dans Compétences & Avis) */}
+      {section === 'skills' && (
         <div className="space-y-3">
+          <h3 className="text-sm font-bold text-white flex items-center gap-2">
+            <Star className="w-4 h-4 text-amber-400" />
+            Mes évaluations AFTER_MISSION ({visibleReviews.length})
+          </h3>
           {visibleReviews.length === 0 ? (
             <EmptyState
               icon={<Star className="w-5 h-5" />}
@@ -1205,8 +1504,8 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
         </div>
       )}
 
-      {/* H. MON HISTORIQUE */}
-      {section === 'history' && (
+      {/* H. MON HISTORIQUE (inclus dans Compétences & Avis) */}
+      {section === 'skills' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <SectionCard title={`Missions validées (${pastMissions.length})`}>
             {pastMissions.length === 0 ? (

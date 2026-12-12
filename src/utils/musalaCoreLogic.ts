@@ -383,6 +383,7 @@ export interface OrderPaymentSummary {
   referenceAmount: number;
   requiredDepositAmount: number;
   recordedPaymentTotal: number;
+  remainingAmount: number;
   depositThresholdMet: boolean;
   currency: string;
 }
@@ -436,14 +437,127 @@ export function computeOrderPaymentSummary(
         ? recordedPaymentTotal >= requiredDepositAmount && recordedPaymentTotal > 0
         : Boolean(order.depositPaid) && recordedPaymentTotal > 0;
 
+  const remainingAmount =
+    referenceAmount > 0 ? Math.max(0, referenceAmount - recordedPaymentTotal) : 0;
+
   return {
     requiredDepositPercent,
     referenceAmount,
     requiredDepositAmount,
     recordedPaymentTotal,
+    remainingAmount,
     depositThresholdMet,
     currency: order.currency || 'USD',
   };
+}
+
+export function isValidatedQuoteTermsLocked(
+  order: Pick<MusalaOrder, 'quoteAccepted' | 'acceptedAmount'>
+): boolean {
+  return Boolean(
+    order.quoteAccepted &&
+      typeof order.acceptedAmount === 'number' &&
+      Number.isFinite(order.acceptedAmount) &&
+      order.acceptedAmount > 0
+  );
+}
+
+export function validateCmOrderFinancialUpdate(params: {
+  existingOrder: MusalaOrder;
+  nextAcceptedAmount?: number;
+  nextQuoteAccepted?: boolean;
+  nextDepositRequiredPercent?: number;
+  canOverrideLockedTerms?: boolean;
+}): { ok: true } | { ok: false; error: string } {
+  const { existingOrder, nextAcceptedAmount, nextQuoteAccepted, nextDepositRequiredPercent, canOverrideLockedTerms } = params;
+  if (canOverrideLockedTerms) return { ok: true };
+  if (isValidatedQuoteTermsLocked(existingOrder)) {
+    if (
+      typeof nextAcceptedAmount === 'number' &&
+      nextAcceptedAmount !== existingOrder.acceptedAmount
+    ) {
+      return {
+        ok: false,
+        error:
+          'Le montant du devis validé et accepté est verrouillé pour le Responsable Client (seule la Direction / Propriétaire peut le réviser).',
+      };
+    }
+    if (nextQuoteAccepted === false) {
+      return {
+        ok: false,
+        error: 'Impossible d’annuler l’acceptation d’un devis déjà validé.',
+      };
+    }
+    if (
+      typeof nextDepositRequiredPercent === 'number' &&
+      typeof existingOrder.depositRequiredPercent === 'number' &&
+      nextDepositRequiredPercent !== existingOrder.depositRequiredPercent
+    ) {
+      return {
+        ok: false,
+        error: 'Le pourcentage d’acompte d’un devis accepté ne peut pas être modifié ici.',
+      };
+    }
+  }
+  return { ok: true };
+}
+
+export function validateTeamRequestInput(params: {
+  type: 'help_resource' | 'add_worker' | 'replace_worker';
+  projectId: string;
+  reason: string;
+  suggestedWorkerId?: string;
+  targetWorkerId?: string;
+}): { ok: true } | { ok: false; error: string } {
+  if (!params.projectId.trim()) {
+    return { ok: false, error: 'Sélectionnez le projet concerné.' };
+  }
+  const cleanReason = (params.reason || '').trim();
+  if (cleanReason.length < 5 || cleanReason.length > 1500) {
+    return {
+      ok: false,
+      error: 'Expliquez brièvement le besoin ou le motif (entre 5 et 1500 caractères).',
+    };
+  }
+  if (params.type === 'add_worker' && !params.suggestedWorkerId?.trim()) {
+    return { ok: false, error: 'Sélectionnez le travailleur à proposer.' };
+  }
+  if (params.type === 'replace_worker') {
+    if (!params.targetWorkerId?.trim() || !params.suggestedWorkerId?.trim()) {
+      return {
+        ok: false,
+        error: 'Sélectionnez le membre à remplacer et le remplaçant proposé.',
+      };
+    }
+    if (params.targetWorkerId.trim() === params.suggestedWorkerId.trim()) {
+      return { ok: false, error: 'Le remplaçant doit être différent du membre remplacé.' };
+    }
+  }
+  return { ok: true };
+}
+
+export function checkOrderCommercialCompleteness(
+  order: MusalaOrder,
+  constats: MusalaConstat[] = []
+): { complete: boolean; missingItems: string[] } {
+  const missingItems: string[] = [];
+  if (!order.clientName?.trim()) missingItems.push('Nom du client');
+  if (!order.clientPhone?.trim() || order.clientPhone.trim().length < 5) {
+    missingItems.push('Téléphone client');
+  }
+  if (!order.siteLocation?.trim()) missingItems.push('Lieu / commune du chantier');
+  if (!order.serviceType?.trim()) missingItems.push('Type de service');
+  if (!order.description?.trim() || order.description.trim().length < 5) {
+    missingItems.push('Description du besoin');
+  }
+  const hasConstat =
+    Boolean(order.constatValidated) ||
+    constats.some((c) => c.orderId === order.id && c.status !== 'cancelled') ||
+    (order.constatAppointments || []).length > 0;
+  if (!hasConstat) {
+    missingItems.push('Visite de constat (D1) non planifiée');
+  }
+  return { complete: missingItems.length === 0, missingItems };
 }
 
 export interface OrderConversionReadiness {

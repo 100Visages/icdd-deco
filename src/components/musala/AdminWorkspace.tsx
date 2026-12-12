@@ -46,7 +46,7 @@ import {
 } from '../../utils/musalaHelpers';
 import { canValidateWorkerSkills } from '../../utils/musalaCoreLogic';
 import { formatFirestoreDate } from '../../utils/csvExport';
-import { AlertBanner, EmptyState, PaginationBar, SearchFilterBar, SectionCard, StatusBadge } from '../shared/ui';
+import { AlertBanner, EmptyState, PaginationBar, SearchFilterBar, SectionCard, StatusBadge, TabStrip } from '../shared/ui';
 
 interface AdminWorkspaceProps {
   onNotify: (msg: string) => void;
@@ -353,38 +353,26 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
   return (
     <div className="space-y-6">
       {/* Sub-navigation */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-white/10">
-        {[
+      <TabStrip
+        ariaLabel="Navigation gouvernance Musala"
+        activeId={tab}
+        accent="violet"
+        onSelect={(id) => setTab(id as typeof tab)}
+        items={[
           { id: 'overview', label: 'Vue globale & KPIs', icon: BarChart3 },
-          { id: 'users', label: `Utilisateurs & Rôles (${users.length})`, icon: Users },
-          { id: 'trades', label: `Référentiel Métiers (${trades.length})`, icon: Wrench },
+          { id: 'users', label: 'Utilisateurs & Rôles', icon: Users, badge: users.length },
+          { id: 'trades', label: 'Référentiel Métiers', icon: Wrench, badge: trades.length },
           {
             id: 'workers_profiles',
-            label: `Profils & Compétences${pendingPositionRequests > 0 ? ` (${pendingPositionRequests} en attente)` : ` (${workers.length})`}`,
+            label: 'Profils & Compétences',
             icon: Briefcase,
+            badge: pendingPositionRequests > 0 ? pendingPositionRequests : workers.length,
           },
           { id: 'permissions', label: 'Matrice Permissions', icon: KeyRound },
-          { id: 'reviews', label: `Évaluations (${reviews.length})`, icon: Star },
-          { id: 'logs', label: `Journal d’audit (${logs.length})`, icon: Activity },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setTab(item.id as typeof tab)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                active
-                  ? 'bg-[#005EA6] text-white border border-sky-400/50 shadow-md'
-                  : 'bg-slate-900/80 hover:bg-slate-800 text-slate-300 border border-white/10'
-              }`}
-            >
-              <Icon className="w-4 h-4 text-sky-300" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </div>
+          { id: 'reviews', label: 'Évaluations', icon: Star, badge: reviews.length },
+          { id: 'logs', label: 'Journal d’audit', icon: Activity, badge: logs.length },
+        ]}
+      />
 
       {/* OVERVIEW & KPIs */}
       {tab === 'overview' && (

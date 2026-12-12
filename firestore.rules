@@ -674,10 +674,10 @@ service cloud.firestore {
     }
 
     match /quotes/{quoteId} {
-      allow get: if isValidId(quoteId) && (isAdmin() || isCustomerManager() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || isCustomerManager() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isValidId(quoteId) && (isAdmin() || isCustomerManager() || isValidQuote(incoming()));
-      allow update: if isValidId(quoteId) && (isAdmin() || isCustomerManager());
+      allow get: if isValidId(quoteId) && (isAdmin() || isCustomerManager() || isProjectManager() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isCustomerManager() || isProjectManager() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(quoteId) && (isAdmin() || isCustomerManager() || isProjectManager() || isValidQuote(incoming()));
+      allow update: if isValidId(quoteId) && (isAdmin() || isCustomerManager() || isProjectManager());
       allow delete: if isValidId(quoteId) && isAdmin();
     }
 
@@ -1103,6 +1103,35 @@ service cloud.firestore {
         );
     }
 
+    function canPmQuoteTermsPatch(ex, inc) {
+      return inc.diff(ex).affectedKeys().hasOnly([
+          'quoteReference', 'sourceQuoteId', 'depositRequiredPercent', 'updatedAt'
+        ])
+        && (!('quoteReference' in inc) || (inc.quoteReference is string && inc.quoteReference.size() <= 80))
+        && (!('sourceQuoteId' in inc) || (inc.sourceQuoteId is string && inc.sourceQuoteId.size() <= 128))
+        && (!('depositRequiredPercent' in inc) || (inc.depositRequiredPercent is number && inc.depositRequiredPercent >= 0 && inc.depositRequiredPercent <= 100));
+    }
+
+    function isCmFinancialIntegrityValid(ex, inc) {
+      let lockedQuote = ('quoteAccepted' in ex && ex.quoteAccepted == true && 'acceptedAmount' in ex && ex.acceptedAmount is number && ex.acceptedAmount > 0);
+      let quoteTermsUnchanged = !lockedQuote || (
+        (!('acceptedAmount' in inc) || inc.acceptedAmount == ex.acceptedAmount)
+        && (!('quoteAccepted' in inc) || inc.quoteAccepted == true)
+        && (!('depositRequiredPercent' in ex) || !('depositRequiredPercent' in inc) || inc.depositRequiredPercent == ex.depositRequiredPercent)
+      );
+      let paymentAppendOnly = (
+        !('paymentHistory' in ex)
+        || !(ex.paymentHistory is list)
+        || ('paymentHistory' in inc && inc.paymentHistory is list && inc.paymentHistory.size() >= ex.paymentHistory.size())
+      ) && (
+        !('depositAmount' in ex)
+        || !(ex.depositAmount is number)
+        || !('depositAmount' in inc)
+        || inc.depositAmount >= ex.depositAmount
+      );
+      return quoteTermsUnchanged && paymentAppendOnly;
+    }
+
     function canUpdateMusalaOrderBody(ex, inc, isAdm, activeUsr, uRole, canD2) {
       return inc.orderCode == ex.orderCode
         && (!('id' in ex) || inc.id == ex.id)
@@ -1132,7 +1161,8 @@ service cloud.firestore {
           (
             (
               isAdm
-              || uRole in ['customer_manager', 'dg']
+              || uRole == 'dg'
+              || (uRole == 'customer_manager' && isCmFinancialIntegrityValid(ex, inc))
               || (
                 activeUsr
                 && hasPermOnly('orders.update')
@@ -1141,7 +1171,7 @@ service cloud.firestore {
                     'estimatedAmount', 'acceptedAmount', 'depositAmount',
                     'depositRequiredPercent', 'depositPaid', 'paymentHistory', 'currency'
                   ])
-                  || hasPermOnly('orders.financials')
+                  || (hasPermOnly('orders.financials') && isCmFinancialIntegrityValid(ex, inc))
                 )
               )
             )
@@ -1149,7 +1179,7 @@ service cloud.firestore {
           )
           || (
             (isAdm || uRole in ['project_manager', 'dg'])
-            && canPmConvertOrderPatch(ex, inc)
+            && (canPmConvertOrderPatch(ex, inc) || canPmQuoteTermsPatch(ex, inc))
           )
         );
     }
@@ -1419,21 +1449,93 @@ service cloud.firestore {
     // =========================================================================
     // AFTER_MISSION WORKER REVIEWS
     // =========================================================================
+    function isValidLeadInternalReviewCreate(data, reviewId) {
+      let workerPath = /databases/$(database)/documents/musala_workers/$(data.workerId);
+      let projectPath = /databases/$(database)/documents/musala_projects/$(data.projectId);
+      return data.id == reviewId
+        && data.reviewType == 'internal'
+        && data.reviewerUid == request.auth.uid
+        && data.workerId is string && data.workerId.size() >= 1 && data.workerId.size() <= 128
+        && data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128
+        && exists(workerPath)
+        && get(workerPath).data.userId != request.auth.uid
+        && exists(projectPath)
+        && (get(projectPath).data.assignedUids is list && request.auth.uid in get(projectPath).data.assignedUids)
+        && data.ratings is map
+        && isValidRating(data.ratings.overall)
+        && data.moderationStatus == 'visible'
+        && data.createdAt == request.time;
+    }
+
     match /musala_worker_reviews/{reviewId} {
       allow get: if isValidId(reviewId) && (
         isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('reviews.read')
+        || (isOperationalLead() && existing().reviewerUid == request.auth.uid)
         || (isWorker() && currentUserDoc().workerId != null && existing().workerId == currentUserDoc().workerId)
       );
       allow list: if isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('reviews.read')
+        || (isOperationalLead() && resource.data.reviewerUid == request.auth.uid)
         || (isWorker() && currentUserDoc().workerId != null && resource.data.workerId == currentUserDoc().workerId);
       allow create: if isValidId(reviewId) && (
         ((isAdmin() || isProjectManager()) && incoming().reviewType == 'internal')
+        || (isOperationalLead() && isValidLeadInternalReviewCreate(incoming(), reviewId))
         || isValidClientReviewCreate(incoming(), reviewId)
       );
       allow update: if isValidId(reviewId)
         && (isAdmin() || hasGrantedPermission('reviews.moderate'))
         && incoming().diff(existing()).affectedKeys().hasOnly(['moderated', 'moderationStatus', 'moderationNote']);
       allow delete: if isValidId(reviewId) && isAdmin();
+    }
+
+    // =========================================================================
+    // TEAM LEAD -> PM HELP / WORKER ADDITION OR REPLACEMENT REQUESTS
+    // =========================================================================
+    function isValidTeamRequestCreate(data, reqId) {
+      let projectPath = /databases/$(database)/documents/musala_projects/$(data.projectId);
+      return data.keys().hasAll([
+          'id', 'type', 'projectId', 'projectName', 'requestedByUid',
+          'requestedByName', 'reason', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'type', 'projectId', 'projectCode', 'projectName', 'teamId', 'teamName',
+          'requestedByUid', 'requestedByName', 'suggestedWorkerId', 'suggestedWorkerName',
+          'suggestedWorkerCode', 'targetWorkerId', 'targetWorkerName', 'reason', 'urgency',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id == reqId
+        && data.type in ['help_resource', 'add_worker', 'replace_worker']
+        && data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128
+        && exists(projectPath)
+        && (get(projectPath).data.assignedUids is list && request.auth.uid in get(projectPath).data.assignedUids)
+        && data.requestedByUid == request.auth.uid
+        && data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 1500
+        && (!('urgency' in data) || data.urgency in ['normal', 'high', 'urgent'])
+        && data.status == 'pending'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    match /musala_team_requests/{reqId} {
+      allow get: if isValidId(reqId) && (
+        isBusinessGovernance() || isOperationalPM()
+        || (isOperationalLead() && existing().requestedByUid == request.auth.uid)
+      );
+      allow list: if isBusinessGovernance() || isOperationalPM()
+        || (isOperationalLead() && resource.data.requestedByUid == request.auth.uid);
+      allow create: if isValidId(reqId)
+        && isOperationalLead()
+        && isValidTeamRequestCreate(incoming(), reqId);
+      allow update: if isValidId(reqId)
+        && (isBusinessGovernance() || isOperationalPM())
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (!('pmNote' in incoming()) || (incoming().pmNote is string && incoming().pmNote.size() <= 1000))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'pmNote', 'reviewedByUid', 'reviewedByName', 'reviewedAt', 'updatedAt'
+        ]);
+      allow delete: if isValidId(reqId) && (isBusinessGovernance() || isOperationalPM());
     }
 
     // =========================================================================
@@ -1477,18 +1579,12 @@ service cloud.firestore {
       allow get: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.publish')
         || (isValidSha256Hex(tokenHash) && existing().active == true && isClientTokenUnexpired(existing()));
       allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.publish');
-      allow create: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || hasGrantedPermission('client_portal.publish'));
+      allow create: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.publish'));
       allow update: if isValidSha256Hex(tokenHash) && (
         isAdmin()
         || isCustomerManager()
+        || isProjectManager()
         || hasGrantedPermission('client_portal.publish')
-        || (
-          (isProjectManager() || hasGrantedPermission('projects.create'))
-          && incoming().diff(existing()).affectedKeys().hasOnly(['projectId', 'projectCode', 'updatedAt'])
-          && incoming().projectId is string && incoming().projectId.size() >= 1
-          && incoming().projectCode is string && incoming().projectCode.size() >= 3
-          && incoming().updatedAt == request.time
-        )
       );
       allow delete: if isValidSha256Hex(tokenHash) && isAdmin();
     }

@@ -664,6 +664,10 @@ export interface MusalaProject {
   sourceOrderId?: string;
   sourceOrderCode?: string;
   quoteReference?: string;
+  depositRequiredPercent?: number;
+  depositTerms?: string;
+  deliveryInfo?: { location: string; targetDate: string; notes?: string };
+  clientMessages?: PublishedClientMessage[];
   mediaUrls?: string[];
   constatSummary?: {
     constatId?: string;
@@ -916,7 +920,9 @@ export interface MusalaWorkerReview {
   workerProfessionalId: string;
   workerName: string;
   accessTokenHash?: string; // Proves authorized client portal session
+  reviewerUid?: string;
   reviewerName?: string;
+  reviewerRole?: string;
   ratings: {
     overall: number; // 1..5
     quality: number;
@@ -1013,8 +1019,17 @@ export interface MusalaClientView {
     quoteReference?: string;
     acceptedAmount?: number;
     depositAmount?: number;
+    depositRequiredPercent?: number;
+    remainingAmount?: number;
     depositPaid?: boolean;
     currency?: string;
+    paymentsSummary?: {
+      id: string;
+      date: string;
+      amount: number;
+      currency: string;
+      method?: string;
+    }[];
   };
   stagesSummary: {
     id: string;
@@ -1034,13 +1049,42 @@ export interface MusalaClientView {
   updatedAt?: unknown;
 }
 
+export type MusalaTeamRequestType = 'help_resource' | 'add_worker' | 'replace_worker';
+export type MusalaTeamRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface MusalaTeamRequest {
+  id: string;
+  type: MusalaTeamRequestType;
+  projectId: string;
+  projectCode?: string;
+  projectName: string;
+  teamId?: string;
+  teamName?: string;
+  requestedByUid: string;
+  requestedByName: string;
+  suggestedWorkerId?: string;
+  suggestedWorkerName?: string;
+  suggestedWorkerCode?: string;
+  targetWorkerId?: string;
+  targetWorkerName?: string;
+  reason: string;
+  urgency: 'normal' | 'high' | 'urgent';
+  status: MusalaTeamRequestStatus;
+  pmNote?: string;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface MusalaNotification {
   id: string;
   userId: string;
   title: string;
   message: string;
   read: boolean;
-  type: 'task' | 'report' | 'project' | 'validation' | 'order' | 'mission' | 'review' | 'constat' | 'general';
+  type: 'task' | 'report' | 'project' | 'validation' | 'order' | 'mission' | 'review' | 'constat' | 'team_request' | 'general';
   createdAt?: unknown;
 }
 
