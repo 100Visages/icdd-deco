@@ -358,13 +358,14 @@ test('MM4-1: parseAppRoute & buildRoutePath support direct deep-links and reject
   assert.equal(buildRoutePath('musala', 'worker'), '/musala/worker');
 });
 
-test('MM4-2: canReviewPositionRequests mirrors firestore.rules (excludes PM without explicit grant)', () => {
+test('MM4-2: canReviewPositionRequests mirrors firestore.rules (M9-D2: excludes technical admin & PM without grant, allows Owner & DG)', () => {
   // Project Manager WITHOUT explicit musala_user_permissions grant -> denied (prevents Firestore permission-denied)
   assert.equal(
     canReviewPositionRequests({
       sessionStatus: 'active',
       isAdmin: false,
       isPrimaryOwner: false,
+      isDg: false,
       explicitGrantedPermissions: [],
       revokedPermissions: [],
     }),
@@ -390,20 +391,32 @@ test('MM4-2: canReviewPositionRequests mirrors firestore.rules (excludes PM with
     }),
     false
   );
-  // Suspended secondary admin -> denied
+  // Suspended secondary admin / DG -> denied
   assert.equal(
     canReviewPositionRequests({
       sessionStatus: 'suspended',
       isAdmin: true,
+      isDg: true,
       isPrimaryOwner: false,
     }),
     false
   );
-  // Active secondary admin -> allowed
+  // Active technical secondary admin WITHOUT DG and WITHOUT workers.update -> DENIED (M9-D2)
   assert.equal(
     canReviewPositionRequests({
       sessionStatus: 'active',
       isAdmin: true,
+      isDg: false,
+      isPrimaryOwner: false,
+    }),
+    false
+  );
+  // Active DG -> ALLOWED (M9-D2 business governance)
+  assert.equal(
+    canReviewPositionRequests({
+      sessionStatus: 'active',
+      isAdmin: false,
+      isDg: true,
       isPrimaryOwner: false,
     }),
     true
@@ -419,7 +432,7 @@ test('MM4-2: canReviewPositionRequests mirrors firestore.rules (excludes PM with
   );
 });
 
-test('MM4-3: canApproveSpecificPositionRequest blocks self-approval and double processing', () => {
+test('MM4-3: canApproveSpecificPositionRequest blocks self-approval, technical admin bypass, and double processing', () => {
   // Already approved request cannot be re-processed
   const alreadyApproved = canApproveSpecificPositionRequest({
     callerUid: 'owner_uid',
@@ -433,25 +446,39 @@ test('MM4-3: canApproveSpecificPositionRequest blocks self-approval and double p
 
   // Already rejected request cannot be re-processed
   const alreadyRejected = canApproveSpecificPositionRequest({
-    callerUid: 'sec_admin',
+    callerUid: 'dg_uid',
     sessionStatus: 'active',
-    isAdmin: true,
+    isAdmin: false,
+    isDg: true,
     isPrimaryOwner: false,
     requestWorkerUid: 'worker_1',
     requestStatus: 'rejected',
   });
   assert.equal(alreadyRejected.ok, false);
 
-  // Secondary admin CANNOT self-approve own position request
-  const selfApproveSecAdmin = canApproveSpecificPositionRequest({
+  // DG CANNOT self-approve own position request
+  const selfApproveDg = canApproveSpecificPositionRequest({
+    callerUid: 'dg_uid',
+    sessionStatus: 'active',
+    isAdmin: false,
+    isDg: true,
+    isPrimaryOwner: false,
+    requestWorkerUid: 'dg_uid',
+    requestStatus: 'pending',
+  });
+  assert.equal(selfApproveDg.ok, false);
+
+  // Technical secondary admin CANNOT approve another worker's request without explicit grant
+  const otherApproveTechAdmin = canApproveSpecificPositionRequest({
     callerUid: 'sec_admin',
     sessionStatus: 'active',
     isAdmin: true,
+    isDg: false,
     isPrimaryOwner: false,
-    requestWorkerUid: 'sec_admin',
+    requestWorkerUid: 'worker_1',
     requestStatus: 'pending',
   });
-  assert.equal(selfApproveSecAdmin.ok, false);
+  assert.equal(otherApproveTechAdmin.ok, false);
 
   // Delegated staff with workers.update CANNOT self-approve own request
   const selfApproveStaff = canApproveSpecificPositionRequest({
@@ -465,16 +492,17 @@ test('MM4-3: canApproveSpecificPositionRequest blocks self-approval and double p
   });
   assert.equal(selfApproveStaff.ok, false);
 
-  // Secondary admin CAN approve another worker's pending request
-  const otherApproveSecAdmin = canApproveSpecificPositionRequest({
-    callerUid: 'sec_admin',
+  // Active DG CAN approve another worker's pending request
+  const otherApproveDg = canApproveSpecificPositionRequest({
+    callerUid: 'dg_uid',
     sessionStatus: 'active',
-    isAdmin: true,
+    isAdmin: false,
+    isDg: true,
     isPrimaryOwner: false,
     requestWorkerUid: 'worker_1',
     requestStatus: 'pending',
   });
-  assert.equal(otherApproveSecAdmin.ok, true);
+  assert.equal(otherApproveDg.ok, true);
 
   // Primary owner CAN approve any pending request
   const ownerApprove = canApproveSpecificPositionRequest({

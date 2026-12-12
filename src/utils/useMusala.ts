@@ -4,6 +4,7 @@ import {
   onSnapshot,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -20,6 +21,7 @@ import { db, auth, OperationType } from '../lib/firebase';
 import { PRIMARY_OWNER_UID, useAuth } from '../context/AuthContext';
 import { UserProfile, UserProfileStatus, UserRole } from '../types';
 import {
+  DEFAULT_SEED_TRADES,
   MusalaActivityLog,
   MusalaAssignment,
   MusalaClientAccess,
@@ -32,13 +34,19 @@ import {
   MusalaProgressReport,
   MusalaProject,
   MusalaSettings,
+  MusalaSkillDefinition,
   MusalaStaffDirectoryEntry,
   MusalaTask,
   MusalaTeam,
+  MusalaTrade,
   MusalaUserPermissionsDoc,
   MusalaWorker,
   MusalaWorkerReview,
   MissionStatus,
+  SkillLevel,
+  WorkerAvailability,
+  WorkerMatchingEvaluation,
+  WorkerSkillStatus,
 } from '../types/musala';
 import { generateSecretAccessToken, sha256Hex } from './musalaHelpers';
 import { omitUndefined } from './firestoreClean';
@@ -46,9 +54,17 @@ import {
   buildAtomicOrderToProjectConversion,
   buildConstatProposalPayload,
   buildConstatTechnicianAssignmentPatch,
+  buildDgTradeApprovalPatch,
+  buildSkillValidationTransition,
+  buildTradeStatusChangePatch,
+  buildWorkerSkillDeclarationUpdate,
+  closeTemporaryTeamAssignmentHistory,
   computeMissionReassignment,
   computeTeamMembersBidirectionalSync,
+  computeUserWorkerBidirectionalLinkPlan,
   computeWorkerPermanentTeamSync,
+  recomputeProjectAssignedUids,
+  validateAndBuildTradePayload,
   validateTaskStageMembership,
   validateWorkerAssignable,
 } from './musalaCoreLogic';
@@ -176,14 +192,14 @@ export async function sendMusalaNotification(params: {
 // USERS & GRANULAR PERMISSIONS (Admin central)
 // ============================================================================
 export function useMusalaUsers(enabled = true) {
-  const { user, isAdmin, sessionStatus } = useAuth();
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus } = useAuth();
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [userPermissions, setUserPermissions] = useState<Record<string, MusalaUserPermissionsDoc>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!enabled || sessionStatus !== 'active' || !user || !isAdmin) {
+    if (!enabled || sessionStatus !== 'active' || !user || (!isAdmin && !isPrimaryOwner && !isDG)) {
       setUsers([]);
       setUserPermissions({});
       setLoading(false);
@@ -223,40 +239,163 @@ export function useMusalaUsers(enabled = true) {
       unsubUsers();
       unsubPerms();
     };
-  }, [enabled, sessionStatus, user?.uid, isAdmin]);
+  }, [enabled, sessionStatus, user?.uid, isAdmin, isPrimaryOwner, isDG]);
 
   const updateUserRoleAndStatus = async (
     targetUid: string,
     updates: { displayName: string; role: UserRole; status: UserProfileStatus; workerId: string | null }
   ) => {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'users', targetUid), {
-      displayName: updates.displayName,
-      role: updates.role,
-      status: updates.status,
-      workerId: updates.workerId,
-      updatedAt: serverTimestamp(),
-    });
-    // Sync minimal, PII-free staff directory entry so PM can select authenticated Team Leads
-    batch.set(
-      doc(db, 'musala_staff_directory', targetUid),
-      {
+    if (!isPrimaryOwner && !isDG && (updates.role === 'dg' || updates.role === 'admin')) {
+      throw new Error(
+        'Seul le Propriétaire principal (OWNER) peut attribuer le rôle DG ou Administrateur.'
+      );
+    }
+
+    const cleanWorkerId = (updates.workerId || '').trim() || null;
+    const candidateUserMap = new Map<string, { uid: string; workerId?: string | null }>();
+    const candidateWorkerMap = new Map<string, Pick<MusalaWorker, 'id' | 'userId' | 'fullName' | 'status'>>();
+
+    users.forEach((u) => candidateUserMap.set(u.uid, { uid: u.uid, workerId: u.workerId }));
+
+    try {
+      const staleWorkersSnap = await getDocs(
+        query(collection(db, 'musala_workers'), where('userId', '==', targetUid))
+      );
+      staleWorkersSnap.docs.forEach((d) => {
+        const data = d.data() as MusalaWorker;
+        candidateWorkerMap.set(d.id, {
+          id: d.id,
+          userId: data.userId,
+          fullName: data.fullName,
+          status: data.status,
+        });
+      });
+    } catch {
+      // Ignore query restriction if caller lacks list permission; direct doc gets follow inside tx
+    }
+
+    if (cleanWorkerId) {
+      try {
+        const dupUsersSnap = await getDocs(
+          query(collection(db, 'users'), where('workerId', '==', cleanWorkerId))
+        );
+        dupUsersSnap.docs.forEach((d) => {
+          const data = d.data() as UserProfile;
+          candidateUserMap.set(d.id, { uid: d.id, workerId: data.workerId ?? null });
+        });
+      } catch {
+        // Handled cleanly inside transaction
+      }
+    }
+
+    const targetUserRef = doc(db, 'users', targetUid);
+
+    await runTransaction(db, async (tx) => {
+      const targetUserSnap = await tx.get(targetUserRef);
+      if (!targetUserSnap.exists()) {
+        throw new Error(`Compte utilisateur introuvable (${targetUid}).`);
+      }
+      const liveTargetUser = {
         uid: targetUid,
-        displayName: (updates.displayName || 'Collaborateur ICDD').slice(0, 120),
+        ...(targetUserSnap.data() as Omit<UserProfile, 'uid'>),
+      };
+
+      const workerIdsToRead = Array.from(
+        new Set(
+          [
+            liveTargetUser.workerId || undefined,
+            cleanWorkerId || undefined,
+            ...Array.from(candidateWorkerMap.keys()),
+          ].filter((id): id is string => Boolean(id))
+        )
+      );
+
+      const userUidsToRead = Array.from(
+        new Set(Array.from(candidateUserMap.keys()).filter((uid) => uid !== targetUid))
+      );
+
+      const [workerSnaps, otherUserSnaps] = await Promise.all([
+        Promise.all(workerIdsToRead.map((wid) => tx.get(doc(db, 'musala_workers', wid)))),
+        Promise.all(userUidsToRead.map((uid) => tx.get(doc(db, 'users', uid)))),
+      ]);
+
+      const liveWorkers = workerSnaps
+        .filter((s) => s.exists())
+        .map((s) => {
+          const d = s.data() as MusalaWorker;
+          return { id: s.id, userId: d.userId, fullName: d.fullName, status: d.status };
+        });
+
+      const liveUsers = otherUserSnaps
+        .filter((s) => s.exists())
+        .map((s) => ({ uid: s.id, workerId: (s.data() as UserProfile).workerId ?? null }));
+
+      const plan = computeUserWorkerBidirectionalLinkPlan({
+        targetUser: liveTargetUser,
+        nextRole: updates.role,
+        nextStatus: updates.status,
+        requestedWorkerId: cleanWorkerId,
+        allWorkers: liveWorkers,
+        allUsers: [
+          { uid: targetUid, workerId: liveTargetUser.workerId ?? null },
+          ...liveUsers,
+        ],
+      });
+
+      tx.update(targetUserRef, {
+        displayName: updates.displayName,
         role: updates.role,
         status: updates.status,
-        workerId: updates.workerId || null,
+        workerId: plan.userWorkerId,
         updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
-    await batch.commit();
+      });
+
+      tx.set(
+        doc(db, 'musala_staff_directory', targetUid),
+        {
+          uid: targetUid,
+          displayName: (updates.displayName || 'Collaborateur ICDD').slice(0, 120),
+          role: updates.role,
+          status: updates.status,
+          workerId: plan.userWorkerId,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      for (const oldWid of plan.workersToClearUserId) {
+        tx.update(doc(db, 'musala_workers', oldWid), {
+          userId: '',
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      for (const otherUid of plan.usersToClearWorkerId) {
+        tx.update(doc(db, 'users', otherUid), {
+          workerId: null,
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(
+          doc(db, 'musala_staff_directory', otherUid),
+          { workerId: null, updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+      }
+
+      if (plan.workerToAttach) {
+        tx.update(doc(db, 'musala_workers', plan.workerToAttach.workerId), {
+          userId: plan.workerToAttach.userId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+
     await logMusalaActivity({
       action: 'user.update_role_status',
       resourceType: 'users',
       resourceId: targetUid,
-      details: `Rôle=${updates.role}, Statut=${updates.status}, WorkerId=${updates.workerId || 'aucun'}`,
-      actorRole: 'admin',
+      details: `Rôle=${updates.role}, Statut=${updates.status}, WorkerId=${cleanWorkerId || 'aucun'} (synchro 1:1 atomique)`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : 'admin',
     });
   };
 
@@ -837,7 +976,7 @@ export function useMusalaOrders(enabled = true) {
 // PROJECTS (Role-scoped)
 // ============================================================================
 export function useMusalaProjects(enabled = true) {
-  const { user, userProfile, isAdmin, sessionStatus } = useAuth();
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus } = useAuth();
   const [projects, setProjects] = useState<MusalaProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -852,6 +991,9 @@ export function useMusalaProjects(enabled = true) {
 
     const canListAll =
       isAdmin ||
+      isPrimaryOwner ||
+      isDG ||
+      userProfile?.role === 'dg' ||
       userProfile?.role === 'project_manager' ||
       userProfile?.role === 'customer_manager';
 
@@ -923,7 +1065,7 @@ export function useMusalaProjects(enabled = true) {
 // WORKERS (Role-scoped: worker reads ONLY own profile)
 // ============================================================================
 export function useMusalaWorkers(enabled = true) {
-  const { user, userProfile, isAdmin, sessionStatus } = useAuth();
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, permissions, sessionStatus } = useAuth();
   const [workers, setWorkers] = useState<MusalaWorker[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -938,6 +1080,9 @@ export function useMusalaWorkers(enabled = true) {
 
     const canListAll =
       isAdmin ||
+      isPrimaryOwner ||
+      isDG ||
+      userProfile?.role === 'dg' ||
       userProfile?.role === 'project_manager' ||
       userProfile?.role === 'customer_manager' ||
       userProfile?.role === 'team_lead';
@@ -1032,12 +1177,23 @@ export function useMusalaWorkers(enabled = true) {
     previousTitle: string;
     newTitle: string;
     newSpecialty?: string;
+    primaryTradeId?: string;
+    primaryTradeCode?: string;
+    primaryTradeName?: string;
     note?: string;
   }) => {
     const cleanTitle = params.newTitle.trim();
     if (cleanTitle.length < 2 || cleanTitle.length > 120) {
       throw new Error('Le poste officiel doit contenir entre 2 et 120 caractères.');
     }
+    const matchedSeed =
+      !params.primaryTradeId
+        ? DEFAULT_SEED_TRADES.find((t) => t.name.toLowerCase() === cleanTitle.toLowerCase())
+        : undefined;
+    const resolvedTradeId = params.primaryTradeId || matchedSeed?.id;
+    const resolvedTradeCode = params.primaryTradeCode || matchedSeed?.code;
+    const resolvedTradeName = params.primaryTradeName || matchedSeed?.name;
+
     const patch: Record<string, unknown> = {
       functionTitle: cleanTitle,
       updatedAt: serverTimestamp(),
@@ -1045,6 +1201,11 @@ export function useMusalaWorkers(enabled = true) {
     if (typeof params.newSpecialty === 'string' && params.newSpecialty.trim()) {
       patch.specialty = params.newSpecialty.trim().slice(0, 120);
     }
+    if (resolvedTradeId) patch.primaryTradeId = resolvedTradeId;
+    if (resolvedTradeCode) patch.primaryTradeCode = resolvedTradeCode;
+    if (resolvedTradeName) patch.primaryTradeName = resolvedTradeName;
+
+    const actorRole = isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager';
     await updateDoc(doc(db, 'musala_workers', params.workerId), patch);
     await logMusalaActivity({
       action: 'worker.official_position_update',
@@ -1053,7 +1214,7 @@ export function useMusalaWorkers(enabled = true) {
       beforeSummary: params.previousTitle || 'Non défini',
       afterSummary: cleanTitle,
       details: `Poste officiel de ${params.workerName} modifié : "${params.previousTitle || '—'}" → "${cleanTitle}"${params.note ? ` (${params.note.slice(0, 200)})` : ''}`,
-      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+      actorRole,
     });
     if (params.workerUid) {
       await sendMusalaNotification({
@@ -1147,18 +1308,190 @@ export function useMusalaWorkers(enabled = true) {
       resourceType: 'musala_workers',
       resourceId: docId,
       details: `Travailleur ${worker.professionalId} — ${worker.fullName} (équipe: ${worker.teamId || 'aucune'})`,
-      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
     });
     return docId;
   };
 
   const deleteWorker = async (workerId: string) => {
-    await deleteDoc(doc(db, 'musala_workers', workerId));
+    const [asgSnap, cstSnap] = await Promise.all([
+      getDocs(query(collection(db, 'musala_assignments'), where('workerId', '==', workerId), limit(5))),
+      getDocs(query(collection(db, 'musala_constats'), where('assignedWorkerId', '==', workerId), limit(5))),
+    ]);
+    if (!asgSnap.empty || !cstSnap.empty) {
+      throw new Error(
+        'Suppression bloquée : ce travailleur possède des missions ou constats enregistrés. Passez son statut à "Inactif" pour préserver l’historique.'
+      );
+    }
+    const target = workers.find((w) => w.id === workerId);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'musala_workers', workerId));
+    if (target?.userId) {
+      batch.update(doc(db, 'users', target.userId), { workerId: null, updatedAt: serverTimestamp() });
+      batch.set(
+        doc(db, 'musala_staff_directory', target.userId),
+        { workerId: null, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+    }
+    await batch.commit();
     await logMusalaActivity({
       action: 'worker.delete',
       resourceType: 'musala_workers',
       resourceId: workerId,
       details: `Suppression travailleur ${workerId}`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
+    });
+  };
+
+  /**
+   * M9-03: Worker self-declares or adds documentary evidence to a skill without bypassing PM/DG/OWNER validation.
+   */
+  const declareWorkerSkill = async (params: {
+    worker: MusalaWorker;
+    skillName: string;
+    tradeId?: string;
+    level?: SkillLevel;
+    evidenceNote?: string;
+    evidenceUrl?: string;
+  }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Travailleur'
+    ).slice(0, 120);
+    const nowIso = new Date().toISOString();
+
+    const workerRef = doc(db, 'musala_workers', params.worker.id);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(workerRef);
+      if (!snap.exists()) throw new Error('Fiche travailleur introuvable.');
+      const liveWorker = { id: snap.id, ...(snap.data() as Omit<MusalaWorker, 'id'>) };
+      const update = buildWorkerSkillDeclarationUpdate({
+        worker: liveWorker,
+        skillName: params.skillName,
+        tradeId: params.tradeId,
+        level: params.level,
+        evidenceNote: params.evidenceNote,
+        evidenceUrl: params.evidenceUrl,
+        actorUid: currentUser.uid,
+        actorName,
+        nowIso,
+      });
+      tx.update(workerRef, {
+        skills: update.skills,
+        skillRecords: update.skillRecords,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await logMusalaActivity({
+      action: 'worker.skill_declare',
+      resourceType: 'musala_workers',
+      resourceId: params.worker.id,
+      details: `Compétence déclarée/documentée : ${params.skillName}`,
+      actorRole: userProfile?.role || 'worker',
+    });
+  };
+
+  /**
+   * M9-03 / M9-05: PM, DG, or OWNER validates, verifies, rejects, or expires a worker skill with full audit trail.
+   */
+  const validateWorkerSkill = async (params: {
+    workerId: string;
+    skillName: string;
+    nextStatus: Extract<WorkerSkillStatus, 'verified' | 'validated' | 'rejected' | 'expired'>;
+    reason?: string;
+    expiresAt?: string;
+    level?: SkillLevel;
+  }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Responsable'
+    ).slice(0, 120);
+    const actorRole = isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager';
+    const nowIso = new Date().toISOString();
+
+    let targetUid: string | undefined;
+    const workerRef = doc(db, 'musala_workers', params.workerId);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(workerRef);
+      if (!snap.exists()) throw new Error('Fiche travailleur introuvable.');
+      const liveWorker = { id: snap.id, ...(snap.data() as Omit<MusalaWorker, 'id'>) };
+      targetUid = liveWorker.userId;
+      const update = buildSkillValidationTransition({
+        worker: liveWorker,
+        skillName: params.skillName,
+        nextStatus: params.nextStatus,
+        actorUid: currentUser.uid,
+        actorName,
+        actorRole,
+        authority: {
+          isPrimaryOwner,
+          isDg: isDG,
+          userRole: userProfile?.role,
+          sessionStatus,
+          explicitPermissions: permissions,
+        },
+        reason: params.reason,
+        expiresAt: params.expiresAt,
+        level: params.level,
+        nowIso,
+      });
+      tx.update(workerRef, {
+        skills: update.skills,
+        skillRecords: update.skillRecords,
+        verifiedSkills: update.verifiedSkills,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await logMusalaActivity({
+      action: `worker.skill_${params.nextStatus}`,
+      resourceType: 'musala_workers',
+      resourceId: params.workerId,
+      details: `Compétence "${params.skillName}" → ${params.nextStatus}${params.reason ? ` (${params.reason})` : ''}`,
+      actorRole,
+    });
+
+    if (targetUid) {
+      await sendMusalaNotification({
+        userId: targetUid,
+        title: `Compétence : ${params.skillName}`,
+        message: `Statut mis à jour : ${params.nextStatus}${params.reason ? ` — ${params.reason}` : ''}`,
+        type: 'validation',
+      });
+    }
+  };
+
+  const updateWorkerAvailability = async (params: {
+    workerId: string;
+    availability: WorkerAvailability;
+    availabilityNote?: string;
+    unavailableUntil?: string;
+  }) => {
+    await updateDoc(
+      doc(db, 'musala_workers', params.workerId),
+      omitUndefined({
+        availability: params.availability,
+        availabilityNote: params.availabilityNote?.trim() || '',
+        unavailableUntil: params.unavailableUntil?.trim() || '',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await logMusalaActivity({
+      action: 'worker.availability_update',
+      resourceType: 'musala_workers',
+      resourceId: params.workerId,
+      details: `Disponibilité mise à jour : ${params.availability}`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
     });
   };
 
@@ -1170,12 +1503,15 @@ export function useMusalaWorkers(enabled = true) {
     saveWorkerWithTeamSync,
     updateMyWorkerProfile,
     updateWorkerOfficialPosition,
+    declareWorkerSkill,
+    validateWorkerSkill,
+    updateWorkerAvailability,
     deleteWorker,
   };
 }
 
 // ============================================================================
-// POSITION / SPECIALTY CHANGE REQUESTS (Worker submits -> Admin approves/rejects)
+// POSITION / SPECIALTY CHANGE REQUESTS (Worker submits -> Owner/DG approves/rejects)
 // ============================================================================
 export function useMusalaPositionRequests(enabled = true) {
   const {
@@ -1183,6 +1519,7 @@ export function useMusalaPositionRequests(enabled = true) {
     userProfile,
     isAdmin,
     isPrimaryOwner,
+    isDG,
     explicitGrantedPermissions,
     revokedPermissions,
     sessionStatus,
@@ -1191,12 +1528,12 @@ export function useMusalaPositionRequests(enabled = true) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Strict 1:1 mirror of firestore.rules (isAdmin() || hasGrantedPermission('workers.update'))
-  // Prevents Project Managers from triggering an unauthorized collection-wide list query.
+  // Strict 1:1 mirror of firestore.rules (Owner / DG / explicit workers.update)
   const canReviewAll = canReviewPositionRequests({
     sessionStatus,
     isAdmin,
     isPrimaryOwner,
+    isDg: isDG,
     explicitGrantedPermissions,
     revokedPermissions,
   });
@@ -1304,6 +1641,7 @@ export function useMusalaPositionRequests(enabled = true) {
       sessionStatus,
       isAdmin,
       isPrimaryOwner,
+      isDg: isDG,
       explicitGrantedPermissions,
       revokedPermissions,
       requestWorkerUid: req.workerUid,
@@ -1351,8 +1689,19 @@ export function useMusalaPositionRequests(enabled = true) {
           reviewedAt: nowIso,
           updatedAt: serverTimestamp(),
         });
+        const matchedSeedTrade = DEFAULT_SEED_TRADES.find(
+          (t) =>
+            t.name.trim().toLowerCase() === liveData.requestedFunctionTitle.trim().toLowerCase()
+        );
         const workerPatch: Record<string, unknown> = {
           functionTitle: liveData.requestedFunctionTitle.slice(0, 120),
+          ...(matchedSeedTrade
+            ? {
+                primaryTradeId: matchedSeedTrade.id,
+                primaryTradeCode: matchedSeedTrade.code,
+                primaryTradeName: matchedSeedTrade.name,
+              }
+            : {}),
           updatedAt: serverTimestamp(),
         };
         if (liveData.requestedSpecialty?.trim()) {
@@ -1378,7 +1727,7 @@ export function useMusalaPositionRequests(enabled = true) {
       beforeSummary: req.currentFunctionTitle || 'Non défini',
       afterSummary: decision === 'approved' ? req.requestedFunctionTitle : `Refusé (${req.requestedFunctionTitle})`,
       details: `Demande ${req.id} de ${req.workerName} ${decision === 'approved' ? 'approuvée' : 'refusée'}${cleanNote ? ` — Motif : ${cleanNote}` : ''}`,
-      actorRole: isPrimaryOwner ? 'owner' : isAdmin ? 'admin' : userProfile?.role || 'staff',
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'staff',
     });
 
     await sendMusalaNotification({
@@ -1409,7 +1758,7 @@ export function useMusalaPositionRequests(enabled = true) {
 // TEAMS (Model BOTH: permanent & temporary teams)
 // ============================================================================
 export function useMusalaTeams(enabled = true) {
-  const { user, userProfile, isAdmin, hasPermission, sessionStatus } = useAuth();
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, hasPermission, sessionStatus } = useAuth();
   const [teams, setTeams] = useState<MusalaTeam[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1425,6 +1774,9 @@ export function useMusalaTeams(enabled = true) {
     const role = userProfile?.role;
     const canListAll =
       isAdmin ||
+      isPrimaryOwner ||
+      isDG ||
+      role === 'dg' ||
       role === 'project_manager' ||
       role === 'customer_manager' ||
       hasPermission('teams.manage');
@@ -1560,6 +1912,9 @@ export function useMusalaTeams(enabled = true) {
         ...knownTeams.filter((kt) => kt.id !== docId && !freshOtherTeams.some((ft) => ft.id === kt.id)),
       ];
 
+      const actorUid = auth.currentUser?.uid || user?.uid || 'system';
+      const actorName = userProfile?.displayName || auth.currentUser?.email || 'Project Manager';
+
       const plan = computeTeamMembersBidirectionalSync({
         team: { ...team, id: docId },
         previousMemberIds: existingTeam?.memberIds || previousMemberIds,
@@ -1567,7 +1922,15 @@ export function useMusalaTeams(enabled = true) {
         allWorkers: mergedWorkers,
         allTeams: mergedOtherTeams,
         todayIso,
+        actorUid,
+        actorName,
+        reason: team.assignmentReason,
       });
+
+      const mergedMemberHistory = [
+        ...(existingTeam?.memberHistory || team.memberHistory || []),
+        ...plan.memberHistoryEntries,
+      ];
 
       tx.set(
         teamRef,
@@ -1575,6 +1938,7 @@ export function useMusalaTeams(enabled = true) {
           ...team,
           id: docId,
           memberIds: plan.dedupedMemberIds,
+          memberHistory: mergedMemberHistory,
           updatedAt: serverTimestamp(),
           createdAt: existingTeam?.createdAt || team.createdAt || serverTimestamp(),
         }),
@@ -1604,19 +1968,38 @@ export function useMusalaTeams(enabled = true) {
       resourceType: 'musala_teams',
       resourceId: docId,
       details: `Équipe ${team.teamCode} (${team.type}) — ${team.name} (${team.memberIds?.length || 0} membres, chef: ${team.leadName})`,
-      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
     });
     return docId;
   };
 
   const deleteTeam = async (teamId: string) => {
-    await deleteDoc(doc(db, 'musala_teams', teamId));
+    const [tempAsgSnap, permMembersSnap] = await Promise.all([
+      getDocs(query(collection(db, 'musala_assignments'), where('temporaryTeamId', '==', teamId), limit(5))),
+      getDocs(query(collection(db, 'musala_workers'), where('teamId', '==', teamId), limit(10))),
+    ]);
+    if (!tempAsgSnap.empty) {
+      throw new Error(
+        'Suppression bloquée : cette équipe est référencée sur des missions enregistrées. Utilisez le statut "Archivée".'
+      );
+    }
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'musala_teams', teamId));
+    permMembersSnap.docs.forEach((wDoc) => {
+      batch.update(wDoc.ref, {
+        teamId: '',
+        primaryTeamName: '',
+        primaryTeamLeadName: '',
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
     await logMusalaActivity({
       action: 'team.delete',
       resourceType: 'musala_teams',
       resourceId: teamId,
       details: `Suppression équipe ${teamId}`,
-      actorRole: 'admin',
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
     });
   };
 
@@ -1627,7 +2010,7 @@ export function useMusalaTeams(enabled = true) {
 // MISSIONS & ASSIGNMENTS (ICDD-M-XXXX — Role-scoped)
 // ============================================================================
 export function useMusalaAssignments(enabled = true) {
-  const { user, userProfile, isAdmin, sessionStatus } = useAuth();
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus } = useAuth();
   const [assignments, setAssignments] = useState<MusalaAssignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1642,6 +2025,9 @@ export function useMusalaAssignments(enabled = true) {
 
     const canListAll =
       isAdmin ||
+      isPrimaryOwner ||
+      isDG ||
+      userProfile?.role === 'dg' ||
       userProfile?.role === 'project_manager' ||
       userProfile?.role === 'customer_manager';
     const isLead = userProfile?.role === 'team_lead';
@@ -1705,12 +2091,33 @@ export function useMusalaAssignments(enabled = true) {
     return docId;
   };
 
-  const updateAssignmentStatus = async (assignmentId: string, status: MissionStatus) => {
-    await updateDoc(doc(db, 'musala_assignments', assignmentId), {
+  const updateAssignmentStatus = async (
+    assignmentId: string,
+    status: MissionStatus,
+    worker?: MusalaWorker
+  ) => {
+    const todayIso = new Date().toISOString().split('T')[0];
+    const targetAsg = assignments.find((a) => a.id === assignmentId);
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'musala_assignments', assignmentId), {
       status,
       eligibleForClientReview: status === 'validated' || status === 'closed',
       updatedAt: serverTimestamp(),
     });
+    if ((status === 'validated' || status === 'closed') && worker && targetAsg?.temporaryTeamId) {
+      batch.update(doc(db, 'musala_workers', worker.id), {
+        teamHistory: closeTemporaryTeamAssignmentHistory(worker.teamHistory, {
+          teamId: targetAsg.temporaryTeamId,
+          missionCode: targetAsg.missionCode,
+          projectId: targetAsg.projectId,
+          endDate: todayIso,
+          status: 'completed',
+          reason: `Mission ${targetAsg.missionCode} ${status}`,
+        }),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
     await logMusalaActivity({
       action: 'assignment.status',
       resourceType: 'musala_assignments',
@@ -1720,21 +2127,38 @@ export function useMusalaAssignments(enabled = true) {
   };
 
   /**
-   * P0-3: Creates or reassigns a mission while validating active worker status,
-   * preserving `assignmentHistory`, and atomically synchronizing `project.assignedUids`
-   * and `project.teamIds`.
+   * P0-3 & M9-09/10/11: Creates or reassigns a mission while validating active worker status
+   * & matching/conflict evaluation, preserving `assignmentHistory`, and atomically synchronizing
+   * `project.assignedUids` and `project.teamIds`.
    */
   const saveAssignmentWithSync = async (params: {
     assignment: MusalaAssignment;
     worker: MusalaWorker;
     project?: MusalaProject;
     tempTeam?: MusalaTeam;
+    allAssignments?: MusalaAssignment[];
+    allTeams?: MusalaTeam[];
+    evaluation?: WorkerMatchingEvaluation;
+    conflictOverrideReason?: string;
     isReassignment?: boolean;
     reason?: string;
   }) => {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Authentification requise.');
     validateWorkerAssignable(params.worker);
+
+    if (params.evaluation && !params.evaluation.eligible) {
+      const hasHard = params.evaluation.blockingReasons.some(
+        (b) => b.code !== 'constat_slot_conflict' && b.code !== 'mission_schedule_conflict'
+      );
+      const override = (params.conflictOverrideReason || '').trim();
+      if (hasHard || !params.evaluation.canOverrideWithJustification || override.length < 10) {
+        throw new Error(
+          params.evaluation.blockingReasons[0]?.message ||
+            'Travailleur non éligible pour cette mission.'
+        );
+      }
+    }
 
     const docId = params.assignment.id || 'asg_' + Date.now();
     const todayIso = new Date().toISOString().split('T')[0];
@@ -1750,6 +2174,10 @@ export function useMusalaAssignments(enabled = true) {
         nextWorker: params.worker,
         nextTempTeam: params.tempTeam,
         project: params.project,
+        allAssignments: params.allAssignments || assignments,
+        allTeams: params.allTeams,
+        evaluation: params.evaluation,
+        conflictOverrideReason: params.conflictOverrideReason,
         actorUid: currentUser.uid,
         actorName,
         reason: params.reason || 'Réaffectation PM',
@@ -1855,7 +2283,7 @@ export function useMusalaAssignments(enabled = true) {
       resourceType: 'musala_assignments',
       resourceId: docId,
       details: `Mission ${finalAssignment.missionCode} → ${params.worker.professionalId} (${params.worker.fullName})`,
-      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
     });
 
     return docId;
@@ -1875,7 +2303,7 @@ export function useMusalaAssignments(enabled = true) {
 // TASKS (Role-scoped, no self-approval)
 // ============================================================================
 export function useMusalaTasks(enabled = true) {
-  const { user, userProfile, isAdmin, sessionStatus } = useAuth();
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus } = useAuth();
   const [tasks, setTasks] = useState<MusalaTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1888,7 +2316,8 @@ export function useMusalaTasks(enabled = true) {
       return;
     }
 
-    const canListAll = isAdmin || userProfile?.role === 'project_manager';
+    const canListAll =
+      isAdmin || isPrimaryOwner || isDG || userProfile?.role === 'dg' || userProfile?.role === 'project_manager';
     const isLead = userProfile?.role === 'team_lead';
 
     setLoading(true);
@@ -1973,7 +2402,7 @@ export function useMusalaTasks(enabled = true) {
 // Workers NEVER access musala_orders; they read ONLY assigned musala_constats.
 // ============================================================================
 export function useMusalaConstats(enabled = true) {
-  const { user, userProfile, isAdmin, sessionStatus } = useAuth();
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus } = useAuth();
   const [constats, setConstats] = useState<MusalaConstat[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1988,6 +2417,9 @@ export function useMusalaConstats(enabled = true) {
 
     const canListAll =
       isAdmin ||
+      isPrimaryOwner ||
+      isDG ||
+      userProfile?.role === 'dg' ||
       userProfile?.role === 'project_manager' ||
       userProfile?.role === 'customer_manager';
 
@@ -2084,16 +2516,18 @@ export function useMusalaConstats(enabled = true) {
       resourceType: 'musala_constats',
       resourceId: constatId,
       details: `Constat ${constatCode} proposé pour ${params.order.orderCode} (${payload.dayLabel} ${payload.proposedDate}) — en attente affectation PM`,
-      actorRole: isAdmin ? 'admin' : userProfile?.role || 'customer_manager',
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'customer_manager',
     });
     return constatId;
   };
 
-  /** D1 Step 2: PM selects/validates/reassigns an active technician with Firebase UID. */
+  /** D1 Step 2: PM selects/validates/reassigns an active technician with Firebase UID & matching/conflict guard. */
   const assignConstatTechnician = async (params: {
     constat: MusalaConstat;
     worker: MusalaWorker;
     reason?: string;
+    evaluation?: WorkerMatchingEvaluation;
+    conflictOverrideReason?: string;
   }) => {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Authentification requise.');
@@ -2112,6 +2546,8 @@ export function useMusalaConstats(enabled = true) {
       actorName,
       reason: params.reason,
       nowIso,
+      evaluation: params.evaluation,
+      conflictOverrideReason: params.conflictOverrideReason,
     });
 
     await updateDoc(
@@ -2136,7 +2572,7 @@ export function useMusalaConstats(enabled = true) {
       resourceType: 'musala_constats',
       resourceId: params.constat.id,
       details: `Technicien ${params.worker.fullName} (${params.worker.professionalId}) affecté au constat ${params.constat.constatCode}`,
-      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
     });
   };
 
@@ -2230,7 +2666,7 @@ export function useMusalaConstats(enabled = true) {
       resourceType: 'musala_constats',
       resourceId: params.constat.id,
       details: `Constat ${params.constat.constatCode} validé par ${actorName}`,
-      actorRole: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
     });
   };
 
@@ -2249,7 +2685,7 @@ export function useMusalaConstats(enabled = true) {
 // PROGRESS REPORTS (Distinct Team Lead verify vs PM validate; NO self-approval)
 // ============================================================================
 export function useMusalaReports(enabled = true) {
-  const { user, userProfile, isAdmin, sessionStatus } = useAuth();
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus } = useAuth();
   const [reports, setReports] = useState<MusalaProgressReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -2262,7 +2698,8 @@ export function useMusalaReports(enabled = true) {
       return;
     }
 
-    const canListAll = isAdmin || userProfile?.role === 'project_manager';
+    const canListAll =
+      isAdmin || isPrimaryOwner || isDG || userProfile?.role === 'dg' || userProfile?.role === 'project_manager';
     const isLead = userProfile?.role === 'team_lead';
 
     setLoading(true);
@@ -2386,7 +2823,7 @@ export function useMusalaReports(enabled = true) {
 // AFTER_MISSION WORKER REVIEWS
 // ============================================================================
 export function useMusalaReviews(enabled = true) {
-  const { user, userProfile, isAdmin, sessionStatus } = useAuth();
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus } = useAuth();
   const [reviews, setReviews] = useState<MusalaWorkerReview[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -2401,6 +2838,9 @@ export function useMusalaReviews(enabled = true) {
 
     const canListAll =
       isAdmin ||
+      isPrimaryOwner ||
+      isDG ||
+      userProfile?.role === 'dg' ||
       userProfile?.role === 'project_manager' ||
       userProfile?.role === 'customer_manager';
 
@@ -2490,12 +2930,17 @@ export function useMusalaNotifications(enabled = true) {
 }
 
 export function useMusalaActivityLogs(enabled = true) {
-  const { user, isAdmin, hasPermission, sessionStatus } = useAuth();
+  const { user, isAdmin, isPrimaryOwner, isDG, hasPermission, sessionStatus } = useAuth();
   const [logs, setLogs] = useState<MusalaActivityLog[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!enabled || sessionStatus !== 'active' || !user || (!isAdmin && !hasPermission('activity_logs.read'))) {
+    if (
+      !enabled ||
+      sessionStatus !== 'active' ||
+      !user ||
+      (!isAdmin && !isPrimaryOwner && !isDG && !hasPermission('activity_logs.read'))
+    ) {
       setLogs([]);
       setLoading(false);
       return;
@@ -2514,9 +2959,284 @@ export function useMusalaActivityLogs(enabled = true) {
       }
     );
     return () => unsub();
-  }, [enabled, sessionStatus, user?.uid, isAdmin]);
+  }, [enabled, sessionStatus, user?.uid, isAdmin, isPrimaryOwner, isDG]);
 
   return { logs, loading };
+}
+
+// ============================================================================
+// M9-01: OFFICIAL TRADES REGISTRY (`musala_trades`) & SKILLS CATALOG (`musala_skills`)
+// OWNER = sole create/edit/deactivate CRUD; DG = business approval authority.
+// ============================================================================
+export function useMusalaTrades(enabled = true) {
+  const { user, userProfile, isPrimaryOwner, isDG, sessionStatus } = useAuth();
+  const [trades, setTrades] = useState<MusalaTrade[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (
+      !enabled ||
+      sessionStatus !== 'active' ||
+      !user ||
+      (!isPrimaryOwner && !isDG && userProfile?.role === 'client')
+    ) {
+      setTrades([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const q = query(collection(db, 'musala_trades'), limit(120));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MusalaTrade, 'id'>),
+        }));
+        list.sort((a, b) => a.name.localeCompare(b.name));
+        setTrades(list);
+        setError(null);
+        setLoading(false);
+      },
+      (err) => {
+        setError(logListenerError(err, OperationType.LIST, 'musala_trades'));
+        setTrades([]);
+        setLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [enabled, sessionStatus, user?.uid, userProfile?.role, isPrimaryOwner, isDG]);
+
+  const seedDefaultTrades = async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !isPrimaryOwner) {
+      throw new Error('Seul le Propriétaire principal (OWNER) peut initialiser le référentiel des métiers.');
+    }
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Propriétaire'
+    ).slice(0, 120);
+    const nowIso = new Date().toISOString();
+    const existingIds = new Set(trades.map((t) => t.id));
+    const missing = DEFAULT_SEED_TRADES.filter((t) => !existingIds.has(t.id));
+    if (missing.length === 0) return 0;
+
+    const batch = writeBatch(db);
+    missing.forEach((t) => {
+      batch.set(
+        doc(db, 'musala_trades', t.id),
+        omitUndefined({
+          ...t,
+          createdByUid: currentUser.uid,
+          createdByName: actorName,
+          updatedByUid: currentUser.uid,
+          updatedByName: actorName,
+          history: [
+            {
+              date: nowIso,
+              authorUid: currentUser.uid,
+              authorName: actorName,
+              authorRole: 'owner',
+              action: 'created' as const,
+              note: 'Initialisation officielle du référentiel métiers Musala',
+            },
+          ],
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    });
+    await batch.commit();
+    await logMusalaActivity({
+      action: 'trades.seed_defaults',
+      resourceType: 'musala_trades',
+      resourceId: 'batch',
+      details: `${missing.length} métier(s) officiel(s) initialisé(s)`,
+      actorRole: 'owner',
+    });
+    return missing.length;
+  };
+
+  const saveTrade = async (
+    input: {
+      id?: string;
+      code: string;
+      name: string;
+      category: string;
+      description: string;
+      associatedSkillIds?: string[];
+      associatedSkills: string[];
+      requiredQualifications?: string[];
+      validationCriteria?: string;
+      defaultSkillLevel?: SkillLevel;
+      status?: 'active' | 'inactive';
+    },
+    existingTrade?: MusalaTrade | null
+  ) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Propriétaire'
+    ).slice(0, 120);
+    const nowIso = new Date().toISOString();
+
+    const payload = validateAndBuildTradePayload({
+      input,
+      existingTrade,
+      allTrades: trades,
+      actorUid: currentUser.uid,
+      actorName,
+      isPrimaryOwner,
+      nowIso,
+    });
+
+    await setDoc(
+      doc(db, 'musala_trades', payload.id),
+      omitUndefined({
+        ...payload,
+        createdAt: existingTrade?.createdAt || serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      { merge: true }
+    );
+
+    await logMusalaActivity({
+      action: existingTrade ? 'trade.update' : 'trade.create',
+      resourceType: 'musala_trades',
+      resourceId: payload.id,
+      details: `Métier ${payload.code} — ${payload.name}`,
+      actorRole: 'owner',
+    });
+
+    return payload.id;
+  };
+
+  const toggleTradeStatus = async (
+    trade: MusalaTrade,
+    nextStatus: 'active' | 'inactive',
+    reason?: string
+  ) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Propriétaire'
+    ).slice(0, 120);
+    const patch = buildTradeStatusChangePatch({
+      trade,
+      nextStatus,
+      actorUid: currentUser.uid,
+      actorName,
+      isPrimaryOwner,
+      reason,
+      nowIso: new Date().toISOString(),
+    });
+    await updateDoc(doc(db, 'musala_trades', trade.id), {
+      ...patch,
+      updatedAt: serverTimestamp(),
+    });
+    await logMusalaActivity({
+      action: nextStatus === 'active' ? 'trade.reactivate' : 'trade.deactivate',
+      resourceType: 'musala_trades',
+      resourceId: trade.id,
+      details: `Métier ${trade.code} (${trade.name}) → ${nextStatus}`,
+      actorRole: 'owner',
+    });
+  };
+
+  const approveTradeAsDg = async (
+    trade: MusalaTrade,
+    nextApprovalStatus: 'approved' | 'archived',
+    note?: string
+  ) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Direction Générale'
+    ).slice(0, 120);
+    const patch = buildDgTradeApprovalPatch({
+      trade,
+      nextApprovalStatus,
+      actorUid: currentUser.uid,
+      actorName,
+      isDg: isDG,
+      isPrimaryOwner,
+      note,
+      nowIso: new Date().toISOString(),
+    });
+    await updateDoc(doc(db, 'musala_trades', trade.id), {
+      ...patch,
+      updatedAt: serverTimestamp(),
+    });
+    await logMusalaActivity({
+      action: nextApprovalStatus === 'approved' ? 'trade.dg_approve' : 'trade.dg_archive',
+      resourceType: 'musala_trades',
+      resourceId: trade.id,
+      details: `Validation métier ${trade.code} → ${nextApprovalStatus}`,
+      actorRole: isPrimaryOwner ? 'owner' : 'dg',
+    });
+  };
+
+  return {
+    trades,
+    loading,
+    error,
+    seedDefaultTrades,
+    saveTrade,
+    toggleTradeStatus,
+    approveTradeAsDg,
+  };
+}
+
+export function useMusalaSkills(enabled = true) {
+  const { user, userProfile, isPrimaryOwner, isDG, sessionStatus } = useAuth();
+  const [skillsCatalog, setSkillsCatalog] = useState<MusalaSkillDefinition[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (
+      !enabled ||
+      sessionStatus !== 'active' ||
+      !user ||
+      (!isPrimaryOwner && !isDG && userProfile?.role === 'client')
+    ) {
+      setSkillsCatalog([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const unsub = onSnapshot(
+      query(collection(db, 'musala_skills'), limit(150)),
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MusalaSkillDefinition, 'id'>),
+        }));
+        list.sort((a, b) => a.name.localeCompare(b.name));
+        setSkillsCatalog(list);
+        setLoading(false);
+      },
+      () => {
+        setSkillsCatalog([]);
+        setLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [enabled, sessionStatus, user?.uid, userProfile?.role, isPrimaryOwner, isDG]);
+
+  return { skillsCatalog, loading };
 }
 
 // ============================================================================

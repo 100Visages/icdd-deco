@@ -18,6 +18,8 @@ export type MusalaPermission =
   | 'workers.read'
   | 'workers.create'
   | 'workers.update'
+  | 'trades.manage'
+  | 'skills.validate'
   | 'teams.manage'
   | 'assignments.create'
   | 'assignments.update'
@@ -46,7 +48,110 @@ export interface MusalaUserPermissionsDoc {
 // PERSONNEL & TEAMS (Model BOTH)
 // ----------------------------------------------------------------------------
 export type WorkerStatus = 'active' | 'on_leave' | 'inactive' | 'suspended';
+export type WorkerAvailability = 'available' | 'busy' | 'unavailable' | 'on_leave';
 export type SkillLevel = 'junior' | 'intermediaire' | 'senior' | 'expert';
+
+// ----------------------------------------------------------------------------
+// MASTER 9 — TRADES REGISTRY (`musala_trades`) & SKILLS LIFECYCLE (`musala_skills`)
+// ----------------------------------------------------------------------------
+export type TradeStatus = 'active' | 'inactive';
+export type TradeApprovalStatus = 'draft' | 'approved' | 'archived';
+
+export interface MusalaTradeHistoryEntry {
+  date: string;
+  authorUid: string;
+  authorName: string;
+  authorRole: string;
+  action: 'created' | 'updated' | 'approved' | 'deactivated' | 'reactivated' | 'archived';
+  note?: string;
+}
+
+export interface MusalaTrade {
+  id: string;
+  code: string; // e.g. MET-ELEC
+  name: string; // e.g. Électricien
+  category: string;
+  description: string;
+  associatedSkillIds: string[];
+  associatedSkills: string[];
+  requiredQualifications: string[];
+  validationCriteria: string;
+  defaultSkillLevel: SkillLevel;
+  status: TradeStatus;
+  approvalStatus: TradeApprovalStatus;
+  approvedByDgUid?: string;
+  approvedByDgName?: string;
+  approvedAt?: string;
+  createdByUid: string;
+  createdByName: string;
+  updatedByUid?: string;
+  updatedByName?: string;
+  history?: MusalaTradeHistoryEntry[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface MusalaSkillDefinition {
+  id: string;
+  code: string;
+  name: string;
+  category: string;
+  tradeIds: string[];
+  description: string;
+  requiresExpiration?: boolean;
+  defaultValidityMonths?: number;
+  status: 'active' | 'inactive';
+  createdByUid: string;
+  createdByName?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type WorkerSkillStatus =
+  | 'declared'
+  | 'documented'
+  | 'verified'
+  | 'validated'
+  | 'rejected'
+  | 'expired';
+
+export interface SkillValidationHistoryEntry {
+  date: string;
+  authorUid: string;
+  authorName: string;
+  authorRole: string;
+  previousStatus?: WorkerSkillStatus | null;
+  newStatus: WorkerSkillStatus;
+  reason?: string;
+  evidence?: string;
+}
+
+export interface WorkerSkillRecord {
+  skillId: string;
+  skillName: string;
+  tradeId?: string;
+  level?: SkillLevel;
+  status: WorkerSkillStatus;
+  evidenceNote?: string;
+  evidenceUrl?: string;
+  expiresAt?: string; // YYYY-MM-DD optional expiry
+  declaredAt: string;
+  validatedByUid?: string;
+  validatedByName?: string;
+  validatedByRole?: string;
+  validatedAt?: string;
+  rejectionReason?: string;
+  validationHistory: SkillValidationHistoryEntry[];
+}
+
+export interface WorkerStatusHistoryEntry {
+  date: string;
+  previousStatus?: WorkerStatus | null;
+  newStatus: WorkerStatus;
+  authorUid: string;
+  authorName: string;
+  reason?: string;
+}
 
 export interface MusalaTeamHistoryEntry {
   teamId: string;
@@ -57,6 +162,9 @@ export interface MusalaTeamHistoryEntry {
   missionCode?: string;
   startDate: string;
   endDate?: string;
+  reason?: string;
+  status?: 'active' | 'completed' | 'removed';
+  assignedByUid?: string;
 }
 
 export interface MusalaWorker {
@@ -68,20 +176,29 @@ export interface MusalaWorker {
   lastName?: string;
   photoUrl: string;
   photoStoragePath?: string; // Relative object path inside Supabase Storage (e.g. avatars/{uid}/...)
-  functionTitle: string; // Official ICDD position — editable ONLY by authorized admin/PM
+  functionTitle: string; // Official ICDD position — synced with primaryTradeName when structured
+  primaryTradeId?: string;
+  primaryTradeCode?: string;
+  primaryTradeName?: string;
+  secondaryTradeIds?: string[];
+  secondarySpecialties?: string[];
   specialty: string; // Legacy / official specialty label
   declaredSpecialty?: string; // Self-declared specialty by the worker (distinct from official functionTitle)
   bio?: string; // Professional presentation / description edited by worker
   skills: string[];
-  verifiedSkills?: string[];
+  verifiedSkills?: string[]; // Derived ONLY from validated & non-expired skillRecords (or legacy verified entries)
+  skillRecords?: WorkerSkillRecord[];
   skillLevel?: SkillLevel;
   qualifications?: string[];
   experienceYears?: number;
-  availability?: 'available' | 'busy' | 'on_leave';
+  availability?: WorkerAvailability;
+  availabilityNote?: string;
+  unavailableUntil?: string;
   phone: string;
   email: string;
   address?: string;
   status: WorkerStatus;
+  statusHistory?: WorkerStatusHistoryEntry[];
   hireDate: string;
   teamId?: string; // Primary (permanent) team ID
   primaryTeamName?: string;
@@ -104,6 +221,165 @@ export const OFFICIAL_WORKER_POSITIONS = [
   'Technicien polyvalent',
   'Chef d’équipe',
 ] as const;
+
+export const DEFAULT_SEED_TRADES: Array<
+  Omit<MusalaTrade, 'createdByUid' | 'createdByName' | 'createdAt' | 'updatedAt'>
+> = [
+  {
+    id: 'trade_elec',
+    code: 'MET-ELEC',
+    name: 'Électricien',
+    category: 'Technique',
+    description: 'Installations électriques bâtiment, tableaux, éclairage architectural et mise aux normes.',
+    associatedSkillIds: ['sk_elec_bt', 'sk_elec_led', 'sk_elec_sec'],
+    associatedSkills: ['Câblage BT', 'Éclairage architectural LED', 'Mise à la terre & sécurité'],
+    requiredQualifications: ['Habilitation électrique BT'],
+    validationCriteria: 'Vérification schéma, test continuité et contrôle conformité par PM.',
+    defaultSkillLevel: 'intermediaire',
+    status: 'active',
+    approvalStatus: 'approved',
+  },
+  {
+    id: 'trade_froid',
+    code: 'MET-FROID',
+    name: 'Technicien frigoriste',
+    category: 'Technique',
+    description: 'Installation et maintenance des systèmes frigorifiques et fluides.',
+    associatedSkillIds: ['sk_froid_brasage', 'sk_froid_diag'],
+    associatedSkills: ['Brasage cuivre', 'Diagnostic circuit frigorifique', 'Charge fluide'],
+    requiredQualifications: ['Attestation manipulation fluides'],
+    validationCriteria: 'Contrôle étanchéité azote et relevé de pression validés.',
+    defaultSkillLevel: 'senior',
+    status: 'active',
+    approvalStatus: 'approved',
+  },
+  {
+    id: 'trade_clim',
+    code: 'MET-CLIM',
+    name: 'Technicien en climatisation',
+    category: 'Technique',
+    description: 'Pose et entretien de climatiseurs split, gainables et VRV.',
+    associatedSkillIds: ['sk_clim_split', 'sk_clim_vrv'],
+    associatedSkills: ['Pose split inverter', 'Gainage VRV', 'Évacuation condensats'],
+    requiredQualifications: ['Certificat froid & climatisation'],
+    validationCriteria: 'Mise en service mesurée et rapport thermique approuvé.',
+    defaultSkillLevel: 'intermediaire',
+    status: 'active',
+    approvalStatus: 'approved',
+  },
+  {
+    id: 'trade_menuisier',
+    code: 'MET-MENU',
+    name: 'Menuisier',
+    category: 'Second œuvre',
+    description: 'Fabrication et pose de portes, cuisines, placards et agencements bois sur mesure.',
+    associatedSkillIds: ['sk_menu_portes', 'sk_menu_cuisine'],
+    associatedSkills: ['Pose portes & bâtis', 'Agencement cuisine', 'Finition vernis bois'],
+    requiredQualifications: ['CAP/BEP Menuiserie ou expérience validée'],
+    validationCriteria: 'Contrôle aplomb, jeux d’ouverture et finition joints.',
+    defaultSkillLevel: 'intermediaire',
+    status: 'active',
+    approvalStatus: 'approved',
+  },
+  {
+    id: 'trade_peintre',
+    code: 'MET-PEINT',
+    name: 'Peintre',
+    category: 'Finitions & Décoration',
+    description: 'Préparation des supports, enduits fins et application peintures décoratives.',
+    associatedSkillIds: ['sk_peint_enduit', 'sk_peint_deco'],
+    associatedSkills: ['Enduit lissage', 'Peinture décorative', 'Application satin/mat'],
+    requiredQualifications: ['Maîtrise préparation supports'],
+    validationCriteria: 'Inspection lumière rasante sans trace ni coulure.',
+    defaultSkillLevel: 'intermediaire',
+    status: 'active',
+    approvalStatus: 'approved',
+  },
+  {
+    id: 'trade_decorateur',
+    code: 'MET-DECO',
+    name: 'Décorateur',
+    category: 'Finitions & Décoration',
+    description: 'Habillage mural, boiseries décoratives, revêtements et mise en scène intérieure.',
+    associatedSkillIds: ['sk_deco_mural', 'sk_deco_agencement'],
+    associatedSkills: ['Habillage mural luxe', 'Pose revêtements décoratifs', 'Lecture plans déco'],
+    requiredQualifications: ['Portfolio validé par la direction'],
+    validationCriteria: 'Conformité esthétique exacte au cahier de style ICDD.',
+    defaultSkillLevel: 'senior',
+    status: 'active',
+    approvalStatus: 'approved',
+  },
+  {
+    id: 'trade_plombier',
+    code: 'MET-PLOMB',
+    name: 'Plombier',
+    category: 'Technique',
+    description: 'Réseaux alimentation/évacuation sanitaire, robinetterie et étanchéité.',
+    associatedSkillIds: ['sk_plomb_san', 'sk_plomb_ppr'],
+    associatedSkills: ['Soudure PPR / Multicouche', 'Pose sanitaires', 'Test pression'],
+    requiredQualifications: ['Maîtrise réseaux sanitaires'],
+    validationCriteria: 'Test mise en pression 24h sans fuite.',
+    defaultSkillLevel: 'intermediaire',
+    status: 'active',
+    approvalStatus: 'approved',
+  },
+  {
+    id: 'trade_staffeur',
+    code: 'MET-STAFF',
+    name: 'Staffeur / Plâtrier',
+    category: 'Second œuvre',
+    description: 'Faux plafonds BA13/staff, corniches, niches lumineuses et cloisons sèches.',
+    associatedSkillIds: ['sk_staff_plafond', 'sk_staff_corniche'],
+    associatedSkills: ['Faux plafond staff', 'Corniches & gorges LED', 'Cloisonnement BA13'],
+    requiredQualifications: ['Spécialisation staff architectural'],
+    validationCriteria: 'Contrôle planéité laser et solidité ossature.',
+    defaultSkillLevel: 'senior',
+    status: 'active',
+    approvalStatus: 'approved',
+  },
+  {
+    id: 'trade_carreleur',
+    code: 'MET-CARR',
+    name: 'Carreleur',
+    category: 'Second œuvre',
+    description: 'Pose grand format, marbre, faïence murale et chapes de mise à niveau.',
+    associatedSkillIds: ['sk_carr_gf', 'sk_carr_etanch'],
+    associatedSkills: ['Pose grand format', 'Étanchéité sous carrelage', 'Jointoiement fin'],
+    requiredQualifications: ['Expérience pose grand format'],
+    validationCriteria: 'Planéité, alignement joints et pente évacuation contrôlés.',
+    defaultSkillLevel: 'intermediaire',
+    status: 'active',
+    approvalStatus: 'approved',
+  },
+  {
+    id: 'trade_poly',
+    code: 'MET-POLY',
+    name: 'Technicien polyvalent',
+    category: 'Polyvalent',
+    description: 'Interventions multi-corps, constats préparatoires et maintenance finitions.',
+    associatedSkillIds: ['sk_poly_constat', 'sk_poly_multi'],
+    associatedSkills: ['Prise de cotes constat', 'Petite maintenance multi-corps', 'Reprise finitions'],
+    requiredQualifications: ['Polyvalence bâtiment validée'],
+    validationCriteria: 'Précision relevés techniques et autonomie chantier.',
+    defaultSkillLevel: 'intermediaire',
+    status: 'active',
+    approvalStatus: 'approved',
+  },
+  {
+    id: 'trade_lead',
+    code: 'MET-LEAD',
+    name: 'Chef d’équipe',
+    category: 'Encadrement',
+    description: 'Coordination terrain des équipes, contrôle qualité quotidien et remontée rapports.',
+    associatedSkillIds: ['sk_lead_coord', 'sk_lead_qualite'],
+    associatedSkills: ['Coordination terrain', 'Contrôle qualité HSE', 'Lecture plans exécution'],
+    requiredQualifications: ['Validation Direction Opérationnelle'],
+    validationCriteria: 'Tenue délais, sécurité chantier et fiabilité vérification.',
+    defaultSkillLevel: 'senior',
+    status: 'active',
+    approvalStatus: 'approved',
+  },
+];
 
 export type PositionRequestStatus = 'pending' | 'approved' | 'rejected';
 
@@ -129,6 +405,16 @@ export interface MusalaPositionRequest {
 export type TeamType = 'permanent' | 'temporary';
 export type TeamStatus = 'active' | 'archived';
 
+export interface TeamMemberHistoryEntry {
+  date: string;
+  workerId: string;
+  workerName: string;
+  action: 'added' | 'removed' | 'lead_changed';
+  authorUid: string;
+  authorName: string;
+  reason?: string;
+}
+
 export interface MusalaTeam {
   id: string;
   teamCode: string; // e.g. ICDD-T-002
@@ -142,6 +428,10 @@ export interface MusalaTeam {
   department: string;
   description: string;
   projectId?: string; // Populated for temporary project teams
+  startDate?: string;
+  endDate?: string;
+  assignmentReason?: string;
+  memberHistory?: TeamMemberHistoryEntry[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -184,7 +474,7 @@ export interface ConstatAppointment {
 export interface MusalaStaffDirectoryEntry {
   uid: string;
   displayName: string;
-  role: 'admin' | 'project_manager' | 'customer_manager' | 'team_lead' | 'worker' | 'client';
+  role: 'admin' | 'dg' | 'project_manager' | 'customer_manager' | 'team_lead' | 'worker' | 'client';
   status: 'active' | 'inactive' | 'suspended';
   workerId: string | null;
   updatedAt?: unknown;
@@ -236,6 +526,12 @@ export interface MusalaConstat {
   assignedByName?: string;
   assignedAt?: string;
   assignmentHistory?: ConstatAssignmentHistoryEntry[];
+  requiredTradeId?: string;
+  requiredTradeName?: string;
+  requiredSkills?: string[];
+  selectionJustification?: string;
+  matchingScore?: number;
+  conflictOverrideReason?: string;
   status: ConstatStatus;
   measurements?: string;
   observations?: string;
@@ -447,6 +743,13 @@ export interface MusalaAssignment {
   temporaryTeamName?: string;
   teamLeadUid?: string;
   teamLeadName?: string;
+  // Matching & required qualifications trace
+  requiredTradeId?: string;
+  requiredTradeName?: string;
+  requiredSkills?: string[];
+  selectionJustification?: string;
+  matchingScore?: number;
+  conflictOverrideReason?: string;
   // Schedule & lifecycle
   startDate: string;
   dueDate: string;
@@ -458,6 +761,58 @@ export interface MusalaAssignment {
   assignedBy: string;
   assignedByName?: string;
   updatedAt?: unknown;
+}
+
+// ----------------------------------------------------------------------------
+// MASTER 9 — MATCHING ENGINE & CONFLICT DETECTION TYPES
+// ----------------------------------------------------------------------------
+export type WorkerEligibilityBlockingCode =
+  | 'worker_inactive'
+  | 'missing_auth_uid'
+  | 'worker_unavailable'
+  | 'missing_required_skill'
+  | 'expired_required_skill'
+  | 'rejected_required_skill'
+  | 'constat_slot_conflict'
+  | 'mission_schedule_conflict';
+
+export interface MatchingRequestCriteria {
+  operationType: 'constat' | 'mission';
+  targetDate?: string; // YYYY-MM-DD (for constat or single-day mission)
+  startDate?: string; // YYYY-MM-DD (for mission range)
+  endDate?: string; // YYYY-MM-DD (for mission range)
+  timeSlot?: string;
+  serviceType?: string;
+  requiredTradeId?: string;
+  requiredTradeName?: string;
+  requiredSkills?: string[];
+  preferredTeamId?: string;
+  preferredTemporaryTeamId?: string;
+  requireLinkedUid?: boolean;
+  ignoreConstatId?: string;
+  ignoreAssignmentId?: string;
+  todayIso?: string;
+}
+
+export interface WorkerMatchingEvaluation {
+  workerId: string;
+  workerProfessionalId: string;
+  workerName: string;
+  userId?: string;
+  functionTitle: string;
+  primaryTradeId?: string;
+  availability: WorkerAvailability;
+  status: WorkerStatus;
+  eligible: boolean;
+  canOverrideWithJustification: boolean;
+  score: number;
+  blockingReasons: { code: WorkerEligibilityBlockingCode; message: string }[];
+  warnings: string[];
+  justifications: string[];
+  matchedValidatedSkills: string[];
+  missingOrInvalidSkills: string[];
+  activeMissionCount: number;
+  activeConstatCount: number;
 }
 
 // ----------------------------------------------------------------------------

@@ -14,10 +14,15 @@ import {
   EyeOff,
   Eye,
   AlertTriangle,
+  Wrench,
+  Plus,
+  Edit3,
+  Archive,
+  Sparkles,
 } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import { PRIMARY_OWNER_UID, useAuth } from '../../context/AuthContext';
 import { UserProfile, UserProfileStatus, UserRole } from '../../types';
-import { MusalaPermission } from '../../types/musala';
+import { MusalaPermission, MusalaTrade, SkillLevel } from '../../types/musala';
 import {
   useMusalaActivityLogs,
   useMusalaAssignments,
@@ -28,6 +33,7 @@ import {
   useMusalaReviews,
   useMusalaTasks,
   useMusalaTeams,
+  useMusalaTrades,
   useMusalaUsers,
   useMusalaWorkers,
 } from '../../utils/useMusala';
@@ -36,16 +42,18 @@ import {
   ALL_MUSALA_PERMISSIONS,
   DEFAULT_ROLE_PERMISSIONS,
   ROLE_LABELS,
+  TRADE_APPROVAL_LABELS,
 } from '../../utils/musalaHelpers';
+import { canValidateWorkerSkills } from '../../utils/musalaCoreLogic';
 import { formatFirestoreDate } from '../../utils/csvExport';
-import { EmptyState, PaginationBar, SearchFilterBar, StatusBadge } from '../shared/ui';
+import { AlertBanner, EmptyState, PaginationBar, SearchFilterBar, SectionCard, StatusBadge } from '../shared/ui';
 
 interface AdminWorkspaceProps {
   onNotify: (msg: string) => void;
 }
 
 export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
-  const { user, isPrimaryOwner } = useAuth();
+  const { user, userProfile, isPrimaryOwner, isDG, sessionStatus, permissions } = useAuth();
   const {
     users,
     userPermissions,
@@ -56,7 +64,15 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
   } = useMusalaUsers(true);
   const { orders } = useMusalaOrders(true);
   const { projects } = useMusalaProjects(true);
-  const { workers, updateWorkerOfficialPosition } = useMusalaWorkers(true);
+  const { workers, updateWorkerOfficialPosition, validateWorkerSkill } = useMusalaWorkers(true);
+  const {
+    trades,
+    loading: tradesLoading,
+    seedDefaultTrades,
+    saveTrade,
+    toggleTradeStatus,
+    approveTradeAsDg,
+  } = useMusalaTrades(true);
   const {
     requests: positionRequests,
     canReviewAll: canReviewPositions,
@@ -69,7 +85,9 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
   const { reviews, moderateReview } = useMusalaReviews(true);
   const { logs, loading: logsLoading } = useMusalaActivityLogs(true);
 
-  const [tab, setTab] = useState<'overview' | 'users' | 'workers_profiles' | 'permissions' | 'reviews' | 'logs'>('overview');
+  const [tab, setTab] = useState<
+    'overview' | 'users' | 'trades' | 'workers_profiles' | 'permissions' | 'reviews' | 'logs'
+  >('overview');
   const pendingPositionRequests = useMemo(
     () => positionRequests.filter((r) => r.status === 'pending').length,
     [positionRequests]
@@ -80,6 +98,34 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
   const LOG_PAGE_SIZE = 12;
   const [selectedUserUid, setSelectedUserUid] = useState<string>('');
   const [savingUid, setSavingUid] = useState<string | null>(null);
+
+  // Trades governance state (M9-01)
+  const [tradeSearch, setTradeSearch] = useState('');
+  const [showTradeForm, setShowTradeForm] = useState(false);
+  const [editingTrade, setEditingTrade] = useState<MusalaTrade | null>(null);
+  const [tradeCode, setTradeCode] = useState('');
+  const [tradeName, setTradeName] = useState('');
+  const [tradeCategory, setTradeCategory] = useState('Technique');
+  const [tradeDescription, setTradeDescription] = useState('');
+  const [tradeSkillsText, setTradeSkillsText] = useState('');
+  const [tradeQualsText, setTradeQualsText] = useState('');
+  const [tradeCriteria, setTradeCriteria] = useState('');
+  const [tradeDefaultLevel, setTradeDefaultLevel] = useState<SkillLevel>('intermediaire');
+  const [tradeSaving, setTradeSaving] = useState(false);
+  const [tradeError, setTradeError] = useState<string | null>(null);
+
+  const canDgApproveTrades = isPrimaryOwner || isDG || userProfile?.role === 'dg';
+  const canValidateSkills = useMemo(
+    () =>
+      canValidateWorkerSkills({
+        isPrimaryOwner,
+        isDg: isDG,
+        userRole: userProfile?.role,
+        sessionStatus,
+        explicitPermissions: permissions,
+      }),
+    [isPrimaryOwner, isDG, userProfile?.role, sessionStatus, permissions]
+  );
 
   const filteredLogs = useMemo(() => {
     const q = logSearch.trim().toLowerCase();
@@ -146,11 +192,23 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
     );
   });
 
+  const filteredTrades = useMemo(() => {
+    const q = tradeSearch.trim().toLowerCase();
+    if (!q) return trades;
+    return trades.filter(
+      (t) =>
+        t.code.toLowerCase().includes(q) ||
+        t.name.toLowerCase().includes(q) ||
+        t.category.toLowerCase().includes(q) ||
+        (t.associatedSkills || []).some((s) => s.toLowerCase().includes(q))
+    );
+  }, [trades, tradeSearch]);
+
   const selectedUser = users.find((u) => u.uid === selectedUserUid) || null;
   const selectedPermDoc = selectedUser ? userPermissions[selectedUser.uid] : undefined;
 
   const isEffectivePermission = (u: UserProfile, perm: MusalaPermission): boolean => {
-    if (u.role === 'admin') return true;
+    if (u.uid === PRIMARY_OWNER_UID || u.role === 'dg') return true;
     const doc = userPermissions[u.uid];
     if (doc?.revoked?.includes(perm)) return false;
     if (doc?.granted?.includes(perm)) return true;
@@ -158,6 +216,10 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
   };
 
   const handleTogglePermission = async (u: UserProfile, perm: MusalaPermission) => {
+    if (!isPrimaryOwner) {
+      onNotify('Seul le Propriétaire principal (OWNER) peut modifier les surcharges de permissions.');
+      return;
+    }
     const defaults = new Set(DEFAULT_ROLE_PERMISSIONS[u.role] || []);
     const doc = userPermissions[u.uid];
     const granted = new Set<MusalaPermission>(doc?.granted || []);
@@ -190,8 +252,12 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
     status: UserProfileStatus,
     workerId: string | null
   ) => {
-    if (u.role === 'admin') {
-      onNotify("Les comptes administrateurs sont protégés et gérés dans /admins.");
+    if (u.uid === PRIMARY_OWNER_UID || u.role === 'admin') {
+      onNotify('Les comptes administrateurs techniques (/admins) et le propriétaire sont protégés.');
+      return;
+    }
+    if ((u.role === 'dg' || role === 'dg') && !isPrimaryOwner) {
+      onNotify('Seul le Propriétaire principal (OWNER) peut attribuer ou modifier le rôle DG.');
       return;
     }
     try {
@@ -211,6 +277,70 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
     }
   };
 
+  const openCreateTrade = () => {
+    setEditingTrade(null);
+    setTradeCode('');
+    setTradeName('');
+    setTradeCategory('Technique');
+    setTradeDescription('');
+    setTradeSkillsText('');
+    setTradeQualsText('');
+    setTradeCriteria('');
+    setTradeDefaultLevel('intermediaire');
+    setTradeError(null);
+    setShowTradeForm(true);
+  };
+
+  const openEditTrade = (t: MusalaTrade) => {
+    setEditingTrade(t);
+    setTradeCode(t.code);
+    setTradeName(t.name);
+    setTradeCategory(t.category || 'Technique');
+    setTradeDescription(t.description || '');
+    setTradeSkillsText((t.associatedSkills || []).join(', '));
+    setTradeQualsText((t.requiredQualifications || []).join(', '));
+    setTradeCriteria(t.validationCriteria || '');
+    setTradeDefaultLevel(t.defaultSkillLevel || 'intermediaire');
+    setTradeError(null);
+    setShowTradeForm(true);
+  };
+
+  const handleSaveTrade = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isPrimaryOwner || tradeSaving) return;
+    setTradeSaving(true);
+    setTradeError(null);
+    try {
+      await saveTrade(
+        {
+          id: editingTrade?.id,
+          code: tradeCode,
+          name: tradeName,
+          category: tradeCategory,
+          description: tradeDescription,
+          associatedSkills: tradeSkillsText
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          requiredQualifications: tradeQualsText
+            .split(',')
+            .map((q) => q.trim())
+            .filter(Boolean),
+          validationCriteria: tradeCriteria,
+          defaultSkillLevel: tradeDefaultLevel,
+        },
+        editingTrade
+      );
+      onNotify(editingTrade ? `Métier ${tradeCode} mis à jour.` : `Métier ${tradeCode} créé.`);
+      setShowTradeForm(false);
+      setEditingTrade(null);
+    } catch (err) {
+      setTradeError(err instanceof Error ? err.message : 'Erreur lors de l’enregistrement.');
+    } finally {
+      setTradeSaving(false);
+    }
+  };
+
   const permissionGroups = useMemo(() => {
     const groups: Record<string, typeof ALL_MUSALA_PERMISSIONS> = {};
     ALL_MUSALA_PERMISSIONS.forEach((p) => {
@@ -227,9 +357,10 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
         {[
           { id: 'overview', label: 'Vue globale & KPIs', icon: BarChart3 },
           { id: 'users', label: `Utilisateurs & Rôles (${users.length})`, icon: Users },
+          { id: 'trades', label: `Référentiel Métiers (${trades.length})`, icon: Wrench },
           {
             id: 'workers_profiles',
-            label: `Profils & Postes${pendingPositionRequests > 0 ? ` (${pendingPositionRequests} en attente)` : ` (${workers.length})`}`,
+            label: `Profils & Compétences${pendingPositionRequests > 0 ? ` (${pendingPositionRequests} en attente)` : ` (${workers.length})`}`,
             icon: Briefcase,
           },
           { id: 'permissions', label: 'Matrice Permissions', icon: KeyRound },
@@ -286,13 +417,346 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
           <div className="p-5 rounded-2xl bg-slate-950/75 border border-white/15 space-y-2">
             <div className="flex items-center gap-2 text-sky-300 text-xs font-bold uppercase tracking-wider">
               <ShieldCheck className="w-4 h-4" />
-              <span>Contrôle central du propriétaire</span>
+              <span>Gouvernance centrale & séparation technique/métier</span>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
               Tous les indicateurs ci-dessus sont calculés en direct à partir des collections Firestore vérifiées.
-              Vous pouvez basculer vers les espaces <strong>Project Manager</strong>, <strong>Responsable Client</strong> ou <strong>Chef d’équipe</strong> depuis la barre de vue ci-dessus pour opérer directement.
+              La création/modification du <strong>Référentiel Métiers</strong> est réservée au Propriétaire principal (OWNER), sa validation métier à la <strong>Direction Générale (DG)</strong>, et les comptes administrateurs techniques conservent uniquement la gestion des accès et la lecture d’audit.
             </p>
           </div>
+        </div>
+      )}
+
+      {/* TRADES REGISTRY (M9-01 / M9-D1 / M9-D2) */}
+      {tab === 'trades' && (
+        <div className="space-y-4">
+          <SectionCard
+            title={`Référentiel officiel des métiers (${trades.length})`}
+            subtitle="OWNER crée, modifie et désactive en sécurité (sans suppression). Le DG valide/archive les fiches métier."
+            action={
+              isPrimaryOwner ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {trades.length === 0 && (
+                    <button
+                      type="button"
+                      disabled={tradeSaving}
+                      onClick={async () => {
+                        try {
+                          setTradeSaving(true);
+                          const created = await seedDefaultTrades();
+                          onNotify(`${created} métiers officiels initialisés.`);
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Erreur d’initialisation.');
+                        } finally {
+                          setTradeSaving(false);
+                        }
+                      }}
+                      className="px-3 py-2 rounded-xl bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Initialiser les 11 métiers standard</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={openCreateTrade}
+                    className="px-3 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Nouveau métier</span>
+                  </button>
+                </div>
+              ) : undefined
+            }
+          >
+            <div className="space-y-4">
+              {!isPrimaryOwner && (
+                <AlertBanner tone={canDgApproveTrades ? 'info' : 'warning'}>
+                  {canDgApproveTrades
+                    ? 'Mode Direction Générale (DG) : vous pouvez approuver ou archiver les métiers créés par le Propriétaire.'
+                    : 'Lecture seule : seul le Propriétaire principal (OWNER) peut créer, modifier ou désactiver un métier.'}
+                </AlertBanner>
+              )}
+
+              {showTradeForm && isPrimaryOwner && (
+                <form
+                  onSubmit={handleSaveTrade}
+                  className="p-4 rounded-2xl bg-slate-900/90 border border-sky-400/35 space-y-3 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-bold text-white">
+                      {editingTrade ? `Modifier le métier ${editingTrade.code}` : 'Créer un métier officiel'}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowTradeForm(false)}
+                      className="text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      Fermer
+                    </button>
+                  </div>
+                  {tradeError && <AlertBanner tone="danger">{tradeError}</AlertBanner>}
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-slate-300 font-semibold mb-1">Code unique *</label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={24}
+                        disabled={Boolean(editingTrade)}
+                        value={tradeCode}
+                        onChange={(e) => setTradeCode(e.target.value.toUpperCase())}
+                        placeholder="EX: PEINTRE_DECO"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white font-mono disabled:opacity-60"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-slate-300 font-semibold mb-1">Nom officiel *</label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={100}
+                        value={tradeName}
+                        onChange={(e) => setTradeName(e.target.value)}
+                        placeholder="Ex. Peintre décorateur"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300 font-semibold mb-1">Catégorie</label>
+                      <input
+                        type="text"
+                        value={tradeCategory}
+                        onChange={(e) => setTradeCategory(e.target.value)}
+                        placeholder="Décoration / Technique..."
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">Description opérationnelle</label>
+                    <textarea
+                      rows={2}
+                      value={tradeDescription}
+                      onChange={(e) => setTradeDescription(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-slate-300 font-semibold mb-1">
+                        Compétences associées (séparées par virgule)
+                      </label>
+                      <input
+                        type="text"
+                        value={tradeSkillsText}
+                        onChange={(e) => setTradeSkillsText(e.target.value)}
+                        placeholder="Enduit décoratif, Peinture acrylique, Stucco"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300 font-semibold mb-1">
+                        Qualifications requises (séparées par virgule)
+                      </label>
+                      <input
+                        type="text"
+                        value={tradeQualsText}
+                        onChange={(e) => setTradeQualsText(e.target.value)}
+                        placeholder="Lecture plan, Travail en hauteur"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="md:col-span-2">
+                      <label className="block text-slate-300 font-semibold mb-1">Critères de validation</label>
+                      <input
+                        type="text"
+                        value={tradeCriteria}
+                        onChange={(e) => setTradeCriteria(e.target.value)}
+                        placeholder="Ex. Essai chantier supervisé + respect sécurité"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300 font-semibold mb-1">Niveau par défaut</label>
+                      <select
+                        value={tradeDefaultLevel}
+                        onChange={(e) => setTradeDefaultLevel(e.target.value as SkillLevel)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
+                      >
+                        <option value="debutant">Débutant</option>
+                        <option value="intermediaire">Intermédiaire</option>
+                        <option value="confirme">Confirmé</option>
+                        <option value="expert">Expert</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowTradeForm(false)}
+                      className="px-4 py-2 rounded-xl bg-white/5 text-slate-300 font-semibold cursor-pointer"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={tradeSaving}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {tradeSaving ? 'Enregistrement...' : editingTrade ? 'Mettre à jour' : 'Créer le métier'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <SearchFilterBar
+                value={tradeSearch}
+                onChange={setTradeSearch}
+                placeholder="Rechercher par code, nom, catégorie ou compétence..."
+                ariaLabel="Filtrer les métiers"
+              />
+
+              {tradesLoading ? (
+                <div className="py-10 text-center text-xs text-slate-400">Chargement du référentiel...</div>
+              ) : filteredTrades.length === 0 ? (
+                <EmptyState
+                  icon={<Wrench className="w-5 h-5" />}
+                  title="Aucun métier dans le référentiel"
+                  description={
+                    isPrimaryOwner
+                      ? 'Cliquez sur « Initialiser les 11 métiers standard » ou « Nouveau métier ».'
+                      : 'Le Propriétaire principal n’a pas encore publié de métiers.'
+                  }
+                />
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                  {filteredTrades.map((t) => (
+                    <div
+                      key={t.id}
+                      className="p-4 rounded-2xl bg-slate-950/80 border border-white/10 space-y-2.5 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <StatusBadge tone="accent" mono>{t.code}</StatusBadge>
+                            <span className="font-bold text-white text-sm">{t.name}</span>
+                            <StatusBadge tone={t.status === 'active' ? 'success' : 'danger'}>
+                              {t.status === 'active' ? 'Actif' : 'Désactivé'}
+                            </StatusBadge>
+                            <StatusBadge
+                              tone={
+                                t.approvalStatus === 'approved'
+                                  ? 'success'
+                                  : t.approvalStatus === 'archived'
+                                    ? 'warning'
+                                    : 'neutral'
+                              }
+                            >
+                              {TRADE_APPROVAL_LABELS[t.approvalStatus || 'draft']}
+                            </StatusBadge>
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            Catégorie : <strong className="text-slate-200">{t.category}</strong> • Niveau :{' '}
+                            <strong className="text-slate-200">{t.defaultSkillLevel || 'intermediaire'}</strong>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isPrimaryOwner && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEditTrade(t)}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3 text-sky-300" />
+                                <span>Modifier</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await toggleTradeStatus(
+                                      t,
+                                      t.status === 'active' ? 'inactive' : 'active'
+                                    );
+                                    onNotify(
+                                      `Métier ${t.code} ${t.status === 'active' ? 'désactivé en sécurité' : 'réactivé'}.`
+                                    );
+                                  } catch (err) {
+                                    onNotify(err instanceof Error ? err.message : 'Erreur.');
+                                  }
+                                }}
+                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                                  t.status === 'active'
+                                    ? 'bg-rose-950/60 hover:bg-rose-900 border-rose-500/35 text-rose-200'
+                                    : 'bg-emerald-950/60 hover:bg-emerald-900 border-emerald-500/35 text-emerald-200'
+                                }`}
+                              >
+                                {t.status === 'active' ? 'Désactiver' : 'Réactiver'}
+                              </button>
+                            </>
+                          )}
+                          {canDgApproveTrades && t.approvalStatus !== 'approved' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await approveTradeAsDg(t, 'approved', 'Validé en gouvernance DG');
+                                  onNotify(`Métier ${t.code} validé par la DG.`);
+                                } catch (err) {
+                                  onNotify(err instanceof Error ? err.message : 'Erreur validation DG.');
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              Valider (DG)
+                            </button>
+                          )}
+                          {canDgApproveTrades && t.approvalStatus !== 'archived' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await approveTradeAsDg(t, 'archived', 'Archivé en gouvernance DG');
+                                  onNotify(`Métier ${t.code} archivé par la DG.`);
+                                } catch (err) {
+                                  onNotify(err instanceof Error ? err.message : 'Erreur archivage DG.');
+                                }
+                              }}
+                              className="px-2 py-1.5 rounded-lg bg-amber-950/60 hover:bg-amber-900 border border-amber-500/35 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Archive className="w-3 h-3" />
+                              <span>Archiver</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {t.description && <p className="text-slate-300 text-[11px]">{t.description}</p>}
+
+                      {t.associatedSkills && t.associatedSkills.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-1 border-t border-white/5">
+                          {t.associatedSkills.map((sk) => (
+                            <StatusBadge key={sk} tone="info">{sk}</StatusBadge>
+                          ))}
+                        </div>
+                      )}
+
+                      {t.validationCriteria && (
+                        <div className="text-[11px] text-slate-400">
+                          Critères : <span className="text-slate-200">{t.validationCriteria}</span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </SectionCard>
         </div>
       )}
 
@@ -351,11 +815,21 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                 </thead>
                 <tbody className="divide-y divide-white/10">
                   {filteredUsers.map((u) => {
-                    const isProtectedAdmin = u.role === 'admin';
+                    const isProtectedAdmin =
+                      u.uid === PRIMARY_OWNER_UID ||
+                      u.role === 'admin' ||
+                      (u.role === 'dg' && !isPrimaryOwner);
                     return (
                       <tr key={u.uid} className="hover:bg-white/5">
                         <td className="p-3">
-                          <div className="font-bold text-white">{u.displayName || 'Sans nom'}</div>
+                          <div className="font-bold text-white">
+                            {u.displayName || 'Sans nom'}
+                            {u.uid === PRIMARY_OWNER_UID && (
+                              <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">
+                                OWNER
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] text-slate-400">{u.email || u.uid}</div>
                         </td>
                         <td className="p-3">
@@ -375,7 +849,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                             {(isPrimaryOwner || u.role === 'dg') && (
                               <option value="dg">Directeur Général (DG)</option>
                             )}
-                            {isProtectedAdmin && <option value="admin">Administrateur (/admins)</option>}
+                            {u.role === 'admin' && <option value="admin">Administrateur Technique</option>}
                           </select>
                         </td>
                         <td className="p-3">
@@ -454,11 +928,18 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
               <option value="">-- Sélectionner un employé --</option>
               {users.map((u) => (
                 <option key={u.uid} value={u.uid}>
-                  {u.displayName || u.email} ({ROLE_LABELS[u.role]})
+                  {u.displayName || u.email} ({u.uid === PRIMARY_OWNER_UID ? 'OWNER' : ROLE_LABELS[u.role]})
                 </option>
               ))}
             </select>
           </div>
+
+          {!isPrimaryOwner && (
+            <AlertBanner tone="warning">
+              Seul le Propriétaire principal (OWNER) peut modifier les surcharges de permissions dans{' '}
+              <code>/musala_user_permissions</code>. Les administrateurs techniques ne peuvent pas s’auto-attribuer de droits métier.
+            </AlertBanner>
+          )}
 
           {!selectedUser ? (
             <div className="p-10 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-xs text-slate-400">
@@ -469,7 +950,9 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
               <div className="p-4 rounded-2xl bg-slate-900/90 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                   <span className="font-black text-white">{selectedUser.displayName || selectedUser.email}</span>
-                  <span className="text-slate-400 ml-2">• Rôle : {ROLE_LABELS[selectedUser.role]}</span>
+                  <span className="text-slate-400 ml-2">
+                    • Rôle : {selectedUser.uid === PRIMARY_OWNER_UID ? 'Propriétaire (OWNER)' : ROLE_LABELS[selectedUser.role]}
+                  </span>
                 </div>
                 <div className="text-[11px] text-slate-400">
                   Surcharges : <span className="text-emerald-300 font-bold">+{selectedPermDoc?.granted?.length || 0}</span> /{' '}
@@ -483,7 +966,14 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                     <h3 className="text-xs font-black uppercase tracking-wider text-sky-300">{group}</h3>
                     {perms.map((p) => {
                       const enabled = isEffectivePermission(selectedUser, p.key);
-                      const isDefault = (DEFAULT_ROLE_PERMISSIONS[selectedUser.role] || []).includes(p.key);
+                      const isDefault =
+                        selectedUser.uid === PRIMARY_OWNER_UID ||
+                        (DEFAULT_ROLE_PERMISSIONS[selectedUser.role] || []).includes(p.key);
+                      const disabled =
+                        !isPrimaryOwner ||
+                        selectedUser.uid === PRIMARY_OWNER_UID ||
+                        selectedUser.role === 'dg' ||
+                        savingUid === selectedUser.uid;
                       return (
                         <label
                           key={p.key}
@@ -497,10 +987,10 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                           </div>
                           <input
                             type="checkbox"
-                            disabled={selectedUser.role === 'admin' || savingUid === selectedUser.uid}
+                            disabled={disabled}
                             checked={enabled}
                             onChange={() => handleTogglePermission(selectedUser, p.key)}
-                            className="mt-1 accent-[#00D7FF] w-4 h-4 cursor-pointer"
+                            className="mt-1 accent-[#00D7FF] w-4 h-4 cursor-pointer disabled:opacity-40"
                           />
                         </label>
                       );
@@ -636,16 +1126,19 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
         </div>
       )}
 
-      {/* PROFILS TRAVAILLEURS & DEMANDES DE POSTE */}
+      {/* PROFILS TRAVAILLEURS, COMPÉTENCES & DEMANDES DE POSTE */}
       {tab === 'workers_profiles' && (
         <AdminWorkerProfilesTab
           workers={workers}
           positionRequests={positionRequests}
+          trades={trades}
           canManage={canReviewPositions}
+          canValidateSkills={canValidateSkills}
           currentUid={user?.uid}
           isPrimaryOwner={isPrimaryOwner}
           onReviewRequest={reviewPositionRequest}
           onUpdateOfficialPosition={updateWorkerOfficialPosition}
+          onValidateWorkerSkill={validateWorkerSkill}
           onNotify={onNotify}
         />
       )}

@@ -1,26 +1,39 @@
-import React, { useState } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, Star } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, Star } from 'lucide-react';
 import {
+  DEFAULT_SEED_TRADES,
   MissionStatus,
   MusalaAssignment,
+  MusalaConstat,
   MusalaProgressReport,
   MusalaProject,
   MusalaTask,
   MusalaTeam,
+  MusalaTrade,
   MusalaWorker,
   MusalaWorkerReview,
   ProjectPriority,
   ProjectStatus,
   SkillLevel,
   TeamType,
+  WorkerAvailability,
+  WorkerMatchingEvaluation,
   WorkerStatus,
 } from '../../types/musala';
 import {
   MISSION_STATUS_LABELS,
   REPORT_STATUS_LABELS,
   TASK_STATUS_LABELS,
+  WORKER_AVAILABILITY_LABELS,
+  WORKER_SKILL_STATUS_LABELS,
 } from '../../utils/musalaHelpers';
-import { TeamLeadCandidate, validateTeamLeadCandidate } from '../../utils/musalaCoreLogic';
+import {
+  getEffectiveSkillStatus,
+  rankWorkersForOperation,
+  resolveWorkerTradeSelection,
+  TeamLeadCandidate,
+  validateTeamLeadCandidate,
+} from '../../utils/musalaCoreLogic';
 import { ModalShell, StatusBadge } from '../shared/ui';
 
 // ============================================================================
@@ -321,20 +334,35 @@ export const ProjectDetailModal: React.FC<{
 };
 
 // ============================================================================
-// EDIT WORKER MODAL
+// EDIT WORKER MODAL (Trades + Secondary Specialties + Availability + Permanent Team)
 // ============================================================================
 export const EditWorkerModal: React.FC<{
   worker: MusalaWorker;
   permanentTeams: MusalaTeam[];
+  trades?: MusalaTrade[];
   onSave: (updated: MusalaWorker) => Promise<void>;
   onClose: () => void;
-}> = ({ worker, permanentTeams, onSave, onClose }) => {
+}> = ({ worker, permanentTeams, trades = [], onSave, onClose }) => {
+  const activeTrades = useMemo(() => {
+    const src = trades.length > 0 ? trades : (DEFAULT_SEED_TRADES as unknown as MusalaTrade[]);
+    return src.filter((t) => t.status === 'active');
+  }, [trades]);
+
   const [fullName, setFullName] = useState(worker.fullName);
+  const [primaryTradeId, setPrimaryTradeId] = useState(worker.primaryTradeId || '');
   const [functionTitle, setFunctionTitle] = useState(worker.functionTitle);
   const [specialty, setSpecialty] = useState(worker.specialty);
+  const [secondarySpecsText, setSecondarySpecsText] = useState(
+    (worker.secondarySpecialties || []).join(', ')
+  );
   const [phone, setPhone] = useState(worker.phone);
   const [email, setEmail] = useState(worker.email || '');
   const [status, setStatus] = useState<WorkerStatus>(worker.status);
+  const [availability, setAvailability] = useState<WorkerAvailability>(
+    worker.availability || (worker.status === 'on_leave' ? 'on_leave' : 'available')
+  );
+  const [unavailableUntil, setUnavailableUntil] = useState(worker.unavailableUntil || '');
+  const [availabilityNote, setAvailabilityNote] = useState(worker.availabilityNote || '');
   const [skillLevel, setSkillLevel] = useState<SkillLevel>(worker.skillLevel || 'intermediaire');
   const [skillsText, setSkillsText] = useState((worker.skills || []).join(', '));
   const [verifiedText, setVerifiedText] = useState((worker.verifiedSkills || []).join(', '));
@@ -347,15 +375,30 @@ export const EditWorkerModal: React.FC<{
     setSaving(true);
     try {
       const selectedTeam = permanentTeams.find((t) => t.id === teamId);
+      const resolvedTrade = resolveWorkerTradeSelection({
+        primaryTradeId: primaryTradeId || undefined,
+        functionTitle: functionTitle.trim(),
+        trades: activeTrades,
+      });
       const { teamId: _t, primaryTeamName: _pn, primaryTeamLeadName: _pl, ...base } = worker;
       await onSave({
         ...base,
         fullName: fullName.trim(),
-        functionTitle: functionTitle.trim(),
+        functionTitle: resolvedTrade.functionTitle || functionTitle.trim(),
+        ...(resolvedTrade.primaryTradeId ? { primaryTradeId: resolvedTrade.primaryTradeId } : {}),
+        ...(resolvedTrade.primaryTradeCode ? { primaryTradeCode: resolvedTrade.primaryTradeCode } : {}),
+        ...(resolvedTrade.primaryTradeName ? { primaryTradeName: resolvedTrade.primaryTradeName } : {}),
         specialty: specialty.trim(),
+        secondarySpecialties: secondarySpecsText
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
         phone: phone.trim(),
         email: email.trim(),
         status,
+        availability,
+        ...(unavailableUntil.trim() ? { unavailableUntil: unavailableUntil.trim() } : { unavailableUntil: '' }),
+        ...(availabilityNote.trim() ? { availabilityNote: availabilityNote.trim() } : { availabilityNote: '' }),
         skillLevel,
         skills: skillsText.split(',').map((s) => s.trim()).filter(Boolean),
         verifiedSkills: verifiedText.split(',').map((s) => s.trim()).filter(Boolean),
@@ -387,21 +430,82 @@ export const EditWorkerModal: React.FC<{
             <input required value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1 font-medium">Fonction principale</label>
+            <label className="block text-slate-300 mb-1 font-medium">Métier principal (référentiel)</label>
+            <select
+              value={primaryTradeId}
+              onChange={(e) => {
+                const tid = e.target.value;
+                setPrimaryTradeId(tid);
+                const found = activeTrades.find((t) => t.id === tid);
+                if (found) setFunctionTitle(found.name);
+              }}
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white"
+            >
+              <option value="">— Sélectionner un métier —</option>
+              {activeTrades.map((t) => (
+                <option key={t.id} value={t.id}>
+                  [{t.code}] {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1 font-medium">Fonction officielle</label>
             <input value={functionTitle} onChange={(e) => setFunctionTitle(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
           </div>
           <div>
-            <label className="block text-slate-300 mb-1 font-medium">Spécialité</label>
+            <label className="block text-slate-300 mb-1 font-medium">Spécialité principale</label>
             <input value={specialty} onChange={(e) => setSpecialty(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
           </div>
+          <div className="sm:col-span-2">
+            <label className="block text-slate-300 mb-1 font-medium">Spécialités secondaires (virgules)</label>
+            <input
+              value={secondarySpecsText}
+              onChange={(e) => setSecondarySpecsText(e.target.value)}
+              placeholder="Ex. Staff, Enduit décoratif, Pose placo"
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white"
+            />
+          </div>
           <div>
-            <label className="block text-slate-300 mb-1 font-medium">Statut</label>
+            <label className="block text-slate-300 mb-1 font-medium">Statut RH</label>
             <select value={status} onChange={(e) => setStatus(e.target.value as WorkerStatus)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white">
               <option value="active">Actif</option>
               <option value="on_leave">En congé</option>
               <option value="inactive">Inactif / Archivé</option>
               <option value="suspended">Suspendu</option>
             </select>
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1 font-medium">Disponibilité opérationnelle</label>
+            <select
+              value={availability}
+              onChange={(e) => setAvailability(e.target.value as WorkerAvailability)}
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white"
+            >
+              {Object.entries(WORKER_AVAILABILITY_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1 font-medium">Indisponible jusqu’au (optionnel)</label>
+            <input
+              type="date"
+              value={unavailableUntil}
+              onChange={(e) => setUnavailableUntil(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1 font-medium">Note disponibilité</label>
+            <input
+              value={availabilityNote}
+              onChange={(e) => setAvailabilityNote(e.target.value)}
+              placeholder="Ex. Chantier Gombe jusqu’au..."
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white"
+            />
           </div>
           <div>
             <label className="block text-slate-300 mb-1 font-medium">Téléphone pro</label>
@@ -435,7 +539,7 @@ export const EditWorkerModal: React.FC<{
           <input value={skillsText} onChange={(e) => setSkillsText(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
         </div>
         <div>
-          <label className="block text-emerald-300 mb-1 font-medium">Compétences vérifiées ICDD (virgules)</label>
+          <label className="block text-emerald-300 mb-1 font-medium">Compétences validées actives ICDD (virgules)</label>
           <input value={verifiedText} onChange={(e) => setVerifiedText(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />
         </div>
         <div className="pt-3 border-t border-white/10 flex justify-end gap-2">
@@ -463,16 +567,24 @@ export const WorkerDetailModal: React.FC<{
   const avg = wReviews.length
     ? (wReviews.reduce((s, r) => s + (r.ratings?.overall || 0), 0) / wReviews.length).toFixed(1)
     : '—';
+  const availKey = worker.availability || 'available';
 
   return (
     <ModalShell
       title={worker.fullName}
-      subtitle={`${worker.professionalId || worker.id} · ${worker.functionTitle} (${worker.specialty})`}
+      subtitle={`${worker.professionalId || worker.id} · ${worker.primaryTradeCode ? `[${worker.primaryTradeCode}] ` : ''}${worker.primaryTradeName || worker.functionTitle} (${worker.specialty})`}
       onClose={onClose}
       maxWidth="2xl"
     >
       <div className="space-y-4 text-xs">
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
+            <div className="text-[10px] text-slate-400">Disponibilité</div>
+            <div className="font-bold text-white mt-1">{WORKER_AVAILABILITY_LABELS[availKey]}</div>
+            {worker.unavailableUntil && (
+              <div className="text-[10px] text-amber-300">Jusqu’au {worker.unavailableUntil}</div>
+            )}
+          </div>
           <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
             <div className="text-[10px] text-slate-400">Note moyenne</div>
             <div className="text-lg font-extrabold text-amber-300 flex items-center gap-1 mt-0.5">
@@ -489,19 +601,50 @@ export const WorkerDetailModal: React.FC<{
           </div>
         </div>
 
-        <div className="p-3.5 rounded-xl bg-slate-950/70 border border-white/10 space-y-1.5">
-          <div className="text-[10px] uppercase font-bold text-slate-400">Compétences</div>
+        <div className="p-3.5 rounded-xl bg-slate-950/70 border border-white/10 space-y-2">
+          <div className="text-[10px] uppercase font-bold text-slate-400">Compétences & Statuts</div>
           <div className="flex flex-wrap gap-1.5">
-            {(worker.skills || []).map((sk) => (
-              <StatusBadge key={sk} tone="neutral">{sk}</StatusBadge>
-            ))}
-            {(worker.verifiedSkills || []).map((sk) => (
-              <StatusBadge key={`v_${sk}`} tone="success">
-                <CheckCircle2 className="w-3 h-3" /> {sk}
-              </StatusBadge>
-            ))}
+            {(worker.skillRecords || []).map((rec) => {
+              const eff = getEffectiveSkillStatus(rec);
+              return (
+                <StatusBadge
+                  key={rec.skillName}
+                  tone={eff === 'validated' ? 'success' : eff === 'rejected' || eff === 'expired' ? 'danger' : 'info'}
+                >
+                  {eff === 'validated' && <CheckCircle2 className="w-3 h-3" />}
+                  {rec.skillName} ({WORKER_SKILL_STATUS_LABELS[eff]})
+                </StatusBadge>
+              );
+            })}
+            {(worker.skills || [])
+              .filter(
+                (sk) =>
+                  !(worker.skillRecords || []).some(
+                    (r) => r.skillName.toLowerCase() === sk.toLowerCase()
+                  )
+              )
+              .map((sk) => (
+                <StatusBadge key={sk} tone="neutral">{sk}</StatusBadge>
+              ))}
           </div>
         </div>
+
+        {worker.teamHistory && worker.teamHistory.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="font-bold text-white">Historique d’équipes ({worker.teamHistory.length})</div>
+            {worker.teamHistory.map((h, i) => (
+              <div key={i} className="p-2.5 rounded-xl bg-slate-950/70 border border-white/10 flex flex-wrap justify-between gap-2 text-[11px]">
+                <span className="text-slate-200">
+                  <strong>{h.teamName}</strong> ({h.type === 'temporary' ? 'Temporaire' : 'Permanente'})
+                  {h.missionCode ? ` · ${h.missionCode}` : ''}
+                </span>
+                <span className="text-slate-400 font-mono">
+                  {h.startDate} → {h.endDate || 'En cours'} {h.status ? `(${h.status})` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="space-y-2">
           <div className="font-bold text-white">Historique des missions ({wMissions.length})</div>
@@ -731,12 +874,14 @@ export const EditTeamModal: React.FC<{
 };
 
 // ============================================================================
-// EDIT MISSION MODAL (with stage selection, reassignment & assignmentHistory)
+// EDIT MISSION MODAL (Ranked Matching + Temp Team Filter + Conflict Override)
 // ============================================================================
 export const EditMissionModal: React.FC<{
   mission: MusalaAssignment;
   workers: MusalaWorker[];
   teams: MusalaTeam[];
+  allAssignments?: MusalaAssignment[];
+  allConstats?: MusalaConstat[];
   project?: MusalaProject;
   onSave: (params: {
     updated: MusalaAssignment;
@@ -744,9 +889,20 @@ export const EditMissionModal: React.FC<{
     nextTempTeam?: MusalaTeam;
     isReassignment: boolean;
     reason?: string;
+    evaluation?: WorkerMatchingEvaluation;
+    conflictOverrideReason?: string;
   }) => Promise<void>;
   onClose: () => void;
-}> = ({ mission, workers, teams, project, onSave, onClose }) => {
+}> = ({
+  mission,
+  workers,
+  teams,
+  allAssignments = [],
+  allConstats = [],
+  project,
+  onSave,
+  onClose,
+}) => {
   const [title, setTitle] = useState(mission.title);
   const [dueDate, setDueDate] = useState(mission.dueDate);
   const [status, setStatus] = useState<MissionStatus>(mission.status);
@@ -754,11 +910,43 @@ export const EditMissionModal: React.FC<{
   const [workerId, setWorkerId] = useState(mission.workerId);
   const [tempTeamId, setTempTeamId] = useState(mission.temporaryTeamId || '');
   const [reason, setReason] = useState('');
+  const [conflictOverrideReason, setConflictOverrideReason] = useState('');
   const [instructions, setInstructions] = useState(mission.instructions || mission.description || '');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const isReassignment = workerId !== mission.workerId || tempTeamId !== (mission.temporaryTeamId || '');
+
+  const temporaryTeams = useMemo(
+    () => teams.filter((t) => t.type === 'temporary' && (t.status === 'active' || t.id === mission.temporaryTeamId)),
+    [teams, mission.temporaryTeamId]
+  );
+
+  const rankedEvaluations = useMemo(
+    () =>
+      rankWorkersForOperation({
+        workers,
+        criteria: {
+          operationType: 'mission',
+          startDate: mission.startDate,
+          endDate: dueDate,
+          serviceType: project?.serviceType,
+          requiredTradeId: mission.requiredTradeId,
+          requiredSkills: mission.requiredSkills,
+          preferredTemporaryTeamId: tempTeamId || undefined,
+          ignoreAssignmentId: mission.id,
+        },
+        allAssignments,
+        allConstats,
+        allTeams: teams,
+      }),
+    [workers, mission.startDate, dueDate, project?.serviceType, mission.requiredTradeId, mission.requiredSkills, tempTeamId, mission.id, allAssignments, allConstats, teams]
+  );
+
+  const selectedEval = useMemo(
+    () => rankedEvaluations.find((e) => e.workerId === workerId),
+    [rankedEvaluations, workerId]
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -787,6 +975,8 @@ export const EditMissionModal: React.FC<{
         nextTempTeam,
         isReassignment,
         reason: reason.trim() || undefined,
+        evaluation: isReassignment ? selectedEval : undefined,
+        conflictOverrideReason: conflictOverrideReason.trim() || undefined,
       });
       onClose();
     } catch (err) {
@@ -815,24 +1005,26 @@ export const EditMissionModal: React.FC<{
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-slate-300 mb-1 font-medium">Travailleur affecté *</label>
+            <label className="block text-slate-300 mb-1 font-medium">Travailleur affecté (Matching) *</label>
             <select value={workerId} onChange={(e) => setWorkerId(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white">
-              {workers
-                .filter((w) => w.status === 'active' || w.id === mission.workerId)
-                .map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.professionalId} · {w.fullName} ({w.status})
+              {rankedEvaluations.map((ev) => {
+                const isHardBlocked = !ev.eligible && !ev.canOverrideWithJustification && ev.workerId !== mission.workerId;
+                return (
+                  <option key={ev.workerId} value={ev.workerId} disabled={isHardBlocked}>
+                    ★ {ev.score}pts · {ev.workerProfessionalId || ev.workerId} · {ev.workerName}
+                    {!ev.eligible ? ` [${ev.blockingReasons[0]?.message}]` : ''}
                   </option>
-                ))}
+                );
+              })}
             </select>
           </div>
           <div>
-            <label className="block text-slate-300 mb-1 font-medium">Équipe temporaire</label>
+            <label className="block text-slate-300 mb-1 font-medium">Équipe temporaire (chantier)</label>
             <select value={tempTeamId} onChange={(e) => setTempTeamId(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white">
               <option value="">— Aucune —</option>
-              {teams.map((t) => (
+              {temporaryTeams.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.teamCode} · {t.name} ({t.type})
+                  {t.teamCode} · {t.name}
                 </option>
               ))}
             </select>
@@ -874,6 +1066,43 @@ export const EditMissionModal: React.FC<{
             </div>
           )}
         </div>
+
+        {selectedEval && (
+          <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10 space-y-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge tone={selectedEval.eligible ? 'success' : 'warning'}>
+                Score matching : {selectedEval.score} pts
+              </StatusBadge>
+              <span className="text-slate-300">
+                {selectedEval.justifications.join(' • ') || `${selectedEval.activeMissionCount} mission(s) active(s)`}
+              </span>
+            </div>
+            {selectedEval.warnings.map((w, i) => (
+              <div key={i} className="text-amber-300 flex items-center gap-1">
+                <AlertTriangle className="w-3 h-3 shrink-0" /> {w}
+              </div>
+            ))}
+            {isReassignment && !selectedEval.eligible && (
+              <div className="space-y-1.5 text-rose-200 pt-1 border-t border-white/10">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>{selectedEval.blockingReasons.map((b) => b.message).join(' | ')}</span>
+                </div>
+                {selectedEval.canOverrideWithJustification && (
+                  <input
+                    required
+                    minLength={10}
+                    value={conflictOverrideReason}
+                    onChange={(e) => setConflictOverrideReason(e.target.value)}
+                    placeholder="Motif obligatoire (≥ 10 car.) pour forcer malgré conflit de planning..."
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-amber-500/40 text-white"
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         <div>
           <label className="block text-slate-300 mb-1 font-medium">Instructions techniques</label>
           <textarea rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white" />

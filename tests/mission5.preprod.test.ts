@@ -86,8 +86,9 @@ test('P2-1: Active Primary Owner has all 5 Musala spaces, admin unlock, and requ
   );
 });
 
-test('P2-2: Active Secondary Admin has Musala + AdminView unlocked, but CANNOT self-approve', () => {
+test('P2-2: Active Technical Secondary Admin has AdminView only (no HR approval), while DG approves others and CANNOT self-approve', () => {
   const secUid = 'sec_admin_1';
+  const dgUid = 'dg_user_1';
   const access = resolveAuthorizedMusalaSpaces({
     userProfile: { role: 'admin', status: 'active', workerId: 'w_sec' },
     sessionStatus: 'active',
@@ -96,12 +97,15 @@ test('P2-2: Active Secondary Admin has Musala + AdminView unlocked, but CANNOT s
     permissions: [],
   });
   assert.equal(access.canAccessMusala, true);
+  assert.deepEqual(access.spaces.map((s) => s.id), ['admin', 'worker']);
   assert.equal(isAdminViewUnlocked({ userPresent: true, isAdmin: true, isPrimaryOwner: false, sessionStatus: 'active' }), true);
+  // Technical secondary admin CANNOT self-approve nor approve others without explicit workers.update grant (M9-D2)
   assert.equal(
     canApproveSpecificPositionRequest({
       callerUid: secUid,
       sessionStatus: 'active',
       isAdmin: true,
+      isDg: false,
       isPrimaryOwner: false,
       requestWorkerUid: secUid,
       requestStatus: 'pending',
@@ -113,6 +117,32 @@ test('P2-2: Active Secondary Admin has Musala + AdminView unlocked, but CANNOT s
       callerUid: secUid,
       sessionStatus: 'active',
       isAdmin: true,
+      isDg: false,
+      isPrimaryOwner: false,
+      requestWorkerUid: 'other_worker',
+      requestStatus: 'pending',
+    }).ok,
+    false
+  );
+  // Active DG CAN approve others, CANNOT self-approve
+  assert.equal(
+    canApproveSpecificPositionRequest({
+      callerUid: dgUid,
+      sessionStatus: 'active',
+      isAdmin: false,
+      isDg: true,
+      isPrimaryOwner: false,
+      requestWorkerUid: dgUid,
+      requestStatus: 'pending',
+    }).ok,
+    false
+  );
+  assert.equal(
+    canApproveSpecificPositionRequest({
+      callerUid: dgUid,
+      sessionStatus: 'active',
+      isAdmin: false,
+      isDg: true,
       isPrimaryOwner: false,
       requestWorkerUid: 'other_worker',
       requestStatus: 'pending',

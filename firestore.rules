@@ -88,16 +88,34 @@ service cloud.firestore {
       );
     }
 
+    // Governance vs Technical Admin separation (M9-D2 / M9-D6):
+    // Primary Owner & DG hold business governance; secondary technical admin does NOT implicitly inherit HR/ops/financial approvals.
+    function isBusinessGovernance() {
+      return isSignedIn() && (isPrimaryOwnerUid(request.auth.uid) || isDgCaller());
+    }
+
+    function isOperationalPM() {
+      return hasActiveProfile() && currentUserRole() == 'project_manager';
+    }
+
+    function isOperationalCM() {
+      return hasActiveProfile() && currentUserRole() == 'customer_manager';
+    }
+
+    function isOperationalLead() {
+      return hasActiveProfile() && currentUserRole() == 'team_lead';
+    }
+
     function isProjectManager() {
-      return isAdmin() || (hasActiveProfile() && currentUserRole() in ['project_manager', 'dg']);
+      return isAdmin() || isOperationalPM() || (hasActiveProfile() && currentUserRole() == 'dg');
     }
 
     function isCustomerManager() {
-      return isAdmin() || (hasActiveProfile() && currentUserRole() == 'customer_manager');
+      return isAdmin() || isOperationalCM();
     }
 
     function isTeamLead() {
-      return isAdmin() || (hasActiveProfile() && currentUserRole() == 'team_lead');
+      return isAdmin() || isOperationalLead();
     }
 
     function isWorker() {
@@ -188,13 +206,16 @@ service cloud.firestore {
       return (
         inData.diff(exData).affectedKeys().hasOnly([
           'firstName', 'lastName', 'fullName', 'phone',
-          'photoUrl', 'photoStoragePath', 'skills',
+          'photoUrl', 'photoStoragePath', 'skills', 'skillRecords',
           'declaredSpecialty', 'bio', 'address', 'updatedAt'
         ]) &&
         inData.updatedAt == request.time &&
         (!('userId' in exData) || inData.userId == exData.userId) &&
         (!('professionalId' in exData) || inData.professionalId == exData.professionalId) &&
         (!('functionTitle' in exData) || inData.functionTitle == exData.functionTitle) &&
+        (!('verifiedSkills' in exData) || inData.verifiedSkills == exData.verifiedSkills) &&
+        (!('primaryTradeId' in exData) || inData.primaryTradeId == exData.primaryTradeId) &&
+        (!('availability' in exData) || inData.availability == exData.availability) &&
         (!('status' in exData) || inData.status == exData.status) &&
         (!('firstName' in inData) || (inData.firstName is string && inData.firstName.size() <= 80)) &&
         (!('lastName' in inData) || (inData.lastName is string && inData.lastName.size() <= 80)) &&
@@ -210,7 +231,8 @@ service cloud.firestore {
           !inData.photoStoragePath.matches('.*\\.\\..*') &&
           (inData.photoStoragePath == '' || inData.photoStoragePath.matches('^avatars/' + request.auth.uid + '/.+'))
         )) &&
-        (!('skills' in inData) || (inData.skills is list && inData.skills.size() <= 30))
+        (!('skills' in inData) || (inData.skills is list && inData.skills.size() <= 30)) &&
+        (!('skillRecords' in inData) || (inData.skillRecords is list && inData.skillRecords.size() <= 50))
       );
     }
 
@@ -410,10 +432,12 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'constatCode', 'orderId', 'orderCode', 'siteLocation', 'serviceType',
-          'category', 'technicalBrief', 'proposedDate', 'dayLabel', 'timeSlot',
+          'category', 'requiredTradeId', 'requiredTradeName', 'requiredSkills',
+          'technicalBrief', 'proposedDate', 'dayLabel', 'timeSlot',
           'proposedByUid', 'proposedByName', 'assignedWorkerId', 'assignedWorkerProfessionalId',
           'assignedWorkerUid', 'assignedWorkerName', 'assignedByUid', 'assignedByName',
-          'assignedAt', 'assignmentHistory', 'status', 'measurements', 'observations',
+          'assignedAt', 'assignmentHistory', 'selectionJustification', 'matchingScore',
+          'conflictOverrideReason', 'status', 'measurements', 'observations',
           'mediaUrls', 'completedAt', 'completedByUid', 'validatedByUid',
           'validatedByName', 'validatedAt', 'validationNote', 'createdAt', 'updatedAt'
         ]) &&
@@ -508,11 +532,13 @@ service cloud.firestore {
     }
 
     function isValidMusalaTeam(data, teamId) {
+      let leadPath = /databases/$(database)/documents/users/$(data.leadUid);
       return (
         data.keys().hasAll(['id', 'teamCode', 'name', 'type', 'status', 'leadUid', 'leadName', 'memberIds']) &&
         data.keys().hasOnly([
           'id', 'teamCode', 'name', 'type', 'status', 'leadId', 'leadUid', 'leadName',
-          'memberIds', 'projectId', 'projectName', 'department', 'specialtyFocus',
+          'memberIds', 'memberHistory', 'projectId', 'projectName', 'department',
+          'specialtyFocus', 'assignmentReason', 'tradeFocusId', 'tradeFocusName',
           'description', 'createdAt', 'updatedAt'
         ]) &&
         data.id == teamId &&
@@ -521,8 +547,82 @@ service cloud.firestore {
         data.type in ['permanent', 'temporary'] &&
         data.status in ['active', 'archived'] &&
         data.leadUid is string && data.leadUid.size() >= 1 && data.leadUid.size() <= 128 &&
+        (
+          isPrimaryOwnerUid(data.leadUid)
+          || (exists(leadPath) && get(leadPath).data.status == 'active')
+        ) &&
         data.leadName is string && data.leadName.size() >= 1 && data.leadName.size() <= 120 &&
-        data.memberIds is list && data.memberIds.size() <= 200
+        data.memberIds is list && data.memberIds.size() <= 200 &&
+        (!('memberHistory' in data) || (data.memberHistory is list && data.memberHistory.size() <= 300))
+      );
+    }
+
+    function isValidMusalaTrade(data, tradeId) {
+      return (
+        data.keys().hasAll([
+          'id', 'code', 'name', 'category', 'description',
+          'associatedSkills', 'status', 'approvalStatus', 'createdByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'code', 'name', 'category', 'description',
+          'associatedSkillIds', 'associatedSkills', 'requiredQualifications',
+          'validationCriteria', 'defaultSkillLevel', 'status', 'approvalStatus',
+          'approvedByDgUid', 'approvedByDgName', 'approvedAt',
+          'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName',
+          'history', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == tradeId &&
+        data.code is string && data.code.matches('^[A-Z0-9_\\-]{3,24}$') &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 80 &&
+        data.description is string && data.description.size() <= 1500 &&
+        data.associatedSkills is list && data.associatedSkills.size() <= 50 &&
+        data.status in ['active', 'inactive'] &&
+        data.approvalStatus in ['draft', 'approved', 'archived'] &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 &&
+        data.updatedAt == request.time
+      );
+    }
+
+    function isValidDgTradeApprovalUpdate(inData, exData) {
+      return (
+        inData.diff(exData).affectedKeys().hasOnly([
+          'approvalStatus', 'approvedByDgUid', 'approvedByDgName', 'approvedAt', 'history', 'updatedAt'
+        ]) &&
+        inData.approvalStatus in ['approved', 'archived'] &&
+        inData.approvedByDgUid == request.auth.uid &&
+        inData.approvedByDgName is string && inData.approvedByDgName.size() >= 1 && inData.approvedByDgName.size() <= 120 &&
+        inData.approvedAt is string && inData.approvedAt.size() >= 10 && inData.approvedAt.size() <= 64 &&
+        inData.updatedAt == request.time &&
+        (!('history' in exData) || !(exData.history is list) || (inData.history is list && inData.history.size() >= exData.history.size() && inData.history.size() <= 150))
+      );
+    }
+
+    function isValidMusalaSkill(data, skillId) {
+      return (
+        data.keys().hasAll(['id', 'code', 'name', 'category', 'status', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'code', 'name', 'category', 'tradeIds', 'description',
+          'requiresCertification', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == skillId &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 32 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 80 &&
+        data.status in ['active', 'inactive'] &&
+        data.updatedAt == request.time
+      );
+    }
+
+    function isValidMusalaAssignmentCreate(data) {
+      let workerPath = /databases/$(database)/documents/musala_workers/$(data.workerId);
+      return (
+        data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128 &&
+        data.workerId is string && data.workerId.size() >= 1 && data.workerId.size() <= 128 &&
+        data.status in ['assigned', 'in_progress'] &&
+        (!('eligibleForClientReview' in data) || data.eligibleForClientReview == false) &&
+        exists(workerPath) &&
+        get(workerPath).data.status == 'active'
       );
     }
 
@@ -774,38 +874,81 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // MUSALA PERSONNEL & TEAMS (Model BOTH)
+    // MUSALA TRADES REGISTRY & SKILLS CATALOG (M9-01 / M9-D1 / M9-D2)
+    // =========================================================================
+    match /musala_trades/{tradeId} {
+      allow get: if isValidId(tradeId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(tradeId)
+        && isSignedIn()
+        && isPrimaryOwnerUid(request.auth.uid)
+        && isValidMusalaTrade(incoming(), tradeId);
+      allow update: if isValidId(tradeId) && isSignedIn() && (
+        (
+          isPrimaryOwnerUid(request.auth.uid)
+          && isValidMusalaTrade(incoming(), tradeId)
+          && incoming().createdByUid == existing().createdByUid
+        )
+        || (
+          isDgCaller()
+          && isValidDgTradeApprovalUpdate(incoming(), existing())
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /musala_skills/{skillId} {
+      allow get: if isValidId(skillId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create, update: if isValidId(skillId)
+        && (isBusinessGovernance() || isOperationalPM())
+        && isValidMusalaSkill(incoming(), skillId);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // MUSALA PERSONNEL & TEAMS (Model BOTH — M9-D2 / M9-D6 Strict Role Separation)
     // =========================================================================
     match /musala_workers/{workerId} {
       allow get: if isValidId(workerId) && (
-        isAdmin() || isProjectManager() || isCustomerManager() || isTeamLead()
+        isBusinessGovernance() || isOperationalPM() || isOperationalCM() || isOperationalLead()
         || hasGrantedPermission('workers.read')
         || (isWorker() && existing().userId == request.auth.uid)
       );
-      allow list: if isAdmin() || isProjectManager() || isCustomerManager() || isTeamLead()
+      allow list: if isBusinessGovernance() || isOperationalPM() || isOperationalCM() || isOperationalLead()
         || hasGrantedPermission('workers.read')
         || (isWorker() && resource.data.userId == request.auth.uid);
-      allow create: if isValidId(workerId) && (isAdmin() || isProjectManager() || hasGrantedPermission('workers.create'));
+      allow create: if isValidId(workerId) && (
+        isBusinessGovernance()
+        || isOperationalPM()
+        || hasGrantedPermission('workers.create')
+      );
       allow update: if isValidId(workerId) && (
-        isAdmin()
-        || isProjectManager()
+        isBusinessGovernance()
+        || isOperationalPM()
         || hasGrantedPermission('workers.update')
+        || (
+          // Technical admin may link/unlink userId ONLY (never HR fields, trades, or skills)
+          isAdmin()
+          && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'updatedAt'])
+          && incoming().updatedAt == request.time
+        )
         || (
           isActiveStaff()
           && existing().userId == request.auth.uid
           && isValidWorkerSelfUpdate(incoming(), existing())
         )
       );
-      allow delete: if isValidId(workerId) && isAdmin();
+      allow delete: if isValidId(workerId) && (isBusinessGovernance() || isOperationalPM());
     }
 
     match /musala_position_requests/{reqId} {
       allow get: if isValidId(reqId) && (
-        isAdmin()
+        isBusinessGovernance()
         || hasGrantedPermission('workers.update')
         || (hasActiveProfile() && existing().workerUid == request.auth.uid)
       );
-      allow list: if isAdmin()
+      allow list: if isBusinessGovernance()
         || hasGrantedPermission('workers.update')
         || (hasActiveProfile() && resource.data.workerUid == request.auth.uid);
       allow create: if isValidId(reqId)
@@ -817,7 +960,7 @@ service cloud.firestore {
       allow update: if isValidId(reqId)
         && (
           isPrimaryOwnerUid(request.auth.uid)
-          || ((isAdmin() || hasGrantedPermission('workers.update')) && existing().workerUid != request.auth.uid)
+          || ((isDgCaller() || hasGrantedPermission('workers.update')) && existing().workerUid != request.auth.uid)
         )
         && existing().status == 'pending'
         && incoming().status in ['approved', 'rejected']
@@ -834,24 +977,24 @@ service cloud.firestore {
 
     // PII-free staff directory for PM Team Lead selection (no email/phone/PII)
     match /musala_staff_directory/{uid} {
-      allow get, list: if isAdmin() || isProjectManager() || hasGrantedPermission('teams.manage');
-      allow create, update: if isValidId(uid) && isAdmin() && isValidStaffDirectoryEntry(incoming(), uid);
-      allow delete: if isValidId(uid) && isAdmin();
+      allow get, list: if isAdmin() || isBusinessGovernance() || isOperationalPM() || hasGrantedPermission('teams.manage');
+      allow create, update: if isValidId(uid) && (isAdmin() || isBusinessGovernance()) && isValidStaffDirectoryEntry(incoming(), uid);
+      allow delete: if isValidId(uid) && (isAdmin() || isBusinessGovernance());
     }
 
     match /musala_teams/{teamId} {
       allow get: if isValidId(teamId) && (
-        isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('teams.manage')
-        || (isTeamLead() && existing().leadUid == request.auth.uid)
+        isBusinessGovernance() || isOperationalPM() || isOperationalCM() || hasGrantedPermission('teams.manage')
+        || (isOperationalLead() && existing().leadUid == request.auth.uid)
         || (isWorker() && currentUserDoc().workerId != null && existing().memberIds is list && currentUserDoc().workerId in existing().memberIds)
       );
-      allow list: if isAdmin() || isProjectManager() || isCustomerManager() || hasGrantedPermission('teams.manage')
-        || (isTeamLead() && resource.data.leadUid == request.auth.uid)
+      allow list: if isBusinessGovernance() || isOperationalPM() || isOperationalCM() || hasGrantedPermission('teams.manage')
+        || (isOperationalLead() && resource.data.leadUid == request.auth.uid)
         || (isWorker() && currentUserDoc().workerId != null && resource.data.memberIds is list && currentUserDoc().workerId in resource.data.memberIds);
       allow create, update: if isValidId(teamId)
-        && (isAdmin() || isProjectManager() || hasGrantedPermission('teams.manage'))
+        && (isBusinessGovernance() || isOperationalPM() || hasGrantedPermission('teams.manage'))
         && isValidMusalaTeam(incoming(), teamId);
-      allow delete: if isValidId(teamId) && isAdmin();
+      allow delete: if isValidId(teamId) && (isBusinessGovernance() || isOperationalPM() || hasGrantedPermission('teams.manage'));
     }
 
     // =========================================================================
@@ -1043,17 +1186,17 @@ service cloud.firestore {
     // Decision D1 isolated site visits (Technicians read/report ONLY their assigned visits; zero PII/finances)
     match /musala_constats/{constatId} {
       allow get: if isValidId(constatId) && (
-        isAdmin() || isProjectManager() || isCustomerManager()
+        isBusinessGovernance() || isOperationalPM() || isOperationalCM()
         || (isActiveStaff() && existing().assignedWorkerUid == request.auth.uid)
       );
-      allow list: if isAdmin() || isProjectManager() || isCustomerManager()
+      allow list: if isBusinessGovernance() || isOperationalPM() || isOperationalCM()
         || (isActiveStaff() && resource.data.assignedWorkerUid == request.auth.uid);
       allow create: if isValidId(constatId)
-        && (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.update'))
+        && (isBusinessGovernance() || isOperationalCM() || hasGrantedPermission('orders.update'))
         && isValidConstatCreate(incoming(), constatId);
       allow update: if isValidId(constatId) && (
         (
-          (isAdmin() || isProjectManager())
+          (isBusinessGovernance() || isOperationalPM())
           && incoming().orderId == existing().orderId
           && incoming().orderCode == existing().orderCode
           && incoming().proposedByUid == existing().proposedByUid
@@ -1062,9 +1205,17 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'assignedWorkerId', 'assignedWorkerProfessionalId', 'assignedWorkerUid',
             'assignedWorkerName', 'assignedByUid', 'assignedByName', 'assignedAt',
-            'assignmentHistory', 'status', 'validatedByUid', 'validatedByName',
+            'assignmentHistory', 'selectionJustification', 'matchingScore',
+            'conflictOverrideReason', 'status', 'validatedByUid', 'validatedByName',
             'validatedAt', 'validationNote', 'updatedAt'
           ])
+          && (
+            !('assignedWorkerId' in incoming())
+            || (
+              exists(/databases/$(database)/documents/musala_workers/$(incoming().assignedWorkerId))
+              && get(/databases/$(database)/documents/musala_workers/$(incoming().assignedWorkerId)).data.status == 'active'
+            )
+          )
         )
         || (
           isActiveStaff()
@@ -1082,7 +1233,7 @@ service cloud.firestore {
           && (!('mediaUrls' in incoming()) || (incoming().mediaUrls is list && incoming().mediaUrls.size() <= 12))
         )
       );
-      allow delete: if isValidId(constatId) && isAdmin();
+      allow delete: if isValidId(constatId) && (isBusinessGovernance() || isOperationalPM());
     }
 
     match /musala_projects/{projectId} {
@@ -1113,25 +1264,35 @@ service cloud.firestore {
 
     match /musala_assignments/{assignmentId} {
       allow get: if isValidId(assignmentId) && (
-        isAdmin() || isProjectManager() || isCustomerManager()
+        isBusinessGovernance() || isOperationalPM() || isOperationalCM()
         || (hasActiveProfile() && (
           existing().userId == request.auth.uid
           || existing().teamLeadUid == request.auth.uid
         ))
       );
-      allow list: if isAdmin() || isProjectManager() || isCustomerManager()
+      allow list: if isBusinessGovernance() || isOperationalPM() || isOperationalCM()
         || (hasActiveProfile() && (
           resource.data.userId == request.auth.uid
           || resource.data.teamLeadUid == request.auth.uid
         ));
-      // Workers cannot self-assign
-      allow create: if isValidId(assignmentId) && (isAdmin() || isProjectManager() || hasGrantedPermission('assignments.create'));
+      // Workers & technical admins cannot create or self-assign missions
+      allow create: if isValidId(assignmentId)
+        && (isBusinessGovernance() || isOperationalPM() || hasGrantedPermission('assignments.create'))
+        && isValidMusalaAssignmentCreate(incoming());
       allow update: if isValidId(assignmentId) && (
-        isAdmin()
-        || isProjectManager()
-        || hasGrantedPermission('assignments.update')
+        (
+          (isBusinessGovernance() || isOperationalPM() || hasGrantedPermission('assignments.update'))
+          && (
+            !('workerId' in incoming())
+            || incoming().workerId == existing().workerId
+            || (
+              exists(/databases/$(database)/documents/musala_workers/$(incoming().workerId))
+              && get(/databases/$(database)/documents/musala_workers/$(incoming().workerId)).data.status == 'active'
+            )
+          )
+        )
         || (
-          isTeamLead()
+          isOperationalLead()
           && existing().teamLeadUid == request.auth.uid
           && incoming().userId == existing().userId
           && incoming().workerId == existing().workerId
@@ -1145,44 +1306,44 @@ service cloud.firestore {
           && incoming().status in ['in_progress', 'submitted_for_verification']
         )
       );
-      allow delete: if isValidId(assignmentId) && isAdmin();
+      allow delete: if isValidId(assignmentId) && (isBusinessGovernance() || isOperationalPM());
     }
 
     match /musala_tasks/{taskId} {
       allow get: if isValidId(taskId) && (
-        isAdmin() || isProjectManager()
+        isBusinessGovernance() || isOperationalPM()
         || (hasActiveProfile() && (
           existing().assigneeUid == request.auth.uid
           || existing().teamLeadUid == request.auth.uid
           || existing().managerUid == request.auth.uid
         ))
       );
-      allow list: if isAdmin() || isProjectManager()
+      allow list: if isBusinessGovernance() || isOperationalPM()
         || (hasActiveProfile() && (
           resource.data.assigneeUid == request.auth.uid
           || resource.data.teamLeadUid == request.auth.uid
           || resource.data.managerUid == request.auth.uid
         ));
       allow create: if isValidId(taskId) && (
-        isAdmin()
-        || isProjectManager()
+        isBusinessGovernance()
+        || isOperationalPM()
         || hasGrantedPermission('tasks.manage')
         || (
           // Team Lead can ONLY create tasks inside their own teamLeadUid perimeter and cannot self-approve on create
-          isTeamLead()
+          isOperationalLead()
           && incoming().teamLeadUid == request.auth.uid
           && incoming().status in ['pending', 'in_progress', 'waiting']
         )
       );
       allow update: if isValidId(taskId) && (
-        isAdmin()
+        isPrimaryOwnerUid(request.auth.uid)
         || (
-          isProjectManager()
+          (isDgCaller() || isOperationalPM())
           && (incoming().status != 'approved' || existing().assigneeUid != request.auth.uid)
         )
         || (
           // Team Lead update strictly scoped to tasks within their own teamLeadUid perimeter
-          isTeamLead()
+          isOperationalLead()
           && existing().teamLeadUid == request.auth.uid
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'description', 'instructions', 'assigneeId', 'assigneeUid',
@@ -1200,7 +1361,7 @@ service cloud.firestore {
           && incoming().status in ['in_progress', 'waiting', 'blocked', 'completed', 'pending_validation']
         )
       );
-      allow delete: if isValidId(taskId) && isAdmin();
+      allow delete: if isValidId(taskId) && (isBusinessGovernance() || isOperationalPM());
     }
 
     // =========================================================================
@@ -1208,12 +1369,12 @@ service cloud.firestore {
     // =========================================================================
     match /musala_progress_reports/{reportId} {
       allow get: if isValidId(reportId) && (
-        isAdmin() || isProjectManager() || hasGrantedPermission('reports.read')
-        || (isTeamLead() && existing().teamLeadUid == request.auth.uid)
+        isBusinessGovernance() || isOperationalPM() || hasGrantedPermission('reports.read')
+        || (isOperationalLead() && existing().teamLeadUid == request.auth.uid)
         || (hasActiveProfile() && existing().workerUid == request.auth.uid)
       );
-      allow list: if isAdmin() || isProjectManager() || hasGrantedPermission('reports.read')
-        || (isTeamLead() && resource.data.teamLeadUid == request.auth.uid)
+      allow list: if isBusinessGovernance() || isOperationalPM() || hasGrantedPermission('reports.read')
+        || (isOperationalLead() && resource.data.teamLeadUid == request.auth.uid)
         || (hasActiveProfile() && resource.data.workerUid == request.auth.uid);
       allow create: if isValidId(reportId)
         && isActiveStaff()
@@ -1236,23 +1397,23 @@ service cloud.firestore {
         )
         // Step 1: Team Lead verification (scoped to own teamLeadUid; cannot verify own report)
         || (
-          ((isTeamLead() && existing().teamLeadUid == request.auth.uid) || hasGrantedPermission('reports.verify'))
+          ((isOperationalLead() && existing().teamLeadUid == request.auth.uid) || hasGrantedPermission('reports.verify'))
           && existing().workerUid != request.auth.uid
           && incoming().workerUid == existing().workerUid
           && incoming().status in ['verified', 'returned_for_correction']
           && incoming().verifierUid == request.auth.uid
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifierUid', 'verifierName', 'verificationNotes', 'verifiedAt'])
         )
-        // Step 2: Project Manager final technical validation (cannot validate own report unless Admin)
+        // Step 2: Project Manager / DG / Owner final technical validation (cannot validate own report unless Primary Owner)
         || (
-          (isProjectManager() || hasGrantedPermission('reports.validate'))
-          && (isAdmin() || existing().workerUid != request.auth.uid)
+          (isBusinessGovernance() || isOperationalPM() || hasGrantedPermission('reports.validate'))
+          && (isPrimaryOwnerUid(request.auth.uid) || existing().workerUid != request.auth.uid)
           && incoming().workerUid == existing().workerUid
           && incoming().status in ['verified', 'returned_for_correction', 'approved', 'rejected']
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'validatorId', 'validatorName', 'validationNotes', 'validatedAt', 'verifierUid', 'verifierName', 'verificationNotes', 'verifiedAt'])
         )
       );
-      allow delete: if isValidId(reportId) && isAdmin();
+      allow delete: if isValidId(reportId) && (isBusinessGovernance() || isOperationalPM());
     }
 
     // =========================================================================

@@ -31,6 +31,7 @@ import {
   MISSION_STATUS_LABELS,
   REPORT_STATUS_LABELS,
   TASK_STATUS_LABELS,
+  WORKER_AVAILABILITY_LABELS,
 } from '../../utils/musalaHelpers';
 import {
   AlertBanner,
@@ -85,7 +86,7 @@ const PRIORITY_TONE: Record<MusalaTask['priority'], BadgeTone> = {
 const HISTORY_PAGE_SIZE = 8;
 
 export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }) => {
-  const { user, userProfile, isAdmin } = useAuth();
+  const { user, userProfile, isPrimaryOwner, isDG } = useAuth();
   const { projects } = useMusalaProjects(true);
   const { teams } = useMusalaTeams(true);
   const { workers } = useMusalaWorkers(true);
@@ -126,8 +127,9 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [submittingReport, setSubmittingReport] = useState(false);
 
-  // Strict perimeter scoping on client as defense-in-depth (matches firestore.rules)
-  const isFullSupervisor = isAdmin || userProfile?.role === 'project_manager';
+  // Strict perimeter scoping on client as defense-in-depth (matches firestore.rules; M9-D2: no technical admin bypass)
+  const isFullSupervisor =
+    isPrimaryOwner || isDG || userProfile?.role === 'dg' || userProfile?.role === 'project_manager';
 
   const myTeams = useMemo(
     () => (isFullSupervisor ? teams : teams.filter((t) => t.leadUid === user?.uid)),
@@ -465,6 +467,14 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
               <div className="space-y-2.5">
                 {myWorkers.map((w) => {
                   const activeCount = myTasks.filter((t) => t.assigneeId === w.id && t.status !== 'approved').length;
+                  const availability = w.availability || (w.status === 'on_leave' ? 'on_leave' : 'available');
+                  const availabilityLabel = WORKER_AVAILABILITY_LABELS[availability] || availability;
+                  const availTone: BadgeTone =
+                    availability === 'available'
+                      ? 'success'
+                      : availability === 'busy'
+                        ? 'warning'
+                        : 'danger';
                   return (
                     <div
                       key={w.id}
@@ -476,9 +486,12 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                           {w.professionalId && (
                             <StatusBadge tone="info" mono>{w.professionalId}</StatusBadge>
                           )}
+                          <StatusBadge tone={availTone}>{availabilityLabel}</StatusBadge>
                         </div>
                         <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                          {w.functionTitle} · {w.primaryTeamName || 'Sans équipe fixe'}
+                          {w.primaryTradeCode ? `[${w.primaryTradeCode}] ` : ''}
+                          {w.primaryTradeName || w.functionTitle} · {w.primaryTeamName || 'Sans équipe fixe'}
+                          {(w.verifiedSkills || []).length > 0 ? ` · ${w.verifiedSkills!.length} comp. validée(s)` : ''}
                         </p>
                       </div>
                       <div className="text-right shrink-0 space-y-1">
@@ -669,11 +682,16 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                   <option value="">-- Travailleur * --</option>
                   {myWorkers
                     .filter((w) => w.status === 'active')
-                    .map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.professionalId} · {w.fullName}
-                      </option>
-                    ))}
+                    .map((w) => {
+                      const avail = w.availability || 'available';
+                      const availLabel = WORKER_AVAILABILITY_LABELS[avail] || avail;
+                      const blockedAvail = avail === 'unavailable' || avail === 'on_leave';
+                      return (
+                        <option key={w.id} value={w.id} disabled={blockedAvail}>
+                          {w.professionalId} · {w.fullName} ({w.primaryTradeName || w.functionTitle} — {availLabel})
+                        </option>
+                      );
+                    })}
                 </select>
                 <select
                   aria-label="Priorité"

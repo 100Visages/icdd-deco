@@ -77,7 +77,7 @@ export function resolveAuthorizedMusalaSpaces(params: {
   isPrimaryOwner?: boolean;
   permissions?: MusalaPermission[];
 }): MusalaAccessResolution {
-  const { userProfile, sessionStatus, isAdmin, permissions = [] } = params;
+  const { userProfile, sessionStatus, isAdmin, isPrimaryOwner = false, permissions = [] } = params;
 
   if (sessionStatus === 'loading') {
     return {
@@ -143,8 +143,10 @@ export function resolveAuthorizedMusalaSpaces(params: {
     };
   }
 
-  // Active Admin / Primary Owner can supervise all operational spaces
-  if (isAdmin) {
+  // Active Primary Owner can supervise all operational spaces.
+  // Technical secondary Admin (`/admins/{uid}.role == 'admin'`) only gets 'admin' (plus any explicit grants).
+  const isDgCaller = userProfile?.role === 'dg';
+  if (isPrimaryOwner || (isAdmin && isDgCaller)) {
     const order: MusalaInternalSpace[] = [
       'admin',
       'project_manager',
@@ -162,6 +164,53 @@ export function resolveAuthorizedMusalaSpaces(params: {
         isPrimary: id === 'admin',
         grantSource: 'admin_authority',
       })),
+      blockedReason: null,
+      blockedMessage: null,
+    };
+  }
+
+  if (isAdmin && !isPrimaryOwner && userProfile?.role !== 'dg') {
+    const permSet = new Set<MusalaPermission>(permissions);
+    const spaces: AuthorizedSpaceDescriptor[] = [
+      {
+        id: 'admin',
+        label: SPACE_META.admin.label,
+        description: SPACE_META.admin.description,
+        isPrimary: true,
+        grantSource: 'admin_authority',
+      },
+    ];
+    if (permSet.has('projects.create') || permSet.has('projects.validate')) {
+      spaces.push({
+        id: 'project_manager',
+        label: SPACE_META.project_manager.label,
+        description: SPACE_META.project_manager.description,
+        isPrimary: false,
+        grantSource: 'permission',
+      });
+    }
+    if (permSet.has('orders.create') || permSet.has('orders.financials')) {
+      spaces.push({
+        id: 'customer_manager',
+        label: SPACE_META.customer_manager.label,
+        description: SPACE_META.customer_manager.description,
+        isPrimary: false,
+        grantSource: 'permission',
+      });
+    }
+    if (userProfile?.workerId) {
+      spaces.push({
+        id: 'worker',
+        label: SPACE_META.worker.label,
+        description: SPACE_META.worker.description,
+        isPrimary: false,
+        grantSource: 'permission',
+      });
+    }
+    return {
+      canAccessMusala: true,
+      defaultSpace: 'admin',
+      spaces,
       blockedReason: null,
       blockedMessage: null,
     };
@@ -642,12 +691,14 @@ export function canReviewPositionRequests(params: {
   sessionStatus: SessionStatus;
   isAdmin: boolean;
   isPrimaryOwner?: boolean;
+  isDg?: boolean;
   explicitGrantedPermissions?: MusalaPermission[];
   revokedPermissions?: MusalaPermission[];
 }): boolean {
   if (params.isPrimaryOwner) return true;
   if (params.sessionStatus !== 'active') return false;
-  if (params.isAdmin) return true;
+  // M9-D2: DG (or explicit workers.update grant) may review position requests; technical admin does NOT inherit this automatically.
+  if (params.isDg) return true;
   const granted = params.explicitGrantedPermissions || [];
   const revoked = params.revokedPermissions || [];
   return granted.includes('workers.update') && !revoked.includes('workers.update');
@@ -658,6 +709,7 @@ export function canApproveSpecificPositionRequest(params: {
   sessionStatus: SessionStatus;
   isAdmin: boolean;
   isPrimaryOwner?: boolean;
+  isDg?: boolean;
   explicitGrantedPermissions?: MusalaPermission[];
   revokedPermissions?: MusalaPermission[];
   requestWorkerUid: string;
@@ -670,6 +722,7 @@ export function canApproveSpecificPositionRequest(params: {
     sessionStatus: params.sessionStatus,
     isAdmin: params.isAdmin,
     isPrimaryOwner: params.isPrimaryOwner,
+    isDg: params.isDg,
     explicitGrantedPermissions: params.explicitGrantedPermissions,
     revokedPermissions: params.revokedPermissions,
   });

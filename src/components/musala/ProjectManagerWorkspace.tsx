@@ -19,15 +19,19 @@ import {
   CalendarCheck2,
   ClipboardCheck,
   ShieldAlert,
+  Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
+  DEFAULT_SEED_TRADES,
   MusalaAssignment,
   MusalaOrder,
   MusalaProject,
   MusalaTeam,
+  MusalaTrade,
   MusalaWorker,
   TeamType,
+  WorkerAvailability,
 } from '../../types/musala';
 import {
   useMusalaAssignments,
@@ -39,11 +43,14 @@ import {
   useMusalaStaffDirectory,
   useMusalaTasks,
   useMusalaTeams,
+  useMusalaTrades,
   useMusalaWorkers,
 } from '../../utils/useMusala';
 import { useMusalaSettings } from '../../utils/useAdminGovernance';
 import {
   evaluateOrderConversionReadiness,
+  rankWorkersForOperation,
+  resolveWorkerTradeSelection,
   TeamLeadCandidate,
   validateTeamLeadCandidate,
 } from '../../utils/musalaCoreLogic';
@@ -55,6 +62,7 @@ import {
   MISSION_STATUS_LABELS,
   ORDER_STATUS_LABELS,
   REPORT_STATUS_LABELS,
+  WORKER_AVAILABILITY_LABELS,
 } from '../../utils/musalaHelpers';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { ModalShell, StatusBadge } from '../shared/ui';
@@ -72,11 +80,12 @@ interface ProjectManagerWorkspaceProps {
 }
 
 export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = ({ onNotify }) => {
-  const { user, userProfile, isAdmin, canDerogateD2 } = useAuth();
+  const { user, userProfile, isPrimaryOwner, isDG, canDerogateD2 } = useAuth();
   const { orders, convertOrderToProjectAtomic } = useMusalaOrders(true);
   const { projects, saveProject, deleteProject } = useMusalaProjects(true);
   const { workers, saveWorkerWithTeamSync, deleteWorker } = useMusalaWorkers(true);
   const { teams, saveTeamWithMemberSync, deleteTeam } = useMusalaTeams(true);
+  const { trades } = useMusalaTrades(true);
   const { assignments, saveAssignmentWithSync, updateAssignmentStatus } = useMusalaAssignments(true);
   const { tasks } = useMusalaTasks(true);
   const { reports, validateReport } = useMusalaReports(true);
@@ -89,6 +98,17 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const { directory: staffDirectory } = useMusalaStaffDirectory(true);
   const { settings } = useMusalaSettings(true);
 
+  const isBusinessOperator =
+    isPrimaryOwner ||
+    isDG ||
+    userProfile?.role === 'dg' ||
+    userProfile?.role === 'project_manager';
+
+  const activeTrades = useMemo(() => {
+    const src = trades.length > 0 ? trades : (DEFAULT_SEED_TRADES as unknown as MusalaTrade[]);
+    return src.filter((t) => t.status === 'active');
+  }, [trades]);
+
   const [tab, setTab] = useState<
     'dashboard' | 'constats' | 'projects' | 'missions' | 'teams' | 'workers' | 'reports'
   >('dashboard');
@@ -100,9 +120,10 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const [previewOrder, setPreviewOrder] = useState<MusalaOrder | null>(null);
   const [convertingOrderId, setConvertingOrderId] = useState<string | null>(null);
 
-  // D1 Constat technician selection state
+  // D1 Constat technician selection + conflict override state
   const [constatWorkerPick, setConstatWorkerPick] = useState<Record<string, string>>({});
   const [constatReasonInput, setConstatReasonInput] = useState<Record<string, string>>({});
+  const [constatOverrideInput, setConstatOverrideInput] = useState<Record<string, string>>({});
   const [constatValNote, setConstatValNote] = useState<Record<string, string>>({});
 
   const [editingProject, setEditingProject] = useState<MusalaProject | null>(null);
@@ -128,10 +149,13 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const [newProjLoc, setNewProjLoc] = useState('Kinshasa');
   const [newProjDue, setNewProjDue] = useState(new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0]);
 
-  // New worker form
+  // New worker form (Trade + Availability + Secondary specialties)
   const [wName, setWName] = useState('');
+  const [wTradeId, setWTradeId] = useState('');
   const [wTitle, setWTitle] = useState('Maître Peintre');
   const [wSpec, setWSpec] = useState('Finition intérieure');
+  const [wSecondarySpecs, setWSecondarySpecs] = useState('');
+  const [wAvailability, setWAvailability] = useState<WorkerAvailability>('available');
   const [wPhone, setWPhone] = useState('');
   const [wEmail, setWEmail] = useState('');
   const [wSkills, setWSkills] = useState('Peinture, Staff');
@@ -144,7 +168,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const [tLeadUid, setTLeadUid] = useState('');
   const [tProjectId, setTProjectId] = useState('');
 
-  // New mission assignment form (by professional ID + optional project stage)
+  // New mission assignment form (by professional ID + ranked matching + optional project stage)
   const [mTitle, setMTitle] = useState('');
   const [mProjectId, setMProjectId] = useState('');
   const [mStageId, setMStageId] = useState('');
@@ -152,12 +176,16 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const [mTempTeamId, setMTempTeamId] = useState('');
   const [mDue, setMDue] = useState(new Date(Date.now() + 10 * 86400000).toISOString().split('T')[0]);
   const [mInstructions, setMInstructions] = useState('');
+  const [mOverrideReason, setMOverrideReason] = useState('');
 
-  // Authenticated Team Lead candidates (from PII-free staff directory + current PM/Admin fallback)
+  // Authenticated Team Lead candidates (Business/Op roles ONLY — excludes technical secondary admin)
   const leadCandidates = useMemo<TeamLeadCandidate[]>(() => {
     const map = new Map<string, TeamLeadCandidate>();
     for (const s of staffDirectory) {
-      if (s.status === 'active' && ['admin', 'project_manager', 'team_lead'].includes(s.role)) {
+      if (
+        s.status === 'active' &&
+        ['owner', 'dg', 'project_manager', 'team_lead'].includes(s.role)
+      ) {
         map.set(s.uid, {
           uid: s.uid,
           displayName: s.displayName || s.uid,
@@ -167,20 +195,64 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         });
       }
     }
-    // Always include current authenticated supervisor so PM/Admin is selectable even before directory sync
-    if (user) {
-      if (!map.has(user.uid)) {
-        map.set(user.uid, {
-          uid: user.uid,
-          displayName: userProfile?.displayName || user.displayName || 'Project Manager',
-          role: isAdmin ? 'admin' : userProfile?.role || 'project_manager',
-          status: userProfile?.status || 'active',
-          workerId: userProfile?.workerId ?? null,
-        });
-      }
+    if (user && isBusinessOperator && !map.has(user.uid)) {
+      map.set(user.uid, {
+        uid: user.uid,
+        displayName: userProfile?.displayName || user.displayName || 'Project Manager',
+        role: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
+        status: userProfile?.status || 'active',
+        workerId: userProfile?.workerId ?? null,
+      });
     }
     return Array.from(map.values());
-  }, [staffDirectory, user, userProfile, isAdmin]);
+  }, [staffDirectory, user, userProfile, isBusinessOperator, isPrimaryOwner, isDG]);
+
+  const activeTemporaryTeams = useMemo(
+    () => teams.filter((t) => t.type === 'temporary' && t.status === 'active'),
+    [teams]
+  );
+
+  const selectedMissionProject = useMemo(
+    () => projects.find((p) => p.id === mProjectId),
+    [projects, mProjectId]
+  );
+
+  const missionRankedEvaluations = useMemo(
+    () =>
+      rankWorkersForOperation({
+        workers,
+        criteria: {
+          operationType: 'mission',
+          startDate: new Date().toISOString().split('T')[0],
+          endDate: mDue,
+          serviceType: selectedMissionProject?.serviceType,
+          preferredTemporaryTeamId: mTempTeamId || undefined,
+        },
+        allAssignments: assignments,
+        allConstats: constats,
+        allTeams: teams,
+      }),
+    [workers, mDue, selectedMissionProject?.serviceType, mTempTeamId, assignments, constats, teams]
+  );
+
+  const matchedMissionWorker = useMemo(() => {
+    const q = mWorkerRef.trim().toLowerCase();
+    if (!q) return undefined;
+    return workers.find(
+      (w) =>
+        w.id === mWorkerRef ||
+        w.professionalId?.toLowerCase() === q ||
+        w.fullName.toLowerCase().includes(q)
+    );
+  }, [workers, mWorkerRef]);
+
+  const matchedMissionEval = useMemo(
+    () =>
+      matchedMissionWorker
+        ? missionRankedEvaluations.find((ev) => ev.workerId === matchedMissionWorker.id)
+        : undefined,
+    [missionRankedEvaluations, matchedMissionWorker]
+  );
 
   const kpis = useMemo(() => {
     const activeWorkerIds = new Set(
@@ -188,7 +260,9 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         .filter((a) => !['validated', 'closed'].includes(a.status))
         .map((a) => a.workerId)
     );
-    const activeWorkersTotal = workers.filter((w) => w.status === 'active').length;
+    const activeWorkersTotal = workers.filter(
+      (w) => w.status === 'active' && (w.availability || 'available') === 'available'
+    ).length;
     return {
       activeProjects: projects.filter((p) => !['completed', 'archived'].includes(p.status)).length,
       completedProjects: projects.filter((p) => p.status === 'completed').length,
@@ -197,7 +271,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       missionsInProgress: assignments.filter((a) => a.status === 'in_progress' || a.status === 'assigned').length,
       missionsToValidate: assignments.filter((a) => a.status === 'verified' || a.status === 'submitted_for_verification').length,
       workersAssigned: activeWorkerIds.size,
-      workersAvailable: Math.max(0, activeWorkersTotal - activeWorkerIds.size),
+      workersAvailable: activeWorkersTotal,
       reportsPending: reports.filter((r) => r.status === 'pending' || r.status === 'verified').length,
       issuesReported:
         reports.filter((r) => Boolean(r.issuesReported && r.issuesReported.trim())).length +
@@ -289,26 +363,41 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
     if (!wName.trim()) return;
     try {
       const team = teams.find((t) => t.id === wTeamId);
+      const resolvedTrade = resolveWorkerTradeSelection({
+        primaryTradeId: wTradeId || undefined,
+        functionTitle: wTitle.trim(),
+        trades: activeTrades,
+      });
       const proId = generateWorkerCode(workers.length);
       const worker: MusalaWorker = {
         id: `w_${Date.now()}`,
         professionalId: proId,
         fullName: wName.trim(),
         photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
-        functionTitle: wTitle.trim(),
+        functionTitle: resolvedTrade.functionTitle || wTitle.trim(),
+        ...(resolvedTrade.primaryTradeId ? { primaryTradeId: resolvedTrade.primaryTradeId } : {}),
+        ...(resolvedTrade.primaryTradeCode ? { primaryTradeCode: resolvedTrade.primaryTradeCode } : {}),
+        ...(resolvedTrade.primaryTradeName ? { primaryTradeName: resolvedTrade.primaryTradeName } : {}),
         specialty: wSpec.trim(),
+        secondarySpecialties: wSecondarySpecs
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
         skills: wSkills.split(',').map((s) => s.trim()).filter(Boolean),
         verifiedSkills: [],
         skillLevel: 'intermediaire',
+        availability: wAvailability,
         phone: wPhone.trim() || '+243',
         email: wEmail.trim() || '',
-        status: 'active',
+        status: wAvailability === 'on_leave' ? 'on_leave' : 'active',
         hireDate: new Date().toISOString().split('T')[0],
         ...(team ? { teamId: team.id } : {}),
         teamHistory: [],
       };
       await saveWorkerWithTeamSync(worker, null, teams);
       setWName('');
+      setWTradeId('');
+      setWSecondarySpecs('');
       setWPhone('');
       setWEmail('');
       setWTeamId('');
@@ -355,13 +444,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const handleAssignMission = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !mTitle.trim() || !mProjectId || !mWorkerRef.trim()) return;
-    const q = mWorkerRef.trim().toLowerCase();
-    const worker = workers.find(
-      (w) =>
-        w.id === mWorkerRef ||
-        w.professionalId?.toLowerCase() === q ||
-        w.fullName.toLowerCase().includes(q)
-    );
+    const worker = matchedMissionWorker;
     if (!worker) {
       onNotify(`Aucun travailleur trouvé pour "${mWorkerRef}". Vérifiez son identifiant (ex: ICDD-W-0001).`);
       return;
@@ -371,7 +454,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       return;
     }
     const proj = projects.find((p) => p.id === mProjectId);
-    const tempTeam = teams.find((t) => t.id === mTempTeamId);
+    const tempTeam = activeTemporaryTeams.find((t) => t.id === mTempTeamId);
     const missionCode = generateMissionCode();
     const assignment: MusalaAssignment = {
       id: `asg_${Date.now()}`,
@@ -401,6 +484,12 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       eligibleForClientReview: false,
       assignedBy: user.uid,
       assignedByName: userProfile?.displayName || user.displayName || 'Project Manager',
+      ...(matchedMissionEval
+        ? {
+            matchingScore: matchedMissionEval.score,
+            selectionJustification: matchedMissionEval.justifications.join(' • '),
+          }
+        : {}),
     };
 
     try {
@@ -409,11 +498,16 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         worker,
         project: proj,
         tempTeam,
+        allAssignments: assignments,
+        allTeams: teams,
+        evaluation: matchedMissionEval,
+        conflictOverrideReason: mOverrideReason.trim() || undefined,
         isReassignment: false,
       });
       setMTitle('');
       setMInstructions('');
       setMStageId('');
+      setMOverrideReason('');
       onNotify(`Mission ${missionCode} affectée à ${worker.professionalId} (${worker.fullName}).`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de l’affectation de la mission.');
@@ -606,16 +700,16 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         </div>
       )}
 
-      {/* DECISION D1: CONSTATS TERRAIN (PM selects/validates technician) */}
+      {/* DECISION D1: CONSTATS TERRAIN (Ranked Matching & Conflict Guard) */}
       {tab === 'constats' && (
         <div className="space-y-4 text-xs">
           <div className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-1">
             <h3 className="font-black text-white flex items-center gap-2">
               <CalendarCheck2 className="w-4 h-4 text-sky-300" />
-              <span>Visites de constat (Décision D1 — Affectation technicien par le PM)</span>
+              <span>Visites de constat (Décision D1 — Matching & Affectation PM)</span>
             </h3>
             <p className="text-slate-400">
-              La Responsable Client propose le créneau (Mar/Jeu/Sam) et le besoin technique. Vous sélectionnez le technicien selon ses compétences et sa disponibilité, puis validez son compte-rendu terrain.
+              Classement automatique par métier, compétences validées, disponibilité, charge active et détection des conflits horaires.
             </p>
           </div>
 
@@ -627,7 +721,25 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
             <div className="space-y-3">
               {constats.map((cst) => {
                 const selectedWid = constatWorkerPick[cst.id] ?? cst.assignedWorkerId ?? '';
-                const assignableWorkers = workers.filter((w) => w.status === 'active' && Boolean(w.userId));
+                const ranked = rankWorkersForOperation({
+                  workers,
+                  criteria: {
+                    operationType: 'constat',
+                    targetDate: cst.proposedDate,
+                    timeSlot: cst.timeSlot,
+                    serviceType: cst.serviceType,
+                    requiredTradeId: cst.requiredTradeId,
+                    requiredTradeName: cst.requiredTradeName,
+                    requiredSkills: cst.requiredSkills,
+                    requireLinkedUid: true,
+                    ignoreConstatId: cst.id,
+                  },
+                  allAssignments: assignments,
+                  allConstats: constats,
+                  allTeams: teams,
+                });
+                const selectedEval = ranked.find((r) => r.workerId === selectedWid);
+
                 return (
                   <div
                     key={cst.id}
@@ -651,6 +763,9 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                           >
                             {cst.status}
                           </StatusBadge>
+                          {typeof cst.matchingScore === 'number' && (
+                            <StatusBadge tone="info">Score {cst.matchingScore} pts</StatusBadge>
+                          )}
                         </div>
                         <div className="font-bold text-white text-sm mt-1">
                           {cst.serviceType} · {cst.siteLocation}
@@ -679,57 +794,96 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     )}
 
                     {cst.status !== 'validated' && cst.status !== 'cancelled' && (
-                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                        <select
-                          value={selectedWid}
-                          onChange={(e) =>
-                            setConstatWorkerPick((prev) => ({ ...prev, [cst.id]: e.target.value }))
-                          }
-                          className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white min-w-[230px]"
-                        >
-                          <option value="">-- Choisir technicien (UID actif requis) --</option>
-                          {assignableWorkers.map((w) => {
-                            const activeCount = assignments.filter(
-                              (a) => a.workerId === w.id && !['validated', 'closed'].includes(a.status)
-                            ).length;
-                            return (
-                              <option key={w.id} value={w.id}>
-                                {w.professionalId} · {w.fullName} ({w.specialty || w.functionTitle} · {activeCount} mission(s))
-                              </option>
-                            );
-                          })}
-                        </select>
-                        <input
-                          placeholder="Motif / note d’affectation..."
-                          value={constatReasonInput[cst.id] || ''}
-                          onChange={(e) =>
-                            setConstatReasonInput((prev) => ({ ...prev, [cst.id]: e.target.value }))
-                          }
-                          className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white flex-1 min-w-[180px]"
-                        />
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const w = workers.find((x) => x.id === selectedWid);
-                            if (!w) {
-                              onNotify('Sélectionnez un technicien actif lié à un compte Firebase.');
-                              return;
+                      <div className="space-y-2 pt-2 border-t border-white/10">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            value={selectedWid}
+                            onChange={(e) =>
+                              setConstatWorkerPick((prev) => ({ ...prev, [cst.id]: e.target.value }))
                             }
-                            try {
-                              await assignConstatTechnician({
-                                constat: cst,
-                                worker: w,
-                                reason: constatReasonInput[cst.id],
-                              });
-                              onNotify(`Technicien ${w.fullName} affecté au constat ${cst.constatCode}.`);
-                            } catch (err) {
-                              onNotify(err instanceof Error ? err.message : 'Erreur d’affectation.');
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white min-w-[260px]"
+                          >
+                            <option value="">-- Choisir technicien (classés par matching) --</option>
+                            {ranked.map((ev) => {
+                              const hardBlocked = !ev.eligible && !ev.canOverrideWithJustification;
+                              return (
+                                <option key={ev.workerId} value={ev.workerId} disabled={hardBlocked}>
+                                  ★ {ev.score}pts · {ev.workerProfessionalId || ev.workerId} · {ev.workerName} ({ev.functionTitle} · {ev.activeMissionCount} m.)
+                                  {!ev.eligible ? ` [BLOQUÉ: ${ev.blockingReasons[0]?.message}]` : ''}
+                                </option>
+                              );
+                            })}
+                          </select>
+                          <input
+                            placeholder="Motif / note d’affectation..."
+                            value={constatReasonInput[cst.id] || ''}
+                            onChange={(e) =>
+                              setConstatReasonInput((prev) => ({ ...prev, [cst.id]: e.target.value }))
                             }
-                          }}
-                          className="px-3.5 py-1.5 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold cursor-pointer"
-                        >
-                          {cst.assignedWorkerId ? 'Réaffecter technicien' : 'Valider & affecter'}
-                        </button>
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white flex-1 min-w-[180px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const w = workers.find((x) => x.id === selectedWid);
+                              if (!w) {
+                                onNotify('Sélectionnez un technicien actif lié à un compte Firebase.');
+                                return;
+                              }
+                              try {
+                                await assignConstatTechnician({
+                                  constat: cst,
+                                  worker: w,
+                                  reason: constatReasonInput[cst.id],
+                                  evaluation: selectedEval,
+                                  conflictOverrideReason: constatOverrideInput[cst.id],
+                                });
+                                onNotify(`Technicien ${w.fullName} affecté au constat ${cst.constatCode}.`);
+                              } catch (err) {
+                                onNotify(err instanceof Error ? err.message : 'Erreur d’affectation.');
+                              }
+                            }}
+                            className="px-3.5 py-1.5 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold cursor-pointer"
+                          >
+                            {cst.assignedWorkerId ? 'Réaffecter technicien' : 'Valider & affecter'}
+                          </button>
+                        </div>
+
+                        {selectedEval && (
+                          <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10 space-y-1 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <StatusBadge tone={selectedEval.eligible ? 'success' : 'warning'}>
+                                <Sparkles className="w-3 h-3" /> Score {selectedEval.score} pts
+                              </StatusBadge>
+                              <span className="text-slate-300">
+                                {selectedEval.justifications.join(' • ') || 'Candidat actif'}
+                              </span>
+                            </div>
+                            {selectedEval.warnings.map((w, i) => (
+                              <div key={i} className="text-amber-300 flex items-center gap-1">
+                                <AlertTriangle className="w-3 h-3" /> {w}
+                              </div>
+                            ))}
+                            {!selectedEval.eligible && (
+                              <div className="space-y-1.5 text-rose-200 pt-1">
+                                <div className="font-semibold flex items-center gap-1">
+                                  <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                                  {selectedEval.blockingReasons.map((b) => b.message).join(' | ')}
+                                </div>
+                                {selectedEval.canOverrideWithJustification && (
+                                  <input
+                                    placeholder="Motif explicite obligatoire (≥ 10 car.) pour dérogation conflit horaire..."
+                                    value={constatOverrideInput[cst.id] || ''}
+                                    onChange={(e) =>
+                                      setConstatOverrideInput((prev) => ({ ...prev, [cst.id]: e.target.value }))
+                                    }
+                                    className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-amber-500/40 text-white"
+                                  />
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -824,7 +978,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     >
                       <Archive className="w-3.5 h-3.5" />
                     </button>
-                    {isAdmin && (
+                    {isBusinessOperator && (
                       <button
                         type="button"
                         onClick={() => {
@@ -882,11 +1036,11 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         </div>
       )}
 
-      {/* MISSIONS & ASSIGNMENTS (by professional ID) */}
+      {/* MISSIONS & ASSIGNMENTS (by professional ID + Ranked Matching + Temp Team Filter) */}
       {tab === 'missions' && (
         <div className="space-y-5 text-xs">
           <form onSubmit={handleAssignMission} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-3">
-            <div className="font-black text-white">Créer une mission & affecter un travailleur (par identifiant ex: ICDD-W-0001)</div>
+            <div className="font-black text-white">Créer une mission & affecter un travailleur (Matching intelligent + ID pro)</div>
             <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2">
               <input required placeholder="Intitulé de la mission *" value={mTitle} onChange={(e) => setMTitle(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
               <select
@@ -916,16 +1070,66 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                   </option>
                 ))}
               </select>
-              <input required list="workers-datalist" placeholder="ID pro ou nom (ICDD-W-...) *" value={mWorkerRef} onChange={(e) => setMWorkerRef(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
+              <input
+                required
+                list="workers-datalist"
+                placeholder="ID pro ou nom (ICDD-W-...) *"
+                value={mWorkerRef}
+                onChange={(e) => setMWorkerRef(e.target.value)}
+                className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+              />
               <datalist id="workers-datalist">
-                {workers.filter((w) => w.status === 'active').map((w) => <option key={w.id} value={w.professionalId || w.id}>{w.fullName} ({w.status})</option>)}
+                {missionRankedEvaluations.map((ev) => (
+                  <option key={ev.workerId} value={ev.workerProfessionalId || ev.workerId}>
+                    ★{ev.score} · {ev.workerName} ({ev.eligible ? 'Éligible' : ev.blockingReasons[0]?.message})
+                  </option>
+                ))}
               </datalist>
               <select value={mTempTeamId} onChange={(e) => setMTempTeamId(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white">
                 <option value="">-- Équipe temp. (optionnel) --</option>
-                {teams.map((t) => <option key={t.id} value={t.id}>{t.teamCode} • {t.name} ({t.type})</option>)}
+                {activeTemporaryTeams.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.teamCode} • {t.name}
+                  </option>
+                ))}
               </select>
               <input type="date" value={mDue} onChange={(e) => setMDue(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
             </div>
+
+            {matchedMissionEval && (
+              <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10 space-y-1 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge tone={matchedMissionEval.eligible ? 'success' : 'warning'}>
+                    <Sparkles className="w-3 h-3" /> Score {matchedMissionEval.score} pts · {matchedMissionEval.workerName}
+                  </StatusBadge>
+                  <span className="text-slate-300">
+                    {matchedMissionEval.justifications.join(' • ') || `${matchedMissionEval.activeMissionCount} mission(s) active(s)`}
+                  </span>
+                </div>
+                {matchedMissionEval.warnings.map((w, i) => (
+                  <div key={i} className="text-amber-300 flex items-center gap-1">
+                    <AlertTriangle className="w-3 h-3" /> {w}
+                  </div>
+                ))}
+                {!matchedMissionEval.eligible && (
+                  <div className="space-y-1.5 text-rose-200 pt-1">
+                    <div className="font-semibold flex items-center gap-1">
+                      <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                      {matchedMissionEval.blockingReasons.map((b) => b.message).join(' | ')}
+                    </div>
+                    {matchedMissionEval.canOverrideWithJustification && (
+                      <input
+                        placeholder="Motif explicite obligatoire (≥ 10 car.) pour forcer malgré conflit..."
+                        value={mOverrideReason}
+                        onChange={(e) => setMOverrideReason(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-amber-500/40 text-white"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex gap-2">
               <input placeholder="Instructions techniques..." value={mInstructions} onChange={(e) => setMInstructions(e.target.value)} className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
               <button type="submit" className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-extrabold cursor-pointer">Affecter mission</button>
@@ -933,47 +1137,61 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
           </form>
 
           <div className="space-y-2">
-            {assignments.map((a) => (
-              <div key={a.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-sky-300 font-black">{a.missionCode}</span>
-                    <span className="font-bold text-white">{a.title}</span>
-                    <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-bold">{MISSION_STATUS_LABELS[a.status]}</span>
+            {assignments.map((a) => {
+              const linkedWorker = workers.find((w) => w.id === a.workerId);
+              return (
+                <div key={a.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono text-sky-300 font-black">{a.missionCode}</span>
+                      <span className="font-bold text-white">{a.title}</span>
+                      <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-bold">{MISSION_STATUS_LABELS[a.status]}</span>
+                      {typeof a.matchingScore === 'number' && (
+                        <StatusBadge tone="info">Score {a.matchingScore} pts</StatusBadge>
+                      )}
+                    </div>
+                    <div className="text-slate-400 text-[11px] mt-0.5">
+                      {a.projectName} • Travailleur : <strong className="text-white">{a.workerName}</strong> ({a.workerProfessionalId})
+                      {a.temporaryTeamName ? ` • Équipe temp. : ${a.temporaryTeamName}` : ''} • Échéance : {a.dueDate}
+                    </div>
                   </div>
-                  <div className="text-slate-400 text-[11px] mt-0.5">
-                    {a.projectName} • Travailleur : <strong className="text-white">{a.workerName}</strong> ({a.workerProfessionalId})
-                    {a.temporaryTeamName ? ` • Équipe temp. : ${a.temporaryTeamName}` : ''} • Échéance : {a.dueDate}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setEditingMission(a)}
+                      className="p-1.5 rounded-lg bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
+                      title="Modifier / Réaffecter la mission"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                    {a.status !== 'validated' && a.status !== 'closed' && (
+                      <button
+                        onClick={() =>
+                          updateAssignmentStatus(a.id, 'validated', linkedWorker).then(() =>
+                            onNotify(`Mission ${a.missionCode} validée (éligible à l’évaluation client AFTER_MISSION).`)
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                      >
+                        Valider mission
+                      </button>
+                    )}
+                    {a.status === 'validated' && (
+                      <button
+                        onClick={() =>
+                          updateAssignmentStatus(a.id, 'closed', linkedWorker).then(() =>
+                            onNotify(`Mission ${a.missionCode} clôturée.`)
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
+                      >
+                        Clôturer
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setEditingMission(a)}
-                    className="p-1.5 rounded-lg bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
-                    title="Modifier / Réaffecter la mission"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                  </button>
-                  {a.status !== 'validated' && a.status !== 'closed' && (
-                    <button
-                      onClick={() => updateAssignmentStatus(a.id, 'validated').then(() => onNotify(`Mission ${a.missionCode} validée (éligible à l’évaluation client AFTER_MISSION).`))}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
-                    >
-                      Valider mission
-                    </button>
-                  )}
-                  {a.status === 'validated' && (
-                    <button
-                      onClick={() => updateAssignmentStatus(a.id, 'closed').then(() => onNotify(`Mission ${a.missionCode} clôturée.`))}
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
-                    >
-                      Clôturer
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1044,7 +1262,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     >
                       <Archive className="w-3.5 h-3.5" />
                     </button>
-                    {isAdmin && (
+                    {isBusinessOperator && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1091,11 +1309,40 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         <div className="space-y-5 text-xs">
           <form onSubmit={handleCreateWorker} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 grid grid-cols-1 sm:grid-cols-4 gap-2">
             <input required placeholder="Nom complet *" value={wName} onChange={(e) => setWName(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
+            <select
+              value={wTradeId}
+              onChange={(e) => {
+                const tid = e.target.value;
+                setWTradeId(tid);
+                const found = activeTrades.find((t) => t.id === tid);
+                if (found) setWTitle(found.name);
+              }}
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+            >
+              <option value="">-- Métier principal (référentiel) --</option>
+              {activeTrades.map((t) => (
+                <option key={t.id} value={t.id}>
+                  [{t.code}] {t.name}
+                </option>
+              ))}
+            </select>
             <input placeholder="Fonction principale" value={wTitle} onChange={(e) => setWTitle(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
             <input placeholder="Spécialité" value={wSpec} onChange={(e) => setWSpec(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
+            <input placeholder="Spécialités secondaires (virgules)" value={wSecondarySpecs} onChange={(e) => setWSecondarySpecs(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
+            <select
+              value={wAvailability}
+              onChange={(e) => setWAvailability(e.target.value as WorkerAvailability)}
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
+            >
+              {Object.entries(WORKER_AVAILABILITY_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
             <input placeholder="Téléphone pro" value={wPhone} onChange={(e) => setWPhone(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
             <input type="email" placeholder="Email pro" value={wEmail} onChange={(e) => setWEmail(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <input placeholder="Compétences (virgules)" value={wSkills} onChange={(e) => setWSkills(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
+            <input placeholder="Compétences (virgules)" value={wSkills} onChange={(e) => setWSkills(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white sm:col-span-2" />
             <select value={wTeamId} onChange={(e) => setWTeamId(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white">
               <option value="">-- Équipe habituelle --</option>
               {teams.filter((t) => t.type !== 'temporary').map((t) => <option key={t.id} value={t.id}>{t.teamCode} • {t.name}</option>)}
@@ -1104,90 +1351,107 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
           </form>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {workers.map((w) => (
-              <div key={w.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-sky-300 font-black">{w.professionalId || w.id}</span>
-                  <div className="flex items-center gap-1">
-                    <span className={`font-bold uppercase text-[10px] mr-1 ${w.status === 'active' ? 'text-emerald-300' : 'text-amber-300'}`}>{w.status}</span>
-                    <button
-                      type="button"
-                      onClick={() => setDetailWorker(w)}
-                      className="p-1 rounded bg-white/5 hover:bg-white/15 text-slate-200 cursor-pointer"
-                      title="Profil, missions & avis"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingWorker(w)}
-                      className="p-1 rounded bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
-                      title="Modifier"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        saveWorkerWithTeamSync(
-                          {
-                            ...w,
-                            status: w.status === 'inactive' ? 'active' : 'inactive',
-                            teamId: w.status === 'inactive' ? w.teamId : '',
-                          },
-                          w.teamId,
-                          teams
-                        )
-                          .then(() =>
-                            onNotify(
-                              w.status === 'inactive'
-                                ? 'Travailleur réactivé.'
-                                : 'Travailleur désactivé / archivé (historique préservé).'
-                            )
-                          )
-                          .catch((err) => onNotify(err instanceof Error ? err.message : 'Erreur statut.'))
-                      }
-                      className="p-1 rounded bg-white/5 hover:bg-amber-500/20 text-slate-300 cursor-pointer"
-                      title={w.status === 'inactive' ? 'Réactiver' : 'Désactiver / Archiver'}
-                    >
-                      <Archive className="w-3.5 h-3.5" />
-                    </button>
-                    {isAdmin && (
+            {workers.map((w) => {
+              const availKey = w.availability || 'available';
+              return (
+                <div key={w.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-sky-300 font-black">{w.professionalId || w.id}</span>
+                    <div className="flex items-center gap-1">
+                      <StatusBadge
+                        tone={availKey === 'available' ? 'success' : availKey === 'busy' ? 'warning' : 'danger'}
+                      >
+                        {WORKER_AVAILABILITY_LABELS[availKey]}
+                      </StatusBadge>
                       <button
                         type="button"
-                        onClick={() => {
-                          const linkedMissions = assignments.filter((a) => a.workerId === w.id).length;
-                          const linkedReviews = reviews.filter((r) => r.workerId === w.id).length;
-                          if (linkedMissions > 0 || linkedReviews > 0) {
-                            onNotify(
-                              `Suppression bloquée : ${linkedMissions} mission(s) et ${linkedReviews} évaluation(s) liées. Utilisez « Désactiver / Archiver » pour préserver l'historique.`
-                            );
-                            return;
-                          }
-                          setConfirmDelete({
-                            title: 'Supprimer définitivement le travailleur',
-                            itemName: `${w.professionalId || w.id} — ${w.fullName}`,
-                            message: 'Aucune mission ni évaluation liée. Cette suppression efface définitivement la fiche dans Firestore.',
-                            action: async () => {
-                              await deleteWorker(w.id);
-                              onNotify('Travailleur supprimé.');
-                            },
-                          });
-                        }}
-                        className="p-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
-                        title="Supprimer (bloqué si dépendances)"
+                        onClick={() => setDetailWorker(w)}
+                        className="p-1 rounded bg-white/5 hover:bg-white/15 text-slate-200 cursor-pointer"
+                        title="Profil, missions & avis"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Eye className="w-3.5 h-3.5" />
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => setEditingWorker(w)}
+                        className="p-1 rounded bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
+                        title="Modifier"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          saveWorkerWithTeamSync(
+                            {
+                              ...w,
+                              status: w.status === 'inactive' ? 'active' : 'inactive',
+                              teamId: w.status === 'inactive' ? w.teamId : '',
+                            },
+                            w.teamId,
+                            teams
+                          )
+                            .then(() =>
+                              onNotify(
+                                w.status === 'inactive'
+                                  ? 'Travailleur réactivé.'
+                                  : 'Travailleur désactivé / archivé (historique préservé).'
+                              )
+                            )
+                            .catch((err) => onNotify(err instanceof Error ? err.message : 'Erreur statut.'))
+                        }
+                        className="p-1 rounded bg-white/5 hover:bg-amber-500/20 text-slate-300 cursor-pointer"
+                        title={w.status === 'inactive' ? 'Réactiver' : 'Désactiver / Archiver'}
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                      </button>
+                      {isBusinessOperator && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const linkedMissions = assignments.filter((a) => a.workerId === w.id).length;
+                            const linkedReviews = reviews.filter((r) => r.workerId === w.id).length;
+                            if (linkedMissions > 0 || linkedReviews > 0) {
+                              onNotify(
+                                `Suppression bloquée : ${linkedMissions} mission(s) et ${linkedReviews} évaluation(s) liées. Utilisez « Désactiver / Archiver » pour préserver l'historique.`
+                              );
+                              return;
+                            }
+                            setConfirmDelete({
+                              title: 'Supprimer définitivement le travailleur',
+                              itemName: `${w.professionalId || w.id} — ${w.fullName}`,
+                              message: 'Aucune mission ni évaluation liée. Cette suppression efface définitivement la fiche dans Firestore.',
+                              action: async () => {
+                                await deleteWorker(w.id);
+                                onNotify('Travailleur supprimé.');
+                              },
+                            });
+                          }}
+                          className="p-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
+                          title="Supprimer (bloqué si dépendances)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="font-black text-white text-sm">{w.fullName}</div>
+                  <div className="text-slate-300">
+                    {w.primaryTradeCode ? `[${w.primaryTradeCode}] ` : ''}
+                    {w.primaryTradeName || w.functionTitle} • {w.specialty}
+                  </div>
+                  <div className="text-slate-400">
+                    Équipe habituelle : <span className="text-white">{w.primaryTeamName || 'Non rattaché'}</span>
+                  </div>
+                  <div className="text-slate-400 flex flex-wrap justify-between gap-2">
+                    <span>Tél : <span className="text-white">{w.phone}</span></span>
+                    <span className="text-emerald-300 font-semibold">
+                      {(w.verifiedSkills || []).length} comp. validée(s)
+                    </span>
                   </div>
                 </div>
-                <div className="font-black text-white text-sm">{w.fullName}</div>
-                <div className="text-slate-300">{w.functionTitle} • {w.specialty}</div>
-                <div className="text-slate-400">Équipe habituelle : <span className="text-white">{w.primaryTeamName || 'Non rattaché'}</span></div>
-                <div className="text-slate-400">Tél : <span className="text-white">{w.phone}</span></div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1204,7 +1468,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
             </div>
           ) : (
             reports.map((rep) => {
-              const isOwn = rep.workerUid === user?.uid && !isAdmin;
+              const isOwn = rep.workerUid === user?.uid && !isPrimaryOwner && !isDG;
               return (
                 <div key={rep.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1288,6 +1552,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         <EditWorkerModal
           worker={editingWorker}
           permanentTeams={teams.filter((t) => t.type !== 'temporary' && t.status !== 'archived')}
+          trades={trades}
           onSave={async (updated) => {
             await saveWorkerWithTeamSync(updated, editingWorker.teamId, teams);
             onNotify(`Fiche ${updated.professionalId || updated.fullName} mise à jour et synchronisée.`);
@@ -1325,13 +1590,27 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
           mission={editingMission}
           workers={workers}
           teams={teams}
+          allAssignments={assignments}
+          allConstats={constats}
           project={projects.find((p) => p.id === editingMission.projectId)}
-          onSave={async ({ updated, nextWorker, nextTempTeam, isReassignment, reason }) => {
+          onSave={async ({
+            updated,
+            nextWorker,
+            nextTempTeam,
+            isReassignment,
+            reason,
+            evaluation,
+            conflictOverrideReason,
+          }) => {
             await saveAssignmentWithSync({
               assignment: updated,
               worker: nextWorker,
               project: projects.find((p) => p.id === updated.projectId),
               tempTeam: nextTempTeam,
+              allAssignments: assignments,
+              allTeams: teams,
+              evaluation,
+              conflictOverrideReason,
               isReassignment,
               reason,
             });

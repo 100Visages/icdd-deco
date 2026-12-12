@@ -304,7 +304,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["client", "worker", "team_lead", "project_manager", "admin"],
+          "enum": ["client", "worker", "team_lead", "customer_manager", "project_manager", "dg", "admin"],
           "description": "Application RBAC role (never sufficient alone for admin authorization)"
         },
         "status": {
@@ -379,28 +379,82 @@
         "grantedBy"
       ]
     },
+    "MusalaTrade": {
+      "title": "MusalaTrade",
+      "description": "Official ICDD Musala Trades Registry governed by OWNER (CRUD) and DG (business validation)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "associatedSkillIds": { "type": "array" },
+        "associatedSkills": { "type": "array" },
+        "requiredQualifications": { "type": "array" },
+        "validationCriteria": { "type": "string", "maxLength": 1000 },
+        "defaultSkillLevel": { "type": "string", "enum": ["junior", "intermediaire", "senior", "expert"] },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "approvalStatus": { "type": "string", "enum": ["draft", "approved", "archived"] },
+        "approvedByDgUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "history": { "type": "array" }
+      },
+      "required": ["code", "name", "category", "status", "approvalStatus", "createdByUid"]
+    },
+    "MusalaSkill": {
+      "title": "MusalaSkill",
+      "description": "Structured skill catalog entries linked to trades",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 100 },
+        "tradeIds": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "inactive"] }
+      },
+      "required": ["code", "name", "status"]
+    },
     "MusalaWorker": {
       "title": "MusalaWorker",
       "description": "Operational internal worker profile for Musala",
       "type": "object",
       "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "professionalId": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
         "fullName": { "type": "string", "maxLength": 100 },
         "photoUrl": { "type": "string", "maxLength": 500 },
         "functionTitle": { "type": "string", "maxLength": 100 },
+        "primaryTradeId": { "type": "string", "maxLength": 128 },
+        "primaryTradeCode": { "type": "string", "maxLength": 32 },
+        "primaryTradeName": { "type": "string", "maxLength": 120 },
+        "secondaryTradeIds": { "type": "array" },
+        "secondarySpecialties": { "type": "array" },
         "specialty": { "type": "string", "maxLength": 100 },
+        "skills": { "type": "array" },
+        "verifiedSkills": { "type": "array" },
+        "skillRecords": { "type": "array" },
+        "availability": { "type": "string", "enum": ["available", "busy", "unavailable", "on_leave"] },
         "phone": { "type": "string", "maxLength": 50 },
         "email": { "type": "string", "format": "email", "maxLength": 150 },
-        "status": { "type": "string", "enum": ["active", "on_leave", "inactive"] }
+        "status": { "type": "string", "enum": ["active", "on_leave", "inactive", "suspended"] }
       },
       "required": ["fullName", "functionTitle", "status"]
     },
     "MusalaTeam": {
       "title": "MusalaTeam",
-      "description": "Operational team for Musala projects",
+      "description": "Operational team for Musala projects (permanent or temporary)",
       "type": "object",
       "properties": {
         "name": { "type": "string", "maxLength": 100 },
-        "department": { "type": "string", "maxLength": 100 }
+        "type": { "type": "string", "enum": ["permanent", "temporary"] },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "leadUid": { "type": "string", "maxLength": 128 },
+        "memberIds": { "type": "array" },
+        "department": { "type": "string", "maxLength": 100 },
+        "projectId": { "type": "string", "maxLength": 128 }
       },
       "required": ["name"]
     },
@@ -629,6 +683,14 @@
     "/visitor_likes/{visitorId}": {
       "schema": "VisitorLike",
       "description": "Anonymous visitor liked realisation IDs persisted without account"
+    },
+    "/musala_trades/{tradeId}": {
+      "schema": "MusalaTrade",
+      "description": "Official Trades Registry governed by OWNER and validated by DG"
+    },
+    "/musala_skills/{skillId}": {
+      "schema": "MusalaSkill",
+      "description": "Structured skills catalog linked to trades"
     },
     "/musala_workers/{workerId}": {
       "schema": "MusalaWorker",

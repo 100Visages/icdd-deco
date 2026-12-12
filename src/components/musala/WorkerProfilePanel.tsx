@@ -24,9 +24,11 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { uploadUserAvatar } from '../../lib/supabase';
 import {
+  DEFAULT_SEED_TRADES,
   MusalaAssignment,
   MusalaPositionRequest,
   MusalaTeam,
+  MusalaTrade,
   MusalaWorker,
   MusalaWorkerReview,
   OFFICIAL_WORKER_POSITIONS,
@@ -38,6 +40,11 @@ import {
 } from '../../utils/clientPortalService';
 import { formatFirestoreDate } from '../../utils/csvExport';
 import { logMusalaActivity } from '../../utils/useMusala';
+import {
+  WORKER_AVAILABILITY_LABELS,
+  WORKER_SKILL_STATUS_LABELS,
+} from '../../utils/musalaHelpers';
+import { getEffectiveSkillStatus } from '../../utils/musalaCoreLogic';
 import {
   validateAvatarFile,
   validatePositionRequestInput,
@@ -58,6 +65,7 @@ interface WorkerProfilePanelProps {
   worker: MusalaWorker | null;
   primaryTeam: MusalaTeam | null;
   allTeams: MusalaTeam[];
+  trades?: MusalaTrade[];
   assignments: MusalaAssignment[];
   reviews: MusalaWorkerReview[];
   positionRequests: MusalaPositionRequest[];
@@ -96,6 +104,7 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
   worker,
   primaryTeam,
   allTeams,
+  trades = [],
   assignments,
   reviews,
   positionRequests,
@@ -188,6 +197,20 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
   const displayFirstName = worker.firstName || derivedNames.first || 'Non renseigné';
   const displayLastName = worker.lastName || derivedNames.last || 'Non renseigné';
   const statusMeta = WORKER_STATUS_LABEL[worker.status] || { label: worker.status, tone: 'neutral' as BadgeTone };
+  const availabilityKey = worker.availability || (worker.status === 'on_leave' ? 'on_leave' : 'available');
+  const availabilityLabel = WORKER_AVAILABILITY_LABELS[availabilityKey] || availabilityKey;
+  const availabilityTone: BadgeTone =
+    availabilityKey === 'available' ? 'success' : availabilityKey === 'busy' ? 'warning' : 'danger';
+  const tempHistory = (worker.teamHistory || []).filter((h) => h.type === 'temporary');
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const positionChoices = Array.from(
+    new Set([
+      ...(trades.length > 0 ? trades : DEFAULT_SEED_TRADES)
+        .filter((t) => t.status === 'active')
+        .map((t) => t.name),
+      ...OFFICIAL_WORKER_POSITIONS,
+    ])
+  );
   const currentAvatar = photoPreviewUrl || worker.photoUrl || userProfile?.photoUrl || user?.photoURL || '';
   const hasRemovablePhoto = Boolean(worker.photoUrl);
 
@@ -541,12 +564,22 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                   </StatusBadge>
                 )}
                 <StatusBadge tone={statusMeta.tone}>{statusMeta.label}</StatusBadge>
+                <StatusBadge tone={availabilityTone}>{availabilityLabel}</StatusBadge>
               </div>
               <p className="text-xs text-slate-300 flex items-center gap-1.5 flex-wrap">
                 <Briefcase className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <span>Poste officiel ICDD :</span>
-                <strong className="text-white">{worker.functionTitle || 'Non attribué'}</strong>
+                <span>Métier / Poste officiel ICDD :</span>
+                <strong className="text-white">
+                  {worker.primaryTradeCode ? `[${worker.primaryTradeCode}] ` : ''}
+                  {worker.primaryTradeName || worker.functionTitle || 'Non attribué'}
+                </strong>
               </p>
+              {worker.unavailableUntil && (
+                <p className="text-[11px] text-amber-300">
+                  Indisponible jusqu’au : <strong>{worker.unavailableUntil}</strong>
+                  {worker.availabilityNote ? ` (${worker.availabilityNote})` : ''}
+                </p>
+              )}
               {worker.declaredSpecialty && (
                 <p className="text-xs text-slate-400">
                   Spécialité déclarée :{' '}
@@ -692,10 +725,20 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
             </div>
             <div>
               <dt className="text-slate-400 text-[11px] flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3 text-emerald-400" /> Poste officiel ICDD
+                <ShieldCheck className="w-3 h-3 text-emerald-400" /> Métier / Poste officiel ICDD
               </dt>
               <dd className="text-white font-bold mt-0.5">
-                {worker.functionTitle || 'Non attribué'}
+                {worker.primaryTradeCode ? `[${worker.primaryTradeCode}] ` : ''}
+                {worker.primaryTradeName || worker.functionTitle || 'Non attribué'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-400 text-[11px]">Disponibilité terrain</dt>
+              <dd className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                <StatusBadge tone={availabilityTone}>{availabilityLabel}</StatusBadge>
+                {worker.unavailableUntil && (
+                  <span className="text-[10px] text-amber-300">jusqu’au {worker.unavailableUntil}</span>
+                )}
               </dd>
             </div>
             <div>
@@ -720,15 +763,29 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                 {worker.hireDate || 'Non renseignée'}
               </dd>
             </div>
-            {temporaryTeams.length > 0 && (
+            {(temporaryTeams.length > 0 || tempHistory.length > 0) && (
               <div className="sm:col-span-2">
-                <dt className="text-slate-400 text-[11px] mb-1">Équipes temporaires actuelles</dt>
-                <dd className="flex flex-wrap gap-1.5">
-                  {temporaryTeams.map((t) => (
-                    <StatusBadge key={t.id} tone="info">
-                      {t.name} ({t.teamCode})
-                    </StatusBadge>
-                  ))}
+                <dt className="text-slate-400 text-[11px] mb-1">Équipes temporaires (actives & historique)</dt>
+                <dd className="space-y-1.5">
+                  {temporaryTeams.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {temporaryTeams.map((t) => (
+                        <StatusBadge key={t.id} tone="info">
+                          {t.name} ({t.teamCode}) · Active
+                        </StatusBadge>
+                      ))}
+                    </div>
+                  )}
+                  {tempHistory.length > 0 && (
+                    <div className="space-y-1">
+                      {tempHistory.slice(0, 4).map((h, idx) => (
+                        <div key={`${h.teamId}-${idx}`} className="text-[11px] text-slate-300">
+                          <span className="font-mono text-sky-300">{h.teamCode}</span> {h.teamName}
+                          {h.missionCode ? ` · ${h.missionCode}` : ''} ({h.startDate} → {h.endDate || 'En cours'})
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </dd>
               </div>
             )}
@@ -755,35 +812,77 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
 
         <SectionCard
           title="Compétences"
-          subtitle="Compétences déclarées et qualifications vérifiées par ICDD"
+          subtitle="Statuts structurés (déclarée, documentée, vérifiée, validée, refusée, expirée)"
         >
           <div className="space-y-3">
-            <div>
-              <div className="text-[11px] font-semibold text-slate-400 mb-1.5">
-                Compétences déclarées ({worker.skills?.length || 0})
+            {(worker.skillRecords || []).length > 0 ? (
+              <div className="space-y-2">
+                {worker.skillRecords!.map((rec) => {
+                  const eff = getEffectiveSkillStatus(rec, todayIso);
+                  const tone: BadgeTone =
+                    eff === 'validated'
+                      ? 'success'
+                      : eff === 'verified'
+                        ? 'info'
+                        : eff === 'documented'
+                          ? 'accent'
+                          : eff === 'rejected' || eff === 'expired'
+                            ? 'danger'
+                            : 'neutral';
+                  return (
+                    <div
+                      key={rec.skillId || rec.skillName}
+                      className="p-2.5 rounded-xl bg-slate-950/75 border border-white/10 space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-white">{rec.skillName}</span>
+                        <StatusBadge tone={tone}>
+                          {WORKER_SKILL_STATUS_LABELS[eff] || eff}
+                        </StatusBadge>
+                      </div>
+                      {rec.expiresAt && (
+                        <div className="text-[10px] text-slate-400">Expiration : {rec.expiresAt}</div>
+                      )}
+                      {rec.rejectionReason && eff === 'rejected' && (
+                        <div className="text-[10px] text-rose-300">Motif du refus : {rec.rejectionReason}</div>
+                      )}
+                      {rec.validatedByName && (
+                        <div className="text-[10px] text-slate-500">
+                          Dernière action : {rec.validatedByName}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-              {worker.skills && worker.skills.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {worker.skills.map((s) => (
-                    <StatusBadge key={s} tone="neutral">
-                      {s}
-                    </StatusBadge>
-                  ))}
+            ) : (
+              <div>
+                <div className="text-[11px] font-semibold text-slate-400 mb-1.5">
+                  Compétences déclarées ({worker.skills?.length || 0})
                 </div>
-              ) : (
-                <p className="text-xs text-slate-500">Aucune compétence déclarée.</p>
-              )}
-            </div>
+                {worker.skills && worker.skills.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {worker.skills.map((s) => (
+                      <StatusBadge key={s} tone="neutral">
+                        {s}
+                      </StatusBadge>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">Aucune compétence déclarée.</p>
+                )}
+              </div>
+            )}
 
             {worker.verifiedSkills && worker.verifiedSkills.length > 0 && (
               <div className="pt-2 border-t border-white/10">
                 <div className="text-[11px] font-semibold text-emerald-300 mb-1.5 flex items-center gap-1">
-                  <Award className="w-3.5 h-3.5" /> Compétences vérifiées ICDD (lecture seule)
+                  <Award className="w-3.5 h-3.5" /> Compétences validées ICDD (lecture seule)
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {worker.verifiedSkills.map((s) => (
                     <StatusBadge key={s} tone="success">
-                      {s}
+                      ✓ {s}
                     </StatusBadge>
                   ))}
                 </div>
@@ -1045,8 +1144,8 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                 required
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
               >
-                <option value="">— Choisir un poste —</option>
-                {OFFICIAL_WORKER_POSITIONS.map((pos) => (
+                <option value="">— Choisir un métier / poste —</option>
+                {positionChoices.map((pos) => (
                   <option key={pos} value={pos}>
                     {pos}
                   </option>

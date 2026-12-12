@@ -112,6 +112,8 @@ export const ALL_MUSALA_PERMISSIONS: { key: MusalaPermission; label: string; gro
   { key: 'workers.read', label: 'Consulter les travailleurs', group: 'Personnel' },
   { key: 'workers.create', label: 'Enregistrer un travailleur', group: 'Personnel' },
   { key: 'workers.update', label: 'Modifier profil & compétences', group: 'Personnel' },
+  { key: 'trades.manage', label: 'Gérer le référentiel des métiers', group: 'Référentiel' },
+  { key: 'skills.validate', label: 'Valider / rejeter les compétences', group: 'Référentiel' },
   { key: 'teams.manage', label: 'Gérer les équipes (BOTH)', group: 'Personnel' },
   { key: 'assignments.create', label: 'Créer des missions & affectations', group: 'Missions' },
   { key: 'assignments.update', label: 'Modifier missions & affectations', group: 'Missions' },
@@ -130,7 +132,18 @@ export const ALL_MUSALA_PERMISSIONS: { key: MusalaPermission; label: string; gro
 ];
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, MusalaPermission[]> = {
-  admin: ALL_MUSALA_PERMISSIONS.map((p) => p.key),
+  // Technical secondary admin handles user linking & logs ONLY (M9-D2: no automatic trade/skill/team/mission/financial powers)
+  admin: [
+    'users.manage',
+    'roles.manage',
+    'permissions.manage',
+    'activity_logs.read',
+    'workers.read',
+    'orders.read',
+    'projects.read',
+    'reports.read',
+    'reviews.read',
+  ],
   dg: ALL_MUSALA_PERMISSIONS.map((p) => p.key),
   project_manager: [
     'orders.read',
@@ -139,7 +152,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, MusalaPermission[]> = {
     'projects.update',
     'projects.validate',
     'workers.read',
+    'workers.create',
     'workers.update',
+    'skills.validate',
     'teams.manage',
     'assignments.create',
     'assignments.update',
@@ -187,6 +202,34 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   team_lead: 'Chef d’équipe (Team Lead)',
   worker: 'Travailleur (Worker)',
   client: 'Client',
+};
+
+export const WORKER_AVAILABILITY_LABELS: Record<
+  'available' | 'busy' | 'unavailable' | 'on_leave',
+  string
+> = {
+  available: 'Disponible',
+  busy: 'Occupé (chantier)',
+  unavailable: 'Indisponible',
+  on_leave: 'En congé',
+};
+
+export const WORKER_SKILL_STATUS_LABELS: Record<
+  'declared' | 'documented' | 'verified' | 'validated' | 'rejected' | 'expired',
+  string
+> = {
+  declared: 'Déclarée',
+  documented: 'Documentée',
+  verified: 'Vérifiée',
+  validated: 'Validée',
+  rejected: 'Refusée',
+  expired: 'Expirée',
+};
+
+export const TRADE_APPROVAL_LABELS: Record<'draft' | 'approved' | 'archived', string> = {
+  draft: 'Brouillon (attente DG)',
+  approved: 'Validé Direction (DG)',
+  archived: 'Archivé',
 };
 
 export const ORDER_STATUS_LABELS: Record<MusalaOrderStatus, string> = {

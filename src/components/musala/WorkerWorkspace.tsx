@@ -21,7 +21,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { uploadFileToSupabase } from '../../lib/supabase';
-import { MissionStatus, TaskStatus } from '../../types/musala';
+import {
+  DEFAULT_SEED_TRADES,
+  MissionStatus,
+  SkillLevel,
+  TaskStatus,
+} from '../../types/musala';
 import {
   useMusalaAssignments,
   useMusalaConstats,
@@ -31,6 +36,7 @@ import {
   useMusalaReviews,
   useMusalaTasks,
   useMusalaTeams,
+  useMusalaTrades,
   useMusalaWorkers,
 } from '../../utils/useMusala';
 import { WorkerProfilePanel } from './WorkerProfilePanel';
@@ -38,7 +44,10 @@ import {
   MISSION_STATUS_LABELS,
   REPORT_STATUS_LABELS,
   TASK_STATUS_LABELS,
+  WORKER_AVAILABILITY_LABELS,
+  WORKER_SKILL_STATUS_LABELS,
 } from '../../utils/musalaHelpers';
+import { getEffectiveSkillStatus } from '../../utils/musalaCoreLogic';
 import {
   BadgeTone,
   EmptyState,
@@ -93,9 +102,10 @@ const MISSION_TONE: Record<MissionStatus, BadgeTone> = {
 const REPORTS_PAGE_SIZE = 6;
 
 export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) => {
-  const { user, userProfile, isAdmin } = useAuth();
-  const { workers, updateMyWorkerProfile } = useMusalaWorkers(true);
+  const { user, userProfile, isPrimaryOwner, isDG } = useAuth();
+  const { workers, updateMyWorkerProfile, declareWorkerSkill } = useMusalaWorkers(true);
   const { teams } = useMusalaTeams(true);
+  const { trades } = useMusalaTrades(true);
   const { assignments, updateAssignmentStatus } = useMusalaAssignments(true);
   const { tasks, updateTaskStatus } = useMusalaTasks(true);
   const { reports, saveReport } = useMusalaReports(true);
@@ -129,9 +139,17 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
   const [submitting, setSubmitting] = useState(false);
   const [headerAvatarError, setHeaderAvatarError] = useState(false);
 
-  // Strictly bind to Firebase Auth UID (fallback to first worker ONLY in admin supervision mode)
+  // Skill self-declaration / documentary evidence form (cannot self-validate)
+  const [skillName, setSkillName] = useState('');
+  const [skillLevel, setSkillLevel] = useState<SkillLevel>('intermediaire');
+  const [skillEvidenceNote, setSkillEvidenceNote] = useState('');
+  const [skillEvidenceUrl, setSkillEvidenceUrl] = useState('');
+  const [declaringSkill, setDeclaringSkill] = useState(false);
+
+  // Strictly bind to Firebase Auth UID (supervision fallback ONLY for Owner / DG, never secondary technical admin per M9-D2)
+  const isSupervisionReader = isPrimaryOwner || isDG || userProfile?.role === 'dg';
   const myProfile =
-    workers.find((w) => w.userId === user?.uid) || (isAdmin ? workers[0] || null : null);
+    workers.find((w) => w.userId === user?.uid) || (isSupervisionReader ? workers[0] || null : null);
   const pendingPositionReqCount = positionRequests.filter(
     (r) => r.workerUid === user?.uid && r.status === 'pending'
   ).length;
@@ -139,7 +157,7 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
     teams.find((t) => t.id === myProfile?.teamId) ||
     teams.find((t) => t.type === 'permanent' && Boolean(myProfile?.id) && (t.memberIds || []).includes(myProfile!.id)) ||
     null;
-  const myConstats = constats.filter((c) => (isAdmin ? true : c.assignedWorkerUid === user?.uid));
+  const myConstats = constats.filter((c) => (isSupervisionReader ? true : c.assignedWorkerUid === user?.uid));
   const pendingConstatsCount = myConstats.filter(
     (c) => c.status === 'assigned' || c.status === 'rescheduled'
   ).length;
@@ -271,14 +289,19 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
               {myProfile?.professionalId && (
                 <StatusBadge tone="accent" mono>{myProfile.professionalId}</StatusBadge>
               )}
-              {myProfile?.availability && (
-                <StatusBadge tone={myProfile.availability === 'available' ? 'success' : 'warning'}>
-                  {myProfile.availability === 'available' ? 'Disponible' : myProfile.availability}
-                </StatusBadge>
-              )}
+              {(myProfile?.availability || myProfile?.status === 'on_leave') && (() => {
+                const avail = myProfile.availability || (myProfile.status === 'on_leave' ? 'on_leave' : 'available');
+                const tone: BadgeTone = avail === 'available' ? 'success' : avail === 'busy' ? 'warning' : 'danger';
+                return (
+                  <StatusBadge tone={tone}>
+                    {WORKER_AVAILABILITY_LABELS[avail] || avail}
+                  </StatusBadge>
+                );
+              })()}
             </div>
             <p className="text-slate-400 truncate mt-0.5">
-              {myProfile?.functionTitle || 'Personnel ICDD'} · Équipe habituelle :{' '}
+              {myProfile?.primaryTradeCode ? `[${myProfile.primaryTradeCode}] ` : ''}
+              {myProfile?.primaryTradeName || myProfile?.functionTitle || 'Personnel ICDD'} · Équipe habituelle :{' '}
               <strong className="text-slate-100">
                 {primaryTeam?.name || myProfile?.primaryTeamName || 'Non rattachée'}
               </strong>
@@ -525,34 +548,65 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
           </SectionCard>
 
           <SectionCard
-            title="Équipes temporaires actives"
+            title="Équipes temporaires & historique chantier"
             subtitle="Affectations ponctuelles par chantier (modèle BOTH)"
           >
-            {currentMissions.filter((m) => m.temporaryTeamName).length === 0 ? (
-              <EmptyState
-                icon={<Users className="w-5 h-5" />}
-                title="Aucune équipe temporaire en cours"
-              />
-            ) : (
-              <div className="space-y-2.5">
-                {currentMissions
-                  .filter((m) => m.temporaryTeamName)
-                  .map((m) => (
-                    <div
-                      key={m.id}
-                      className="p-3.5 rounded-xl bg-amber-950/20 border border-amber-400/30 flex items-center justify-between gap-3"
-                    >
-                      <div>
-                        <div className="font-bold text-amber-200">{m.temporaryTeamName}</div>
-                        <div className="text-slate-300 text-[11px]">
-                          Mission {m.missionCode} · {m.projectName}
+            {(() => {
+              const activeTempMissions = currentMissions.filter((m) => m.temporaryTeamName);
+              const tempHistory = (myProfile?.teamHistory || []).filter((h) => h.type === 'temporary');
+              if (activeTempMissions.length === 0 && tempHistory.length === 0) {
+                return (
+                  <EmptyState
+                    icon={<Users className="w-5 h-5" />}
+                    title="Aucune équipe temporaire enregistrée"
+                  />
+                );
+              }
+              return (
+                <div className="space-y-3">
+                  {activeTempMissions.length > 0 && (
+                    <div className="space-y-2">
+                      {activeTempMissions.map((m) => (
+                        <div
+                          key={m.id}
+                          className="p-3.5 rounded-xl bg-amber-950/20 border border-amber-400/30 flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <div className="font-bold text-amber-200">{m.temporaryTeamName}</div>
+                            <div className="text-slate-300 text-[11px]">
+                              Mission {m.missionCode} · {m.projectName}
+                            </div>
+                          </div>
+                          <StatusBadge tone="warning">Lead : {m.teamLeadName || '—'}</StatusBadge>
                         </div>
-                      </div>
-                      <StatusBadge tone="warning">Lead : {m.teamLeadName || '—'}</StatusBadge>
+                      ))}
                     </div>
-                  ))}
-              </div>
-            )}
+                  )}
+                  {tempHistory.length > 0 && (
+                    <div className="space-y-1.5 pt-2 border-t border-white/10">
+                      <div className="text-[11px] font-semibold text-slate-400">
+                        Historique des affectations temporaires
+                      </div>
+                      {tempHistory.map((h, idx) => (
+                        <div
+                          key={`${h.teamId}-${idx}`}
+                          className="p-2.5 rounded-xl bg-slate-950/70 border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                        >
+                          <span className="text-slate-200">
+                            <span className="font-mono text-sky-300 mr-1">{h.teamCode}</span>
+                            {h.teamName}
+                            {h.missionCode ? ` · ${h.missionCode}` : ''}
+                          </span>
+                          <span className="font-mono text-slate-400">
+                            {h.startDate} → {h.endDate || 'En cours'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </SectionCard>
         </div>
       )}
@@ -755,37 +809,166 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
       )}
 
       {/* E. MES COMPÉTENCES */}
-      {section === 'skills' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <SectionCard title="Compétences déclarées">
-            {(myProfile?.skills || []).length === 0 ? (
-              <p className="text-slate-400">Aucune compétence renseignée.</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {myProfile!.skills.map((sk) => (
-                  <StatusBadge key={sk} tone="neutral" className="px-2.5 py-1 text-xs">
-                    {sk}
-                  </StatusBadge>
-                ))}
-              </div>
+      {section === 'skills' && (() => {
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const catalogSkills = Array.from(
+          new Set(
+            (trades.length > 0 ? trades : DEFAULT_SEED_TRADES).flatMap((t) => t.associatedSkills || [])
+          )
+        );
+        const records = myProfile?.skillRecords || [];
+        return (
+          <div className="space-y-4">
+            {myProfile && myProfile.userId === user?.uid && (
+              <SectionCard
+                title="Déclarer ou documenter une compétence"
+                subtitle="Votre déclaration reste en statut Déclarée / Documentée jusqu’à validation par un PM, le DG ou le Propriétaire (auto-validation impossible)."
+              >
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!myProfile || !skillName.trim()) return;
+                    setDeclaringSkill(true);
+                    try {
+                      await declareWorkerSkill({
+                        worker: myProfile,
+                        skillName: skillName.trim(),
+                        tradeId: myProfile.primaryTradeId,
+                        level: skillLevel,
+                        evidenceNote: skillEvidenceNote.trim() || undefined,
+                        evidenceUrl: skillEvidenceUrl.trim() || undefined,
+                      });
+                      setSkillName('');
+                      setSkillEvidenceNote('');
+                      setSkillEvidenceUrl('');
+                      onNotify('Compétence déclarée/documentée et soumise pour validation.');
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : 'Erreur lors de la déclaration.');
+                    } finally {
+                      setDeclaringSkill(false);
+                    }
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5"
+                >
+                  <input
+                    required
+                    list="worker-catalog-skills"
+                    placeholder="Intitulé de la compétence *"
+                    value={skillName}
+                    onChange={(e) => setSkillName(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  />
+                  <datalist id="worker-catalog-skills">
+                    {catalogSkills.map((sk) => (
+                      <option key={sk} value={sk} />
+                    ))}
+                  </datalist>
+                  <select
+                    aria-label="Niveau estimé"
+                    value={skillLevel}
+                    onChange={(e) => setSkillLevel(e.target.value as SkillLevel)}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  >
+                    <option value="junior">Junior</option>
+                    <option value="intermediaire">Intermédiaire</option>
+                    <option value="senior">Senior</option>
+                    <option value="expert">Expert</option>
+                  </select>
+                  <input
+                    placeholder="Référence / justificatif (certificat, chantier...)"
+                    value={skillEvidenceNote}
+                    onChange={(e) => setSkillEvidenceNote(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  />
+                  <input
+                    type="url"
+                    placeholder="Lien preuve / attestation (URL optionnelle)"
+                    value={skillEvidenceUrl}
+                    onChange={(e) => setSkillEvidenceUrl(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={declaringSkill}
+                    className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {declaringSkill ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Award className="w-3.5 h-3.5" />}
+                    Soumettre
+                  </button>
+                </form>
+              </SectionCard>
             )}
-          </SectionCard>
 
-          <SectionCard title="Compétences vérifiées par ICDD">
-            {(myProfile?.verifiedSkills || []).length === 0 ? (
-              <p className="text-slate-400">En attente de vérification par un responsable.</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {myProfile!.verifiedSkills!.map((sk) => (
-                  <StatusBadge key={sk} tone="success" className="px-2.5 py-1 text-xs">
-                    ✓ {sk}
-                  </StatusBadge>
-                ))}
-              </div>
-            )}
-          </SectionCard>
-        </div>
-      )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <SectionCard title={`Cycle de vie des compétences (${records.length || myProfile?.skills?.length || 0})`}>
+                {records.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {records.map((rec) => {
+                      const eff = getEffectiveSkillStatus(rec, todayIso);
+                      const tone: BadgeTone =
+                        eff === 'validated'
+                          ? 'success'
+                          : eff === 'verified'
+                            ? 'info'
+                            : eff === 'documented'
+                              ? 'accent'
+                              : eff === 'rejected' || eff === 'expired'
+                                ? 'danger'
+                                : 'neutral';
+                      return (
+                        <div
+                          key={rec.skillId || rec.skillName}
+                          className="p-3 rounded-xl bg-slate-950/75 border border-white/10 space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-white">{rec.skillName}</span>
+                            <StatusBadge tone={tone}>
+                              {WORKER_SKILL_STATUS_LABELS[eff] || eff}
+                            </StatusBadge>
+                          </div>
+                          {rec.evidenceNote && (
+                            <p className="text-[11px] text-slate-300">Preuve : {rec.evidenceNote}</p>
+                          )}
+                          {rec.expiresAt && (
+                            <p className="text-[11px] text-amber-300">Expiration : {rec.expiresAt}</p>
+                          )}
+                          {rec.rejectionReason && eff === 'rejected' && (
+                            <p className="text-[11px] text-rose-300">Motif du refus : {rec.rejectionReason}</p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (myProfile?.skills || []).length === 0 ? (
+                  <p className="text-slate-400">Aucune compétence renseignée.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {myProfile!.skills.map((sk) => (
+                      <StatusBadge key={sk} tone="neutral" className="px-2.5 py-1 text-xs">
+                        {sk}
+                      </StatusBadge>
+                    ))}
+                  </div>
+                )}
+              </SectionCard>
+
+              <SectionCard title="Compétences validées par ICDD (lecture seule)">
+                {(myProfile?.verifiedSkills || []).length === 0 ? (
+                  <p className="text-slate-400">En attente de validation par le PM, le DG ou le Propriétaire.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {myProfile!.verifiedSkills!.map((sk) => (
+                      <StatusBadge key={sk} tone="success" className="px-2.5 py-1 text-xs">
+                        ✓ {sk}
+                      </StatusBadge>
+                    ))}
+                  </div>
+                )}
+              </SectionCard>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* F. MES RAPPORTS */}
       {section === 'reports' && (
@@ -1063,7 +1246,9 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
                         ({h.type === 'permanent' ? 'habituelle' : 'temporaire'})
                       </span>
                     </span>
-                    <span className="text-slate-400 font-mono text-[11px] shrink-0">{h.startDate}</span>
+                    <span className="text-slate-400 font-mono text-[11px] shrink-0">
+                      {h.startDate} → {h.endDate || 'En cours'}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -1078,6 +1263,7 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
           worker={myProfile}
           primaryTeam={primaryTeam}
           allTeams={teams}
+          trades={trades}
           assignments={assignments}
           reviews={reviews}
           positionRequests={positionRequests}

@@ -1324,4 +1324,320 @@ describe('ICDD + Musala Firestore Security Rules (32 Scenarios)', () => {
       })
     );
   });
+
+  it('33. Master 9 (M9-01/D1): musala_trades CRUD is OWNER-only, DG can approve/archive ONLY, staff can read, non-owners blocked', async () => {
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+    const dgUserDb = testEnv.authenticatedContext(DG_USER_UID).firestore();
+    const secAdminDb = testEnv.authenticatedContext(SECONDARY_ADMIN_UID).firestore();
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    const clientDb = testEnv.authenticatedContext(PUBLIC_CLIENT_UID).firestore();
+
+    const tradePayload = {
+      id: 'trade_test',
+      code: 'TEST-MET',
+      name: 'Métier Test',
+      category: 'Technique',
+      description: 'Test référentiel',
+      associatedSkills: ['Skill 1'],
+      status: 'active',
+      approvalStatus: 'draft',
+      createdByUid: OWNER_UID,
+      createdByName: 'Propriétaire',
+      updatedByUid: OWNER_UID,
+      updatedByName: 'Propriétaire',
+      history: [{ date: '2026-12-10', authorUid: OWNER_UID, authorName: 'Owner', authorRole: 'owner', action: 'created' }],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    // Non-owners (DG, Technical Admin, PM) CANNOT create trades
+    await assertFails(setDoc(doc(dgUserDb, 'musala_trades', 'trade_dg_bad'), { ...tradePayload, id: 'trade_dg_bad', createdByUid: DG_USER_UID }));
+    await assertFails(setDoc(doc(secAdminDb, 'musala_trades', 'trade_adm_bad'), { ...tradePayload, id: 'trade_adm_bad', createdByUid: SECONDARY_ADMIN_UID }));
+    await assertFails(setDoc(doc(pmDb, 'musala_trades', 'trade_pm_bad'), { ...tradePayload, id: 'trade_pm_bad', createdByUid: PM_UID }));
+
+    // OWNER creates trade successfully
+    await assertSucceeds(setDoc(doc(ownerDb, 'musala_trades', 'trade_test'), tradePayload));
+
+    // Active staff can read; client cannot read
+    await assertSucceeds(getDoc(doc(workerADb, 'musala_trades', 'trade_test')));
+    await assertFails(getDoc(doc(clientDb, 'musala_trades', 'trade_test')));
+
+    // DG CANNOT alter trade name/code, but CAN approve approvalStatus -> 'approved'
+    await assertFails(
+      updateDoc(doc(dgUserDb, 'musala_trades', 'trade_test'), {
+        name: 'Renommé par DG',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(dgUserDb, 'musala_trades', 'trade_test'), {
+        approvalStatus: 'approved',
+        approvedByDgUid: DG_USER_UID,
+        approvedByDgName: 'DG User',
+        approvedAt: '2026-12-10T12:00:00Z',
+        history: [
+          { date: '2026-12-10', authorUid: OWNER_UID, authorName: 'Owner', authorRole: 'owner', action: 'created' },
+          { date: '2026-12-10', authorUid: DG_USER_UID, authorName: 'DG User', authorRole: 'dg', action: 'approved' },
+        ],
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Physical deletion is strictly denied even for OWNER (safe deactivation only)
+    await assertFails(deleteDoc(doc(ownerDb, 'musala_trades', 'trade_test')));
+  });
+
+  it('34. Master 9 (M9-03): Worker CANNOT forge verifiedSkills, primaryTradeId, or availability on musala_workers; PM/DG CAN validate', async () => {
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+
+    // Worker can declare structured skillRecords + skills
+    await assertSucceeds(
+      updateDoc(doc(workerADb, 'musala_workers', WORKER_A_ID), {
+        skills: ['Peinture', 'Enduit décoratif'],
+        skillRecords: [
+          {
+            skillId: 'sk_enduit',
+            skillName: 'Enduit décoratif',
+            status: 'documented',
+            evidenceNote: 'Attestation chantier',
+            declaredAt: '2026-12-10',
+          },
+        ],
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Worker CANNOT self-validate into verifiedSkills, alter primaryTradeId, or edit availability
+    await assertFails(
+      updateDoc(doc(workerADb, 'musala_workers', WORKER_A_ID), {
+        verifiedSkills: ['Enduit décoratif'],
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(workerADb, 'musala_workers', WORKER_A_ID), {
+        primaryTradeId: 'trade_electricite',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(workerADb, 'musala_workers', WORKER_A_ID), {
+        availability: 'available',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // PM CAN validate skillRecords + verifiedSkills + availability
+    await assertSucceeds(
+      updateDoc(doc(pmDb, 'musala_workers', WORKER_A_ID), {
+        verifiedSkills: ['Enduit décoratif'],
+        availability: 'busy',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('35. Master 9 (M9-D2): Secondary Technical Admin can ONLY link userId on musala_workers and CANNOT mutate HR/skills/teams/constats/missions/position_requests', async () => {
+    const secAdminDb = testEnv.authenticatedContext(SECONDARY_ADMIN_UID).firestore();
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    const dgUserDb = testEnv.authenticatedContext(DG_USER_UID).firestore();
+
+    // Seed pending position request & constat
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      const now = Timestamp.now();
+      await setDoc(doc(db, 'musala_position_requests', 'preq_m9_d2'), {
+        id: 'preq_m9_d2',
+        workerId: WORKER_A_ID,
+        workerUid: WORKER_A_UID,
+        workerName: 'Worker A',
+        workerProfessionalId: 'ICDD-W-0001',
+        currentFunctionTitle: 'Peintre',
+        requestedFunctionTitle: 'Chef d’équipe',
+        reason: 'Vérification séparation admin technique vs DG.',
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'musala_constats', 'cst_m9_d2'), {
+        id: 'cst_m9_d2',
+        constatCode: 'ICDD-V-2026-099',
+        orderId: 'ord_1',
+        orderCode: 'ICDD-C-2026-001',
+        siteLocation: 'Gombe',
+        serviceType: 'Peinture',
+        technicalBrief: 'Mesures salon',
+        proposedDate: '2026-12-12',
+        dayLabel: 'Samedi',
+        timeSlot: '09:00',
+        proposedByUid: CM_UID,
+        proposedByName: 'CM 1',
+        status: 'proposed',
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    // Technical admin CAN link/unlink userId on musala_workers
+    await assertSucceeds(
+      updateDoc(doc(secAdminDb, 'musala_workers', WORKER_B_ID), {
+        userId: WORKER_B_UID,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Technical admin CANNOT alter official functionTitle, verifiedSkills, salary, or create workers
+    await assertFails(
+      updateDoc(doc(secAdminDb, 'musala_workers', WORKER_A_ID), {
+        functionTitle: 'Directeur Technique',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(secAdminDb, 'musala_workers', WORKER_A_ID), {
+        verifiedSkills: ['Falsifiée'],
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Technical admin CANNOT manage musala_teams, musala_assignments, or musala_constats
+    await assertFails(
+      updateDoc(doc(secAdminDb, 'musala_teams', 'team_a'), {
+        id: 'team_a',
+        teamCode: 'ICDD-T-001',
+        name: 'Hijack Team',
+        type: 'permanent',
+        status: 'active',
+        leadUid: LEAD_A_UID,
+        leadName: 'Lead A',
+        memberIds: [WORKER_A_ID],
+      })
+    );
+    await assertFails(
+      setDoc(doc(secAdminDb, 'musala_assignments', 'asg_adm_bad'), {
+        orderId: 'ord_1',
+        projectId: 'proj_1',
+        workerId: WORKER_A_ID,
+        userId: WORKER_A_UID,
+        status: 'assigned',
+      })
+    );
+    await assertFails(
+      updateDoc(doc(secAdminDb, 'musala_constats', 'cst_m9_d2'), {
+        assignedWorkerId: WORKER_A_ID,
+        assignedWorkerUid: WORKER_A_UID,
+        status: 'assigned',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Technical admin CANNOT review position requests; DG CAN approve another worker's position request
+    await assertFails(
+      updateDoc(doc(secAdminDb, 'musala_position_requests', 'preq_m9_d2'), {
+        status: 'approved',
+        reviewedByUid: SECONDARY_ADMIN_UID,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(dgUserDb, 'musala_position_requests', 'preq_m9_d2'), {
+        status: 'approved',
+        reviewedByUid: DG_USER_UID,
+        reviewedByName: 'Directeur Général',
+        reviewNote: 'Approuvé par le DG.',
+        reviewedAt: '2026-12-10T12:00:00Z',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    // Sanity: Worker A cannot tamper with request either
+    await assertFails(deleteDoc(doc(workerADb, 'musala_position_requests', 'preq_m9_d2')));
+  });
+
+  it('36. Master 9 (M9-08/M9-10): musala_teams rejects suspended/missing leadUid & musala_assignments rejects inactive worker', async () => {
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'musala_workers', 'w_inactive_m9'), {
+        id: 'w_inactive_m9',
+        userId: 'uid_inactive_m9',
+        professionalId: 'ICDD-W-0099',
+        fullName: 'Travailleur Suspendu',
+        functionTitle: 'Peintre',
+        status: 'suspended',
+      });
+    });
+
+    // Team with non-existent or suspended leadUid is rejected
+    await assertFails(
+      setDoc(doc(pmDb, 'musala_teams', 'team_bad_lead'), {
+        id: 'team_bad_lead',
+        teamCode: 'ICDD-T-098',
+        name: 'Équipe Sans Lead',
+        type: 'permanent',
+        status: 'active',
+        leadUid: SUSPENDED_STAFF_UID,
+        leadName: 'Suspendu',
+        memberIds: [],
+      })
+    );
+
+    // Team with active leadUid succeeds
+    await assertSucceeds(
+      setDoc(doc(pmDb, 'musala_teams', 'team_good_lead'), {
+        id: 'team_good_lead',
+        teamCode: 'ICDD-T-099',
+        name: 'Équipe Valide M9',
+        type: 'temporary',
+        status: 'active',
+        leadUid: LEAD_A_UID,
+        leadName: 'Lead A',
+        memberIds: [WORKER_A_ID],
+      })
+    );
+
+    // Mission assignment to suspended worker is rejected server-side by Rules
+    await assertFails(
+      setDoc(doc(pmDb, 'musala_assignments', 'asg_inactive_bad'), {
+        orderId: 'ord_1',
+        projectId: 'proj_1',
+        workerId: 'w_inactive_m9',
+        userId: 'uid_inactive_m9',
+        status: 'assigned',
+      })
+    );
+  });
+
+  it('37. Master 9 (M9-02/M9-03): musala_skills catalog writable by OWNER/DG/PM only, readable by active staff', async () => {
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+    const secAdminDb = testEnv.authenticatedContext(SECONDARY_ADMIN_UID).firestore();
+    const workerADb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+
+    await assertFails(
+      setDoc(doc(secAdminDb, 'musala_skills', 'sk_admin_bad'), {
+        id: 'sk_admin_bad',
+        code: 'SK-01',
+        name: 'Habilitation',
+        category: 'Électricité',
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(pmDb, 'musala_skills', 'sk_pm_ok'), {
+        id: 'sk_pm_ok',
+        code: 'SK-01',
+        name: 'Habilitation B2V',
+        category: 'Électricité',
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(getDoc(doc(workerADb, 'musala_skills', 'sk_pm_ok')));
+    await assertFails(deleteDoc(doc(pmDb, 'musala_skills', 'sk_pm_ok')));
+  });
 });

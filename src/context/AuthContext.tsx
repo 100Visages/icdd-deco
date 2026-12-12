@@ -380,20 +380,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return 'active';
   }, [loading, user, profileLoading, adminCheckLoading, profileMissing, profileError, userProfile]);
 
-  const permissions: MusalaPermission[] = useMemo(() => {
-    if (sessionStatus !== 'active') return [];
-    if (isAdmin) return DEFAULT_ROLE_PERMISSIONS.admin;
-    if (!userProfile) return [];
-    const base = new Set<MusalaPermission>(DEFAULT_ROLE_PERMISSIONS[userProfile.role] || []);
-    if (customPermissions?.granted) {
-      customPermissions.granted.forEach((p) => base.add(p));
-    }
-    if (customPermissions?.revoked) {
-      customPermissions.revoked.forEach((p) => base.delete(p));
-    }
-    return Array.from(base);
-  }, [sessionStatus, isAdmin, userProfile, customPermissions]);
-
   const isPrimaryOwner = Boolean(user && user.uid === PRIMARY_OWNER_UID);
   const isDG = Boolean(
     !isPrimaryOwner &&
@@ -401,6 +387,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       sessionStatus === 'active' &&
       (adminDocRole === 'dg' || userProfile?.role === 'dg')
   );
+
+  const permissions: MusalaPermission[] = useMemo(() => {
+    if (sessionStatus !== 'active') return [];
+    if (isPrimaryOwner || isDG) return DEFAULT_ROLE_PERMISSIONS.dg;
+    if (!userProfile && !isAdmin) return [];
+    const baseRole = isAdmin ? 'admin' : userProfile!.role;
+    const base = new Set<MusalaPermission>(DEFAULT_ROLE_PERMISSIONS[baseRole] || []);
+    if (customPermissions?.granted) {
+      customPermissions.granted.forEach((p) => base.add(p));
+    }
+    if (customPermissions?.revoked) {
+      customPermissions.revoked.forEach((p) => base.delete(p));
+    }
+    return Array.from(base);
+  }, [sessionStatus, isPrimaryOwner, isDG, isAdmin, userProfile, customPermissions]);
+
   const canDerogateD2 = useMemo(
     () =>
       canAuthorizeD2Derogation({
@@ -414,7 +416,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const hasPermission = (permission: MusalaPermission): boolean => {
     if (sessionStatus !== 'active') return false;
-    if (isAdmin) return true;
+    if (isPrimaryOwner || isDG) return true;
     return permissions.includes(permission);
   };
 
