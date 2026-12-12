@@ -45,7 +45,7 @@ import {
   ROLE_LABELS,
   TRADE_APPROVAL_LABELS,
 } from '../../utils/musalaHelpers';
-import { canValidateWorkerSkills } from '../../utils/musalaCoreLogic';
+import { canValidateWorkerSkills, isTestUserAccount } from '../../utils/musalaCoreLogic';
 import { formatFirestoreDate } from '../../utils/csvExport';
 import { AlertBanner, EmptyState, PaginationBar, SearchFilterBar, SectionCard, StatusBadge, TabStrip } from '../shared/ui';
 
@@ -94,7 +94,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
   }, [users, usersLoading, staffDirectory]);
   const { orders } = useMusalaOrders(true);
   const { projects } = useMusalaProjects(true);
-  const { workers, updateWorkerOfficialPosition, validateWorkerSkill } = useMusalaWorkers(true);
+  const { workers, updateWorkerOfficialPosition, validateWorkerSkill, deleteWorker } = useMusalaWorkers(true);
   const {
     trades,
     loading: tradesLoading,
@@ -854,6 +854,11 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                                 OWNER
                               </span>
                             )}
+                            {u.uid !== PRIMARY_OWNER_UID && isTestUserAccount(u) && (
+                              <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/35">
+                                Compte test
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-400">{u.email || u.uid}</div>
                         </td>
@@ -1159,11 +1164,13 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
           trades={trades}
           canManage={canReviewPositions}
           canValidateSkills={canValidateSkills}
+          canDeleteWorker={isPrimaryOwner || isDG}
           currentUid={user?.uid}
           isPrimaryOwner={isPrimaryOwner}
           onReviewRequest={reviewPositionRequest}
           onUpdateOfficialPosition={updateWorkerOfficialPosition}
           onValidateWorkerSkill={validateWorkerSkill}
+          onDeleteWorker={deleteWorker}
           onNotify={onNotify}
         />
       )}

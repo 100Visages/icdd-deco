@@ -55,9 +55,12 @@ import { useQuotes } from '../../utils/useAppData';
 import { useMusalaSettings } from '../../utils/useAdminGovernance';
 import {
   evaluateOrderConversionReadiness,
+  isTestWorkerRecord,
   rankWorkersForOperation,
+  resolveTeamWorkerCandidates,
   resolveWorkerTradeSelection,
   TeamLeadCandidate,
+  TeamWorkerCandidate,
   validateTeamLeadCandidate,
 } from '../../utils/musalaCoreLogic';
 import {
@@ -91,7 +94,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const { user, userProfile, isAdmin, isPrimaryOwner, isDG, canDerogateD2 } = useAuth();
   const { orders, convertOrderToProjectAtomic, updateOrderTermsAsPm } = useMusalaOrders(true);
   const { projects, saveProject, deleteProject, publishProjectToClientPortal } = useMusalaProjects(true);
-  const { workers, saveWorkerWithTeamSync, deleteWorker } = useMusalaWorkers(true);
+  const { workers, saveWorkerWithTeamSync, provisionWorkerFromUser, deleteWorker } = useMusalaWorkers(true);
   const { teams, saveTeamWithMemberSync, deleteTeam } = useMusalaTeams(true);
   const { trades } = useMusalaTrades(true);
   const { assignments, saveAssignmentWithSync, updateAssignmentStatus } = useMusalaAssignments(true);
@@ -191,7 +194,8 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const [newProjLoc, setNewProjLoc] = useState('Kinshasa');
   const [newProjDue, setNewProjDue] = useState(new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0]);
 
-  // New worker form (Trade + Availability + Secondary specialties)
+  // New worker form (Trade + Availability + Secondary specialties + optional linked worker-role user)
+  const [wLinkedUid, setWLinkedUid] = useState('');
   const [wName, setWName] = useState('');
   const [wTradeId, setWTradeId] = useState('');
   const [wTitle, setWTitle] = useState('Maître Peintre');
@@ -263,6 +267,20 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
     }
     return Array.from(map.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
   }, [staffDirectory, canReadFullUsers, privilegedUsers, user, userProfile, isBusinessOperator, isPrimaryOwner, isDG]);
+
+  // Active users with role 'worker' who do not yet have a musala_workers card
+  const unlinkedWorkerUsers = useMemo(
+    () =>
+      resolveTeamWorkerCandidates({
+        workers,
+        staffDirectory,
+        users: canReadFullUsers ? privilegedUsers : [],
+      }).filter(
+        (c): c is TeamWorkerCandidate & { uid: string } =>
+          c.kind === 'worker_user' && Boolean(c.uid)
+      ),
+    [workers, staffDirectory, canReadFullUsers, privilegedUsers]
+  );
 
   const activeTemporaryTeams = useMemo(
     () => teams.filter((t) => t.type === 'temporary' && t.status === 'active'),
@@ -417,7 +435,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
 
   const handleCreateWorker = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!wName.trim()) return;
+    if (!wName.trim() && !wLinkedUid) return;
     try {
       const team = teams.find((t) => t.id === wTeamId);
       const resolvedTrade = resolveWorkerTradeSelection({
@@ -425,22 +443,60 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         functionTitle: wTitle.trim(),
         trades: activeTrades,
       });
+      const secondarySpecialties = wSecondarySpecs
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const skills = wSkills.split(',').map((s) => s.trim()).filter(Boolean);
+
+      if (wLinkedUid) {
+        const candidate = unlinkedWorkerUsers.find((c) => c.uid === wLinkedUid);
+        const fullUser = canReadFullUsers
+          ? privilegedUsers.find((u) => u.uid === wLinkedUid)
+          : undefined;
+        const provisioned = await provisionWorkerFromUser({
+          uid: wLinkedUid,
+          displayName: wName.trim() || fullUser?.displayName || candidate?.displayName,
+          firstName: fullUser?.firstName,
+          lastName: fullUser?.lastName,
+          email: wEmail.trim() || fullUser?.email || candidate?.email || '',
+          phone: wPhone.trim() || fullUser?.phone || candidate?.phone || '',
+          photoUrl: fullUser?.photoUrl || candidate?.photoUrl || '',
+          primaryTradeId: resolvedTrade.primaryTradeId,
+          primaryTradeCode: resolvedTrade.primaryTradeCode,
+          primaryTradeName: resolvedTrade.primaryTradeName,
+          functionTitle: resolvedTrade.functionTitle || wTitle.trim(),
+          specialty: wSpec.trim(),
+          secondarySpecialties,
+          skills,
+          availability: wAvailability,
+          teamId: team?.id,
+          knownTeams: teams,
+        });
+        setWLinkedUid('');
+        setWName('');
+        setWTradeId('');
+        setWSecondarySpecs('');
+        setWPhone('');
+        setWEmail('');
+        setWTeamId('');
+        onNotify(`Travailleur ${provisioned.professionalId} (${provisioned.fullName}) activé et lié.`);
+        return;
+      }
+
       const proId = generateWorkerCode(workers.length);
       const worker: MusalaWorker = {
         id: `w_${Date.now()}`,
         professionalId: proId,
         fullName: wName.trim(),
-        photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+        photoUrl: '',
         functionTitle: resolvedTrade.functionTitle || wTitle.trim(),
         ...(resolvedTrade.primaryTradeId ? { primaryTradeId: resolvedTrade.primaryTradeId } : {}),
         ...(resolvedTrade.primaryTradeCode ? { primaryTradeCode: resolvedTrade.primaryTradeCode } : {}),
         ...(resolvedTrade.primaryTradeName ? { primaryTradeName: resolvedTrade.primaryTradeName } : {}),
         specialty: wSpec.trim(),
-        secondarySpecialties: wSecondarySpecs
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
-        skills: wSkills.split(',').map((s) => s.trim()).filter(Boolean),
+        secondarySpecialties,
+        skills,
         verifiedSkills: [],
         skillLevel: 'intermediaire',
         availability: wAvailability,
@@ -489,10 +545,11 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         description: tType === 'permanent' ? 'Équipe habituelle permanente ICDD' : 'Équipe temporaire de chantier',
         ...(tType === 'temporary' && tProjectId ? { projectId: tProjectId } : {}),
       };
-      await saveTeamWithMemberSync(team, [], workers, teams);
+      const createdId = await saveTeamWithMemberSync(team, [], workers, teams);
       setTName('');
       setTLeadUid('');
-      onNotify(`Équipe ${code} (${tType === 'permanent' ? 'habituelle' : 'temporaire'}) créée — Chef : ${check.leadName}.`);
+      setEditingTeam({ ...team, id: createdId });
+      onNotify(`Équipe ${code} créée — ajoutez maintenant les travailleurs membres.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de la création de l’équipe.');
     }
@@ -1455,8 +1512,29 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
             )}
           </form>
 
+          {unlinkedWorkerUsers.length > 0 && (
+            <div className="p-3.5 rounded-2xl bg-emerald-950/35 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-emerald-200">
+                <strong className="font-bold">{unlinkedWorkerUsers.length} utilisateur(s)</strong> au rôle{' '}
+                <span className="font-semibold text-white">Travailleur</span> prêt(s) à être ajoutés dans une équipe via{' '}
+                <span className="font-semibold text-emerald-300">« Gérer membres »</span>.
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('workers')}
+                className="px-3 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-400/30 text-emerald-100 font-bold cursor-pointer"
+              >
+                Voir les comptes Travailleurs
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {teams.map((t) => (
+            {teams.map((t) => {
+              const memberNames = (t.memberIds || [])
+                .map((mid) => workers.find((w) => w.id === mid)?.fullName || mid)
+                .filter(Boolean);
+              return (
               <div key={t.id} className={`p-4 rounded-2xl bg-slate-950/85 border space-y-2 ${t.status === 'archived' ? 'border-white/5 opacity-70' : 'border-white/15'}`}>
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-sky-300 font-black">{t.teamCode || t.id}</span>
@@ -1467,10 +1545,10 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     <button
                       type="button"
                       onClick={() => setEditingTeam(t)}
-                      className="p-1 rounded bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
+                      className="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/30 text-sky-200 font-bold inline-flex items-center gap-1 cursor-pointer"
                       title="Modifier / Gérer les membres"
                     >
-                      <Edit3 className="w-3.5 h-3.5" />
+                      <Edit3 className="w-3 h-3" /> Membres
                     </button>
                     <button
                       type="button"
@@ -1521,12 +1599,20 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                 <h3 className="text-sm font-black text-white">{t.name}</h3>
                 <div className="text-slate-400">Spécialité : <span className="text-white">{t.department}</span></div>
                 <div className="text-slate-400">Team Lead : <span className="text-white">{t.leadName}</span></div>
-                <div className="text-slate-400 text-[11px]">
-                  Membres : <strong className="text-sky-300">{t.memberIds?.length || 0}</strong>
-                  {t.status === 'archived' && <span className="ml-2 text-amber-300 font-bold">· Archivée</span>}
+                <div className="text-slate-400 text-[11px] space-y-1">
+                  <div>
+                    Membres : <strong className="text-sky-300">{t.memberIds?.length || 0}</strong>
+                    {t.status === 'archived' && <span className="ml-2 text-amber-300 font-bold">· Archivée</span>}
+                  </div>
+                  {memberNames.length > 0 && (
+                    <div className="text-slate-300 truncate" title={memberNames.join(', ')}>
+                      {memberNames.join(', ')}
+                    </div>
+                  )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1534,7 +1620,99 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       {/* WORKERS */}
       {tab === 'workers' && (
         <div className="space-y-5 text-xs">
+          {unlinkedWorkerUsers.length > 0 && (
+            <div className="p-4 rounded-2xl bg-emerald-950/35 border border-emerald-500/30 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-black text-white flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-emerald-300" />
+                  <span>
+                    Utilisateurs au rôle « Travailleur » en attente d’activation ({unlinkedWorkerUsers.length})
+                  </span>
+                </div>
+                <StatusBadge tone="success">Comptes enregistrés</StatusBadge>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {unlinkedWorkerUsers.map((u) => (
+                  <div
+                    key={u.uid}
+                    className="p-3 rounded-xl bg-slate-950/75 border border-white/10 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">{u.displayName}</div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        {u.email || 'Rôle : Travailleur (actif)'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWLinkedUid(u.uid);
+                          setWName(u.displayName);
+                          if (u.email) setWEmail(u.email);
+                          if (u.phone) setWPhone(u.phone);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 font-semibold cursor-pointer"
+                      >
+                        Pré-remplir
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fullUser = canReadFullUsers
+                            ? privilegedUsers.find((pu) => pu.uid === u.uid)
+                            : undefined;
+                          provisionWorkerFromUser({
+                            uid: u.uid,
+                            displayName: u.displayName,
+                            firstName: fullUser?.firstName,
+                            lastName: fullUser?.lastName,
+                            email: fullUser?.email || u.email || '',
+                            phone: fullUser?.phone || u.phone || '',
+                            photoUrl: fullUser?.photoUrl || u.photoUrl || '',
+                          })
+                            .then((pw) =>
+                              onNotify(`Travailleur ${pw.professionalId} (${pw.fullName}) activé et prêt à être affecté.`)
+                            )
+                            .catch((err) =>
+                              onNotify(err instanceof Error ? err.message : 'Erreur lors de l’activation.')
+                            );
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                      >
+                        Activer
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <form onSubmit={handleCreateWorker} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 grid grid-cols-1 sm:grid-cols-4 gap-2">
+            {unlinkedWorkerUsers.length > 0 && (
+              <select
+                value={wLinkedUid}
+                onChange={(e) => {
+                  const uid = e.target.value;
+                  setWLinkedUid(uid);
+                  const found = unlinkedWorkerUsers.find((c) => c.uid === uid);
+                  if (found) {
+                    setWName(found.displayName);
+                    if (found.email) setWEmail(found.email);
+                    if (found.phone) setWPhone(found.phone);
+                  }
+                }}
+                className="sm:col-span-4 px-3 py-2 rounded-xl bg-emerald-950/40 border border-emerald-500/35 text-emerald-100 font-semibold"
+              >
+                <option value="">-- Optionnel : sélectionner un compte utilisateur Travailleur à activer --</option>
+                {unlinkedWorkerUsers.map((u) => (
+                  <option key={u.uid} value={u.uid}>
+                    {u.displayName}{u.email ? ` (${u.email})` : ''} — Rôle Travailleur
+                  </option>
+                ))}
+              </select>
+            )}
             <input required placeholder="Nom complet *" value={wName} onChange={(e) => setWName(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
             <select
               value={wTradeId}
@@ -1574,7 +1752,9 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
               <option value="">-- Équipe habituelle --</option>
               {teams.filter((t) => t.type !== 'temporary').map((t) => <option key={t.id} value={t.id}>{t.teamCode} • {t.name}</option>)}
             </select>
-            <button type="submit" className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-extrabold cursor-pointer">Enregistrer</button>
+            <button type="submit" className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-extrabold cursor-pointer">
+              {wLinkedUid ? 'Activer & Enregistrer' : 'Enregistrer'}
+            </button>
           </form>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1662,7 +1842,12 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                       )}
                     </div>
                   </div>
-                  <div className="font-black text-white text-sm">{w.fullName}</div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-black text-white text-sm">{w.fullName}</span>
+                    {isTestWorkerRecord(w) && (
+                      <StatusBadge tone="warning">Compte test</StatusBadge>
+                    )}
+                  </div>
                   <div className="text-slate-300">
                     {w.primaryTradeCode ? `[${w.primaryTradeCode}] ` : ''}
                     {w.primaryTradeName || w.functionTitle} • {w.specialty}
@@ -1916,9 +2101,44 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
           assignments={assignments}
           projects={projects}
           leadCandidates={leadCandidates}
-          onSave={async (updated, prevIds) => {
-            await saveTeamWithMemberSync(updated, prevIds, workers, teams);
-            onNotify(`Équipe ${updated.teamCode || updated.name} mise à jour et synchronisée.`);
+          staffDirectory={staffDirectory}
+          users={canReadFullUsers ? privilegedUsers : undefined}
+          onSave={async (updated, prevIds, pendingUserAdditions = []) => {
+            const provisionedWorkers: MusalaWorker[] = [];
+            for (const cand of pendingUserAdditions) {
+              if (!cand.uid) continue;
+              const fullUser = canReadFullUsers
+                ? privilegedUsers.find((pu) => pu.uid === cand.uid)
+                : undefined;
+              const pw = await provisionWorkerFromUser({
+                uid: cand.uid,
+                displayName: fullUser?.displayName || cand.displayName,
+                firstName: fullUser?.firstName,
+                lastName: fullUser?.lastName,
+                email: fullUser?.email || cand.email || '',
+                phone: fullUser?.phone || cand.phone || '',
+                photoUrl: fullUser?.photoUrl || cand.photoUrl || '',
+              });
+              provisionedWorkers.push(pw);
+            }
+            const combinedWorkers = [
+              ...workers,
+              ...provisionedWorkers.filter((pw) => !workers.some((w) => w.id === pw.id)),
+            ];
+            const finalMemberIds = Array.from(
+              new Set([...(updated.memberIds || []), ...provisionedWorkers.map((pw) => pw.id)])
+            );
+            await saveTeamWithMemberSync(
+              { ...updated, memberIds: finalMemberIds },
+              prevIds,
+              combinedWorkers,
+              teams
+            );
+            onNotify(
+              provisionedWorkers.length > 0
+                ? `Équipe ${updated.teamCode || updated.name} mise à jour (${provisionedWorkers.length} travailleur(s) activé(s) et synchronisé(s)).`
+                : `Équipe ${updated.teamCode || updated.name} mise à jour et synchronisée.`
+            );
           }}
           onClose={() => setEditingTeam(null)}
         />

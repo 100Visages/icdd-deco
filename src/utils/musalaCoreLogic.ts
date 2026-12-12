@@ -2178,3 +2178,107 @@ export function rankWorkersForOperation(params: {
     });
 }
 
+// ============================================================================
+// WORKER WORKSPACE PROFILE RESOLUTION & TEST RECORD DETECTION
+// ============================================================================
+
+const TEST_NAME_REGEX =
+  /\b(compte\s*test|travailleur\s*test|worker\s*test|test\s*worker|test\s*user|utilisateur\s*test|compte\s*demo|demo\s*worker|test)\b/i;
+const TEST_EMAIL_REGEX =
+  /^(test|demo)([._+-][a-z0-9]*)?@|@(example\.com|test\.com|icdd\.test)$/i;
+const TEST_ID_REGEX = /^(w_test|test_|icdd-w-test)/i;
+
+export function isTestUserAccount(account: {
+  displayName?: string | null;
+  email?: string | null;
+}): boolean {
+  const name = (account.displayName || '').trim();
+  const email = (account.email || '').trim().toLowerCase();
+  if (name && TEST_NAME_REGEX.test(name)) return true;
+  if (email && TEST_EMAIL_REGEX.test(email)) return true;
+  return false;
+}
+
+export function isTestWorkerRecord(
+  worker: Partial<
+    Pick<MusalaWorker, 'id' | 'professionalId' | 'fullName' | 'firstName' | 'lastName' | 'email'>
+  >
+): boolean {
+  const id = (worker.id || '').trim();
+  const proId = (worker.professionalId || '').trim();
+  if ((id && TEST_ID_REGEX.test(id)) || (proId && TEST_ID_REGEX.test(proId))) {
+    return true;
+  }
+  const names = [worker.fullName, worker.firstName, worker.lastName]
+    .map((v) => (v || '').trim())
+    .filter(Boolean);
+  if (names.some((n) => TEST_NAME_REGEX.test(n))) return true;
+  const email = (worker.email || '').trim().toLowerCase();
+  if (email && TEST_EMAIL_REGEX.test(email)) return true;
+  return false;
+}
+
+export interface ResolvedWorkerWorkspaceProfile {
+  mode: 'own' | 'supervision' | 'unlinked';
+  activeWorker: MusalaWorker | null;
+  realWorkers: MusalaWorker[];
+  detectedTestWorkers: MusalaWorker[];
+}
+
+export function resolveWorkerWorkspaceProfile(params: {
+  workers: MusalaWorker[];
+  currentUid?: string;
+  isSupervisionReader: boolean;
+  selectedSupervisionWorkerId?: string;
+}): ResolvedWorkerWorkspaceProfile {
+  const { workers, currentUid, isSupervisionReader, selectedSupervisionWorkerId } = params;
+
+  const detectedTestWorkers = workers.filter((w) => isTestWorkerRecord(w));
+  const realWorkers = workers
+    .filter((w) => !isTestWorkerRecord(w))
+    .sort((a, b) => {
+      const aActive = a.status === 'active' ? 1 : 0;
+      const bActive = b.status === 'active' ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      const aLinked = a.userId ? 1 : 0;
+      const bLinked = b.userId ? 1 : 0;
+      if (aLinked !== bLinked) return bLinked - aLinked;
+      return (a.fullName || '').localeCompare(b.fullName || '');
+    });
+
+  const ownWorker = currentUid
+    ? workers.find((w) => w.userId === currentUid) || null
+    : null;
+
+  if (ownWorker) {
+    return {
+      mode: 'own',
+      activeWorker: ownWorker,
+      realWorkers,
+      detectedTestWorkers: isSupervisionReader ? detectedTestWorkers : [],
+    };
+  }
+
+  if (isSupervisionReader) {
+    const picked =
+      (selectedSupervisionWorkerId
+        ? realWorkers.find((w) => w.id === selectedSupervisionWorkerId) || null
+        : null) ||
+      realWorkers[0] ||
+      null;
+    return {
+      mode: 'supervision',
+      activeWorker: picked,
+      realWorkers,
+      detectedTestWorkers,
+    };
+  }
+
+  return {
+    mode: 'unlinked',
+    activeWorker: null,
+    realWorkers: [],
+    detectedTestWorkers: [],
+  };
+}
+

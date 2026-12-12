@@ -211,7 +211,9 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
       ...OFFICIAL_WORKER_POSITIONS,
     ])
   );
-  const currentAvatar = photoPreviewUrl || worker.photoUrl || userProfile?.photoUrl || user?.photoURL || '';
+  const currentAvatar = isOwnWorkerDoc
+    ? photoPreviewUrl || worker.photoUrl || userProfile?.photoUrl || user?.photoURL || ''
+    : worker.photoUrl || '';
   const hasRemovablePhoto = Boolean(worker.photoUrl);
 
   const openEditModal = () => {

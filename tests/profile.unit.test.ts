@@ -22,6 +22,15 @@ import {
   validatePositionRequestInput,
 } from '../src/utils/profileAccess';
 import { validateOwnAvatarDeleteParams } from '../functions/src/security';
+import {
+  buildDeterministicWorkerId,
+  buildProvisionedWorkerFromUser,
+  isTestUserAccount,
+  isTestWorkerRecord,
+  resolveTeamWorkerCandidates,
+  resolveWorkerWorkspaceProfile,
+} from '../src/utils/musalaCoreLogic';
+import type { MusalaStaffDirectoryEntry, MusalaWorker } from '../src/types/musala';
 
 let passed = 0;
 let failed = 0;
@@ -514,6 +523,145 @@ test('MM4-3: canApproveSpecificPositionRequest blocks self-approval, technical a
     requestStatus: 'pending',
   });
   assert.equal(ownerApprove.ok, true);
+});
+
+test('WP-7: isTestWorkerRecord & isTestUserAccount detect test fixtures without false positives on real names', () => {
+  assert.equal(isTestWorkerRecord({ fullName: 'Compte Test' }), true);
+  assert.equal(isTestWorkerRecord({ fullName: 'Travailleur Test', id: 'w_1' }), true);
+  assert.equal(isTestWorkerRecord({ fullName: 'Jean Mbemba', email: 'test@icdd.company' }), true);
+  assert.equal(isTestWorkerRecord({ id: 'w_test_1', fullName: 'Paul' }), true);
+  assert.equal(isTestWorkerRecord({ fullName: 'Jean-Baptiste Kabila', email: 'jb.kabila@icdd.company' }), false);
+  assert.equal(isTestWorkerRecord({ fullName: 'Estelle Modeste', email: 'estelle@icdd.company' }), false);
+
+  assert.equal(isTestUserAccount({ displayName: 'Compte Test', email: 'charly@icdd.company' }), true);
+  assert.equal(isTestUserAccount({ displayName: 'Charly Salamau', email: 'charlysalamau@gmail.com' }), false);
+});
+
+test('WP-8: resolveWorkerWorkspaceProfile never defaults Owner/DG supervision to a test worker', () => {
+  const testWorker = {
+    id: 'w_test_1',
+    professionalId: 'ICDD-W-0001',
+    fullName: 'Compte Test',
+    functionTitle: 'Peintre',
+    specialty: 'Test',
+    skills: [],
+    phone: '',
+    status: 'active',
+    hireDate: '2026-01-01',
+  } as MusalaWorker;
+
+  const realWorker = {
+    id: 'w_real_1',
+    userId: 'uid_real_1',
+    professionalId: 'ICDD-W-0002',
+    fullName: 'Patrick Mukendi',
+    functionTitle: 'Maçon',
+    specialty: 'Gros œuvre',
+    skills: [],
+    phone: '+243810000001',
+    status: 'active',
+    hireDate: '2026-02-01',
+  } as MusalaWorker;
+
+  // Owner supervision excludes testWorker and picks realWorker automatically
+  const ownerView = resolveWorkerWorkspaceProfile({
+    workers: [testWorker, realWorker],
+    currentUid: 'owner_uid',
+    isSupervisionReader: true,
+  });
+  assert.equal(ownerView.mode, 'supervision');
+  assert.equal(ownerView.activeWorker?.id, 'w_real_1');
+  assert.equal(ownerView.detectedTestWorkers.length, 1);
+  assert.equal(ownerView.realWorkers.length, 1);
+
+  // If ONLY a test worker exists in Firestore, supervision returns null instead of showing test info
+  const onlyTestView = resolveWorkerWorkspaceProfile({
+    workers: [testWorker],
+    currentUid: 'owner_uid',
+    isSupervisionReader: true,
+  });
+  assert.equal(onlyTestView.mode, 'supervision');
+  assert.equal(onlyTestView.activeWorker, null);
+  assert.equal(onlyTestView.detectedTestWorkers.length, 1);
+
+  // Real worker strictly binds to own UID
+  const realWorkerView = resolveWorkerWorkspaceProfile({
+    workers: [testWorker, realWorker],
+    currentUid: 'uid_real_1',
+    isSupervisionReader: false,
+  });
+  assert.equal(realWorkerView.mode, 'own');
+  assert.equal(realWorkerView.activeWorker?.id, 'w_real_1');
+  assert.equal(realWorkerView.detectedTestWorkers.length, 0);
+});
+
+test('WP-9: resolveTeamWorkerCandidates merges existing musala_workers with unlinked active worker-role users', () => {
+  const existingWorker: MusalaWorker = {
+    id: 'w_existing',
+    userId: 'uid_w1',
+    professionalId: 'ICDD-W-001',
+    fullName: 'Jean Mbemba',
+    functionTitle: 'Peintre',
+    specialty: 'Finition',
+    skills: [],
+    phone: '+243810000001',
+    status: 'active',
+    hireDate: '2026-01-10',
+  };
+  const testWorker: MusalaWorker = {
+    id: 'w_test_1',
+    professionalId: 'ICDD-W-999',
+    fullName: 'Compte Test',
+    functionTitle: 'Peintre',
+    specialty: 'Test',
+    skills: [],
+    phone: '',
+    status: 'active',
+    hireDate: '2026-01-10',
+  };
+  const staffDirectory: MusalaStaffDirectoryEntry[] = [
+    { uid: 'uid_w1', displayName: 'Jean Mbemba', role: 'worker', status: 'active', workerId: 'w_existing' },
+    { uid: 'uid_w2', displayName: 'Serge Kabongo', role: 'worker', status: 'active', workerId: null },
+    { uid: 'uid_w3', displayName: 'Travailleur Inactif', role: 'worker', status: 'inactive', workerId: null },
+    { uid: 'uid_lead', displayName: 'Patrick Lead', role: 'team_lead', status: 'active', workerId: null },
+    { uid: 'uid_test', displayName: 'Compte Test', role: 'worker', status: 'active', workerId: null },
+  ];
+
+  const candidates = resolveTeamWorkerCandidates({
+    workers: [existingWorker, testWorker],
+    staffDirectory,
+    currentMemberIds: [],
+  });
+
+  // Excludes testWorker (not in currentMemberIds), includes existingWorker, includes uid_w2 (unlinked active worker), excludes uid_w3 (inactive), uid_lead (not worker), uid_test (test account)
+  assert.equal(candidates.length, 2);
+  assert.equal(candidates[0].kind, 'worker_doc');
+  assert.equal(candidates[0].selectionKey, 'w_existing');
+  assert.equal(candidates[0].needsProvisioning, false);
+  assert.equal(candidates[1].kind, 'worker_user');
+  assert.equal(candidates[1].selectionKey, 'user:uid_w2');
+  assert.equal(candidates[1].uid, 'uid_w2');
+  assert.equal(candidates[1].needsProvisioning, true);
+});
+
+test('WP-10: buildProvisionedWorkerFromUser builds real worker profile without fake stock photo', () => {
+  const wid = buildDeterministicWorkerId('uid_serge_123');
+  assert.equal(wid, 'w_uid_serge_123');
+
+  const worker = buildProvisionedWorkerFromUser({
+    uid: 'uid_serge_123',
+    professionalId: 'ICDD-W-012',
+    displayName: 'Serge Kabongo',
+    email: 'serge@icdd.company',
+    phone: '+243820001122',
+    photoUrl: '',
+  });
+  assert.equal(worker.id, 'w_uid_serge_123');
+  assert.equal(worker.userId, 'uid_serge_123');
+  assert.equal(worker.fullName, 'Serge Kabongo');
+  assert.equal(worker.photoUrl, '');
+  assert.equal(worker.status, 'active');
+  assert.equal(worker.availability, 'available');
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);

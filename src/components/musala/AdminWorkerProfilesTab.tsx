@@ -9,6 +9,7 @@ import {
   Loader2,
   Phone,
   ShieldCheck,
+  Trash2,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -25,7 +26,12 @@ import {
 } from '../../types/musala';
 import { formatFirestoreDate } from '../../utils/csvExport';
 import { WORKER_AVAILABILITY_LABELS, WORKER_SKILL_STATUS_LABELS } from '../../utils/musalaHelpers';
-import { getEffectiveSkillStatus, resolveWorkerTradeSelection } from '../../utils/musalaCoreLogic';
+import {
+  getEffectiveSkillStatus,
+  isTestWorkerRecord,
+  resolveWorkerTradeSelection,
+} from '../../utils/musalaCoreLogic';
+import { ConfirmModal } from '../shared/ConfirmModal';
 import {
   AlertBanner,
   BadgeTone,
@@ -42,6 +48,7 @@ interface AdminWorkerProfilesTabProps {
   trades?: MusalaTrade[];
   canManage: boolean;
   canValidateSkills?: boolean;
+  canDeleteWorker?: boolean;
   currentUid?: string;
   isPrimaryOwner?: boolean;
   onReviewRequest: (
@@ -69,6 +76,7 @@ interface AdminWorkerProfilesTabProps {
     expiresAt?: string;
     level?: SkillLevel;
   }) => Promise<void>;
+  onDeleteWorker?: (workerId: string) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -93,16 +101,20 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
   trades = [],
   canManage,
   canValidateSkills = false,
+  canDeleteWorker = false,
   currentUid,
   isPrimaryOwner = false,
   onReviewRequest,
   onUpdateOfficialPosition,
   onValidateWorkerSkill,
+  onDeleteWorker,
   onNotify,
 }) => {
   const [reqFilter, setReqFilter] = useState<'pending' | 'all' | 'approved' | 'rejected'>('pending');
   const [workerSearch, setWorkerSearch] = useState('');
   const [brokenAvatarIds, setBrokenAvatarIds] = useState<Record<string, boolean>>({});
+  const [deleteTarget, setDeleteTarget] = useState<MusalaWorker | null>(null);
+  const [deletingWorker, setDeletingWorker] = useState(false);
 
   // Review modal state
   const [reviewTarget, setReviewTarget] = useState<{
@@ -512,6 +524,9 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-bold text-white truncate">{w.fullName}</span>
+                            {isTestWorkerRecord(w) && (
+                              <StatusBadge tone="warning">Compte test</StatusBadge>
+                            )}
                             {w.professionalId && (
                               <StatusBadge tone="accent" mono>
                                 {w.professionalId}
@@ -561,6 +576,17 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                           >
                             <Edit3 className="w-3 h-3 text-sky-300" />
                             <span>Poste</span>
+                          </button>
+                        )}
+                        {canDeleteWorker && onDeleteWorker && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(w)}
+                            title="Supprimer cette fiche travailleur"
+                            aria-label={`Supprimer ${w.fullName}`}
+                            className="px-2 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/80 border border-rose-500/35 text-rose-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
                           </button>
                         )}
                       </div>
@@ -1025,6 +1051,32 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
             )}
           </div>
         </ModalShell>
+      )}
+
+      {deleteTarget && onDeleteWorker && (
+        <ConfirmModal
+          isOpen
+          onClose={() => !deletingWorker && setDeleteTarget(null)}
+          onConfirm={async () => {
+            setDeletingWorker(true);
+            try {
+              await onDeleteWorker(deleteTarget.id);
+              onNotify(`Fiche travailleur « ${deleteTarget.fullName} » supprimée.`);
+              setDeleteTarget(null);
+            } catch (err) {
+              onNotify(
+                err instanceof Error ? err.message : 'Impossible de supprimer ce travailleur.'
+              );
+            } finally {
+              setDeletingWorker(false);
+            }
+          }}
+          title="Supprimer cette fiche travailleur"
+          itemName={`${deleteTarget.professionalId || deleteTarget.id} — ${deleteTarget.fullName}`}
+          message="La fiche sera supprimée définitivement de Firestore (bloqué automatiquement si des missions ou constats sont déjà liés)."
+          confirmLabel={deletingWorker ? 'Suppression...' : 'Supprimer'}
+          variant="danger"
+        />
       )}
     </div>
   );

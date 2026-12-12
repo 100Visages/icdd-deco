@@ -16,6 +16,7 @@ import {
   Play,
   Send,
   Star,
+  Trash2,
   Upload,
   User as UserIcon,
   Users,
@@ -49,8 +50,12 @@ import {
   WORKER_AVAILABILITY_LABELS,
   WORKER_SKILL_STATUS_LABELS,
 } from '../../utils/musalaHelpers';
-import { getEffectiveSkillStatus } from '../../utils/musalaCoreLogic';
 import {
+  getEffectiveSkillStatus,
+  resolveWorkerWorkspaceProfile,
+} from '../../utils/musalaCoreLogic';
+import {
+  AlertBanner,
   BadgeTone,
   EmptyState,
   HorizontalBarRow,
@@ -101,7 +106,7 @@ const REPORTS_PAGE_SIZE = 6;
 
 export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) => {
   const { user, userProfile, isPrimaryOwner, isDG } = useAuth();
-  const { workers, updateMyWorkerProfile, declareWorkerSkill } = useMusalaWorkers(true);
+  const { workers, updateMyWorkerProfile, declareWorkerSkill, deleteWorker } = useMusalaWorkers(true);
   const { teams } = useMusalaTeams(true);
   const { trades } = useMusalaTrades(true);
   const { assignments, updateAssignmentStatus } = useMusalaAssignments(true);
@@ -117,6 +122,8 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
   const [blockingTaskId, setBlockingTaskId] = useState<string | null>(null);
   const [blockerReason, setBlockerReason] = useState('');
   const [reportsPage, setReportsPage] = useState(1);
+  const [selectedSupervisionWorkerId, setSelectedSupervisionWorkerId] = useState<string>('');
+  const [deletingTestWorkerId, setDeletingTestWorkerId] = useState<string | null>(null);
 
   // Scoped D1 constat form state (per constat ID)
   const [constatMeas, setConstatMeas] = useState<Record<string, string>>({});
@@ -144,29 +151,92 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
   const [skillEvidenceUrl, setSkillEvidenceUrl] = useState('');
   const [declaringSkill, setDeclaringSkill] = useState(false);
 
-  // Strictly bind to Firebase Auth UID (supervision fallback ONLY for Owner / DG, never secondary technical admin per M9-D2)
+  // Strictly bind to Firebase Auth UID; Owner/DG supervision only previews real non-test workers
   const isSupervisionReader = isPrimaryOwner || isDG || userProfile?.role === 'dg';
-  const myProfile =
-    workers.find((w) => w.userId === user?.uid) || (isSupervisionReader ? workers[0] || null : null);
-  const pendingPositionReqCount = positionRequests.filter(
-    (r) => r.workerUid === user?.uid && r.status === 'pending'
+  const profileResolution = useMemo(
+    () =>
+      resolveWorkerWorkspaceProfile({
+        workers,
+        currentUid: user?.uid,
+        isSupervisionReader,
+        selectedSupervisionWorkerId,
+      }),
+    [workers, user?.uid, isSupervisionReader, selectedSupervisionWorkerId]
+  );
+  const myProfile = profileResolution.activeWorker;
+  const isSupervisionPreview = profileResolution.mode === 'supervision';
+
+  const scopedAssignments = useMemo(() => {
+    if (!isSupervisionPreview) return assignments;
+    if (!myProfile) return [];
+    return assignments.filter(
+      (a) => a.workerId === myProfile.id || (myProfile.userId && a.userId === myProfile.userId)
+    );
+  }, [assignments, isSupervisionPreview, myProfile]);
+
+  const scopedTasks = useMemo(() => {
+    if (!isSupervisionPreview) return tasks;
+    if (!myProfile) return [];
+    return tasks.filter(
+      (t) => t.assigneeId === myProfile.id || (myProfile.userId && t.assigneeUid === myProfile.userId)
+    );
+  }, [tasks, isSupervisionPreview, myProfile]);
+
+  const scopedReports = useMemo(() => {
+    if (!isSupervisionPreview) return reports;
+    if (!myProfile) return [];
+    return reports.filter(
+      (r) => r.workerId === myProfile.id || (myProfile.userId && r.workerUid === myProfile.userId)
+    );
+  }, [reports, isSupervisionPreview, myProfile]);
+
+  const scopedReviews = useMemo(() => {
+    if (!isSupervisionPreview) return reviews;
+    if (!myProfile) return [];
+    return reviews.filter((r) => r.workerId === myProfile.id);
+  }, [reviews, isSupervisionPreview, myProfile]);
+
+  const scopedNotifications = useMemo(() => {
+    if (!isSupervisionPreview) return notifications;
+    if (!myProfile?.userId) return [];
+    return notifications.filter((n) => n.userId === myProfile.userId);
+  }, [notifications, isSupervisionPreview, myProfile?.userId]);
+
+  const scopedPositionRequests = useMemo(() => {
+    if (!isSupervisionPreview) return positionRequests;
+    if (!myProfile) return [];
+    return positionRequests.filter(
+      (r) => r.workerId === myProfile.id || (myProfile.userId && r.workerUid === myProfile.userId)
+    );
+  }, [positionRequests, isSupervisionPreview, myProfile]);
+
+  const pendingPositionReqCount = scopedPositionRequests.filter(
+    (r) => r.status === 'pending' && (isSupervisionPreview || r.workerUid === user?.uid)
   ).length;
   const primaryTeam =
     teams.find((t) => t.id === myProfile?.teamId) ||
     teams.find((t) => t.type === 'permanent' && Boolean(myProfile?.id) && (t.memberIds || []).includes(myProfile!.id)) ||
     null;
-  const myConstats = constats.filter((c) => (isSupervisionReader ? true : c.assignedWorkerUid === user?.uid));
+  const myConstats = useMemo(() => {
+    if (!isSupervisionPreview) {
+      return constats.filter((c) => c.assignedWorkerUid === user?.uid);
+    }
+    if (!myProfile) return [];
+    return constats.filter(
+      (c) => c.assignedWorkerId === myProfile.id || (myProfile.userId && c.assignedWorkerUid === myProfile.userId)
+    );
+  }, [constats, isSupervisionPreview, myProfile, user?.uid]);
   const pendingConstatsCount = myConstats.filter(
     (c) => c.status === 'assigned' || c.status === 'rescheduled'
   ).length;
-  const currentMissions = assignments.filter((a) => !['validated', 'closed'].includes(a.status));
-  const pastMissions = assignments.filter((a) => ['validated', 'closed'].includes(a.status));
-  const openTasks = tasks.filter((t) => t.status !== 'approved');
-  const unreadNotifs = notifications.filter((n) => !n.read);
+  const currentMissions = scopedAssignments.filter((a) => !['validated', 'closed'].includes(a.status));
+  const pastMissions = scopedAssignments.filter((a) => ['validated', 'closed'].includes(a.status));
+  const openTasks = scopedTasks.filter((t) => t.status !== 'approved');
+  const unreadNotifs = scopedNotifications.filter((n) => !n.read);
 
   const visibleReviews = useMemo(
-    () => reviews.filter((r) => r.moderationStatus !== 'hidden'),
-    [reviews]
+    () => scopedReviews.filter((r) => r.moderationStatus !== 'hidden'),
+    [scopedReviews]
   );
 
   const avgScore = useMemo(() => {
@@ -177,17 +247,19 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
 
   const filteredTasks = useMemo(() => {
     if (taskFilter === 'open') return openTasks;
-    if (taskFilter === 'blocked') return tasks.filter((t) => t.status === 'blocked');
-    if (taskFilter === 'approved') return tasks.filter((t) => t.status === 'approved');
-    return tasks;
-  }, [tasks, openTasks, taskFilter]);
+    if (taskFilter === 'blocked') return scopedTasks.filter((t) => t.status === 'blocked');
+    if (taskFilter === 'approved') return scopedTasks.filter((t) => t.status === 'approved');
+    return scopedTasks;
+  }, [scopedTasks, openTasks, taskFilter]);
 
   const pagedReports = useMemo(() => {
     const start = (reportsPage - 1) * REPORTS_PAGE_SIZE;
-    return reports.slice(start, start + REPORTS_PAGE_SIZE);
-  }, [reports, reportsPage]);
+    return scopedReports.slice(start, start + REPORTS_PAGE_SIZE);
+  }, [scopedReports, reportsPage]);
 
-  const headerPhotoSrc = myProfile?.photoUrl || userProfile?.photoUrl || user?.photoURL || '';
+  const headerPhotoSrc = isSupervisionPreview && myProfile
+    ? myProfile.photoUrl || ''
+    : myProfile?.photoUrl || userProfile?.photoUrl || user?.photoURL || '';
   useEffect(() => {
     setHeaderAvatarError(false);
   }, [headerPhotoSrc]);
@@ -214,7 +286,7 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
         nextDueDate: string;
       }
     >();
-    assignments.forEach((a) => {
+    scopedAssignments.forEach((a) => {
       if (!a.projectId) return;
       const existing = map.get(a.projectId) || {
         projectId: a.projectId,
@@ -231,7 +303,7 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
       }
       map.set(a.projectId, existing);
     });
-    tasks.forEach((t) => {
+    scopedTasks.forEach((t) => {
       if (!t.projectId) return;
       const existing = map.get(t.projectId) || {
         projectId: t.projectId,
@@ -249,7 +321,7 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
       map.set(t.projectId, existing);
     });
     return Array.from(map.values());
-  }, [assignments, tasks]);
+  }, [scopedAssignments, scopedTasks]);
 
   const scheduleItems = useMemo(() => {
     const items: Array<{
@@ -338,7 +410,9 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
   const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !repText.trim()) return;
-    const mission = assignments.find((a) => a.id === repMissionId) || (assignments.length === 1 ? assignments[0] : undefined);
+    const mission =
+      scopedAssignments.find((a) => a.id === repMissionId) ||
+      (scopedAssignments.length === 1 ? scopedAssignments[0] : undefined);
     if (!mission?.projectId) {
       onNotify('Sélectionnez une mission affectée à un projet avant de soumettre un rapport.');
       return;
@@ -387,12 +461,89 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
 
   return (
     <div className="space-y-5 text-xs">
+      {/* Supervision Cleanup Notice if leftover test worker documents exist in Firestore */}
+      {isSupervisionReader && profileResolution.detectedTestWorkers.length > 0 && (
+        <AlertBanner tone="warning">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <span>
+              {profileResolution.detectedTestWorkers.length} fiche(s) de test détectée(s) et masquée(s) automatiquement de l’espace travailleur :{' '}
+              <strong>
+                {profileResolution.detectedTestWorkers
+                  .map((w) => `${w.fullName}${w.professionalId ? ` (${w.professionalId})` : ''}`)
+                  .join(', ')}
+              </strong>
+              .
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {profileResolution.detectedTestWorkers.map((tw) => (
+                <button
+                  key={tw.id}
+                  type="button"
+                  disabled={deletingTestWorkerId === tw.id}
+                  onClick={async () => {
+                    setDeletingTestWorkerId(tw.id);
+                    try {
+                      await deleteWorker(tw.id);
+                      onNotify(`Fiche test « ${tw.fullName} » supprimée de Firestore.`);
+                    } catch (err) {
+                      onNotify(
+                        err instanceof Error
+                          ? err.message
+                          : 'Impossible de supprimer cette fiche test.'
+                      );
+                    } finally {
+                      setDeletingTestWorkerId(null);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {deletingTestWorkerId === tw.id ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3 h-3" />
+                  )}
+                  <span>Supprimer « {tw.fullName} »</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </AlertBanner>
+      )}
+
+      {/* Owner/DG Supervision Selector (real non-test workers only) */}
+      {isSupervisionPreview && (
+        <div className="p-3.5 rounded-2xl bg-slate-900/75 border border-emerald-400/20 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-slate-300">
+            <strong className="text-emerald-300">Supervision direction</strong> — Affichage des données réelles d’un travailleur :
+          </div>
+          {profileResolution.realWorkers.length > 0 ? (
+            <select
+              aria-label="Sélectionner un travailleur réel à superviser"
+              value={myProfile?.id || ''}
+              onChange={(e) => setSelectedSupervisionWorkerId(e.target.value)}
+              className="px-3 py-1.5 rounded-xl bg-slate-950 border border-emerald-400/35 text-white text-xs font-semibold min-w-[240px]"
+            >
+              {profileResolution.realWorkers.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.fullName} {w.professionalId ? `(${w.professionalId})` : ''} —{' '}
+                  {w.primaryTradeName || w.functionTitle || 'Personnel ICDD'}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="text-amber-200 font-semibold">
+              Aucun travailleur réel enregistré pour le moment (créez-les dans Project Manager → Travailleurs).
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Worker Identity & Quick Action Card (Carnet Terrain — Émeraude) */}
       <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-slate-900/90 via-slate-900/85 to-emerald-950/25 border border-emerald-400/25 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          {!headerAvatarError && (myProfile?.photoUrl || userProfile?.photoUrl || user?.photoURL) ? (
+          {!headerAvatarError && headerPhotoSrc ? (
             <img
-              src={myProfile?.photoUrl || userProfile?.photoUrl || user?.photoURL || ''}
+              src={headerPhotoSrc}
               alt={myProfile?.fullName || userProfile?.displayName || 'Profil travailleur'}
               loading="lazy"
               className="w-13 h-13 rounded-2xl object-cover border-2 border-emerald-400/50 shrink-0 bg-slate-800"
@@ -509,7 +660,7 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
             <StatCard
               accent="emerald"
               label="Rapports soumis"
-              value={reports.length}
+              value={scopedReports.length}
               icon={<FileText className="w-4 h-4 text-slate-300" />}
               onClick={() => setSection('tasks')}
             />
@@ -563,14 +714,14 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
             title={`Notifications récentes (${unreadNotifs.length} non lue(s))`}
             subtitle="Cliquez sur une notification pour la marquer comme lue"
           >
-            {notifications.length === 0 ? (
+            {scopedNotifications.length === 0 ? (
               <EmptyState
                 icon={<Bell className="w-5 h-5" />}
                 title="Aucune notification pour le moment"
               />
             ) : (
               <div className="space-y-2">
-                {notifications.slice(0, 6).map((n) => (
+                {scopedNotifications.slice(0, 6).map((n) => (
                   <button
                     key={n.id}
                     type="button"
@@ -937,9 +1088,9 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
             {(
               [
                 { id: 'open', label: `Ouvertes (${openTasks.length})` },
-                { id: 'blocked', label: `Bloquées (${tasks.filter((t) => t.status === 'blocked').length})` },
-                { id: 'approved', label: `Validées (${tasks.filter((t) => t.status === 'approved').length})` },
-                { id: 'all', label: `Toutes (${tasks.length})` },
+                { id: 'blocked', label: `Bloquées (${scopedTasks.filter((t) => t.status === 'blocked').length})` },
+                { id: 'approved', label: `Validées (${scopedTasks.filter((t) => t.status === 'approved').length})` },
+                { id: 'all', label: `Toutes (${scopedTasks.length})` },
               ] as const
             ).map((f) => (
               <button
@@ -1074,7 +1225,9 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
           )
         );
         const records = myProfile?.skillRecords || [];
-        const myPositionRequests = positionRequests.filter((r) => r.workerUid === user?.uid);
+        const myPositionRequests = scopedPositionRequests.filter(
+          (r) => isSupervisionPreview || r.workerUid === user?.uid
+        );
         return (
           <div className="space-y-4">
             <SectionCard
@@ -1281,7 +1434,7 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
                   className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
                 >
                   <option value="">-- Mission concernée --</option>
-                  {assignments.map((a) => (
+                  {scopedAssignments.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.missionCode} · {a.title}
                     </option>
@@ -1390,8 +1543,8 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
             </form>
           </SectionCard>
 
-          <SectionCard title={`Historique de mes rapports (${reports.length})`}>
-            {reports.length === 0 ? (
+          <SectionCard title={`Historique de mes rapports (${scopedReports.length})`}>
+            {scopedReports.length === 0 ? (
               <EmptyState icon={<FileText className="w-5 h-5" />} title="Aucun rapport soumis" />
             ) : (
               <div className="space-y-2.5">
@@ -1449,7 +1602,7 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
                 <PaginationBar
                   page={reportsPage}
                   pageSize={REPORTS_PAGE_SIZE}
-                  totalItems={reports.length}
+                  totalItems={scopedReports.length}
                   onPageChange={setReportsPage}
                   label="rapports"
                 />
@@ -1563,9 +1716,9 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
           primaryTeam={primaryTeam}
           allTeams={teams}
           trades={trades}
-          assignments={assignments}
-          reviews={reviews}
-          positionRequests={positionRequests}
+          assignments={scopedAssignments}
+          reviews={scopedReviews}
+          positionRequests={scopedPositionRequests}
           onUpdateMyWorkerProfile={updateMyWorkerProfile}
           onSubmitPositionRequest={submitPositionRequest}
           onNotify={onNotify}

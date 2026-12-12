@@ -29,6 +29,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 
@@ -1776,6 +1777,75 @@ describe('ICDD + Musala Firestore Security Rules (32 Scenarios)', () => {
         projectCode: 'ICDD-P-2026-001',
         title: 'Hijack',
         active: true,
+      })
+    );
+  });
+
+  it('40. PM CAN provision musala_workers and link workerId on active worker-role users, but CANNOT alter role/status or link non-workers', async () => {
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+    const NEW_WORKER_UID = 'worker_unlinked_1';
+    const NEW_WORKER_ID = `w_${NEW_WORKER_UID}`;
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      const now = Timestamp.now();
+      await setDoc(doc(db, 'users', NEW_WORKER_UID), {
+        uid: NEW_WORKER_UID,
+        email: 'unlinked@icdd.company',
+        displayName: 'Travailleur Nouveau',
+        role: 'worker',
+        status: 'active',
+        workerId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'musala_staff_directory', NEW_WORKER_UID), {
+        uid: NEW_WORKER_UID,
+        displayName: 'Travailleur Nouveau',
+        role: 'worker',
+        status: 'active',
+        workerId: null,
+        updatedAt: now,
+      });
+    });
+
+    // PM atomically provisions worker profile + links users/{uid}.workerId + staff_directory/{uid}.workerId
+    const validBatch = writeBatch(pmDb);
+    validBatch.set(doc(pmDb, 'musala_workers', NEW_WORKER_ID), {
+      id: NEW_WORKER_ID,
+      professionalId: 'ICDD-W-050',
+      userId: NEW_WORKER_UID,
+      fullName: 'Travailleur Nouveau',
+      functionTitle: 'Peintre',
+      specialty: 'Finition',
+      skills: [],
+      status: 'active',
+      updatedAt: serverTimestamp(),
+      createdAt: serverTimestamp(),
+    });
+    validBatch.update(doc(pmDb, 'users', NEW_WORKER_UID), {
+      workerId: NEW_WORKER_ID,
+      updatedAt: serverTimestamp(),
+    });
+    validBatch.update(doc(pmDb, 'musala_staff_directory', NEW_WORKER_UID), {
+      workerId: NEW_WORKER_ID,
+      updatedAt: serverTimestamp(),
+    });
+    await assertSucceeds(validBatch.commit());
+
+    // PM CANNOT escalate or alter user's role or status
+    await assertFails(
+      updateDoc(doc(pmDb, 'users', NEW_WORKER_UID), {
+        role: 'admin',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // PM CANNOT link a workerId onto a client or team_lead account
+    await assertFails(
+      updateDoc(doc(pmDb, 'users', PUBLIC_CLIENT_UID), {
+        workerId: NEW_WORKER_ID,
+        updatedAt: serverTimestamp(),
       })
     );
   });
