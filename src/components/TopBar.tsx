@@ -25,12 +25,16 @@ interface TopBarProps {
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
   openQuoteModal: () => void;
+  isActivelyScrolling?: boolean;
+  isHidden?: boolean;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   activeTab,
   setActiveTab,
   openQuoteModal,
+  isActivelyScrolling = false,
+  isHidden = false,
 }) => {
   const { user, userProfile, loading, favorites } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -64,10 +68,14 @@ export const TopBar: React.FC<TopBarProps> = ({
     setIsMobileMenuOpen(false);
   };
 
+  const shouldHideHeader = isHidden || isActivelyScrolling;
+
   return (
     <header 
       id="top-navigation-bar" 
-      className="w-full z-30 flex-shrink-0 transition-all duration-300 absolute top-0 left-0 right-0 pt-2 sm:pt-3 md:pt-4 px-3 sm:px-6 md:px-8 lg:px-10 xl:px-12 pointer-events-none [&>*]:pointer-events-auto"
+      className={`w-full z-30 flex-shrink-0 transition-all duration-300 absolute top-0 left-0 right-0 pt-2 sm:pt-3 md:pt-4 px-3 sm:px-6 md:px-8 lg:px-10 xl:px-12 pointer-events-none [&>*]:pointer-events-auto transform ${
+        shouldHideHeader ? '-translate-y-20 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
+      }`}
     >
       
       {/* MOBILE TOP HEADER - Unifié et identique sur TOUTES les pages (comme la page home) */}

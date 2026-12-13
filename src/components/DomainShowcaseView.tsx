@@ -69,6 +69,9 @@ export const DomainShowcaseView: React.FC<DomainShowcaseViewProps> = ({
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [activeScreenIdx, setActiveScreenIdx] = useState(0);
+  const [isBarsVisible, setIsBarsVisible] = useState(true);
+  const scrollStopTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const reappearTimerRef = useRef<NodeJS.Timeout | null>(null);
   const { isLiked, getLikesCount, toggleLike } = useLikes();
 
   const pairs = useMemo(() => chunkPhotosIntoPairs(photos), [photos]);
@@ -82,6 +85,20 @@ export const DomainShowcaseView: React.FC<DomainShowcaseViewProps> = ({
     if (idx !== activeScreenIdx) {
       setActiveScreenIdx(idx);
     }
+
+    // Hide bars immediately on scroll
+    setIsBarsVisible(false);
+
+    // Clear existing timers
+    if (scrollStopTimerRef.current) clearTimeout(scrollStopTimerRef.current);
+    if (reappearTimerRef.current) clearTimeout(reappearTimerRef.current);
+
+    // When scrolling stops, wait 2 seconds then show bars back smoothly
+    scrollStopTimerRef.current = setTimeout(() => {
+      reappearTimerRef.current = setTimeout(() => {
+        setIsBarsVisible(true);
+      }, 2000); // 2 seconds delay after scroll stops
+    }, 200);
   };
 
   const scrollToNextScreen = () => {
@@ -93,10 +110,14 @@ export const DomainShowcaseView: React.FC<DomainShowcaseViewProps> = ({
 
   return (
     <div className="relative w-full h-full min-h-0 bg-slate-950 overflow-hidden select-none">
-      {/* Floating Domain Chrome Bar positioned safely below TopBar */}
-      <div className="fixed top-[62px] sm:top-[76px] inset-x-0 z-20 px-2.5 sm:px-5 pointer-events-none">
+      {/* Floating Domain Chrome Bar positioned safely below TopBar with light glassmorphism & auto-hide/2s timeout */}
+      <div
+        className={`fixed top-[62px] sm:top-[76px] inset-x-0 z-20 px-2.5 sm:px-5 pointer-events-none transition-all duration-500 transform ${
+          isBarsVisible ? 'translate-y-0 opacity-100' : '-translate-y-12 opacity-0 pointer-events-none'
+        }`}
+      >
         <div className="max-w-[1720px] mx-auto flex flex-col gap-2 pointer-events-auto">
-          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-slate-950/75 backdrop-blur-xl border border-white/15 shadow-xl">
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-slate-950/35 backdrop-blur-xl border border-white/12 shadow-xl">
             <div className="flex items-center gap-2 min-w-0">
               {onBackHome && (
                 <button
@@ -147,7 +168,7 @@ export const DomainShowcaseView: React.FC<DomainShowcaseViewProps> = ({
             </div>
           </div>
 
-          {/* Domain Switcher Strip */}
+          {/* Domain Switcher Strip with light glassmorphism */}
           <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
             {DOMAIN_SHOWCASE_META.map((dom) => {
               const isActive = selectedCategory === dom.id;
@@ -162,8 +183,8 @@ export const DomainShowcaseView: React.FC<DomainShowcaseViewProps> = ({
                   }}
                   className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap transition cursor-pointer shrink-0 border ${
                     isActive
-                      ? 'bg-[#005EA6] text-white border-sky-400/60 shadow-md'
-                      : 'bg-slate-950/70 backdrop-blur-md text-slate-200 border-white/15 hover:bg-slate-900'
+                      ? 'bg-[#005EA6]/90 backdrop-blur-md text-white border-sky-400/60 shadow-md'
+                      : 'bg-slate-950/35 backdrop-blur-xl text-slate-200 border-white/12 hover:bg-slate-900/50'
                   }`}
                 >
                   {dom.shortLabel}

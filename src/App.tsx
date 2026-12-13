@@ -68,7 +68,8 @@ export default function App() {
 
   const setActiveTab = (tab: NavTab) => {
     if (tab === 'realisations' && activeTab !== 'realisations') {
-      setRealisationsViewMode('grid');
+      setSelectedRealisationCategory('Décoration');
+      setRealisationsViewMode('domain_split');
     }
     setActiveTabState(tab);
     if (tab !== 'musala') {
@@ -98,27 +99,34 @@ export default function App() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
-  const [selectedRealisationCategory, setSelectedRealisationCategory] = useState<RealisationCategory>('Tous');
-  const [realisationsViewMode, setRealisationsViewMode] = useState<'grid' | 'domain_split'>('grid');
+  const [selectedRealisationCategory, setSelectedRealisationCategory] = useState<RealisationCategory>('Décoration');
+  const [realisationsViewMode, setRealisationsViewMode] = useState<'grid' | 'domain_split'>('domain_split');
 
-  // État de défilement vers le bas pour afficher la barre de navigation uniquement après défilement
+  // État de défilement vers le bas et défilement actif
   const [isScrolledDown, setIsScrolledDown] = useState(false);
+  const [isActivelyScrolling, setIsActivelyScrolling] = useState(false);
 
   useEffect(() => {
+    let scrollTimeout: NodeJS.Timeout;
     const handleScroll = (e: Event) => {
       const target = e.target as HTMLElement;
-      if (target && typeof target.scrollTop === 'number') {
-        setIsScrolledDown(target.scrollTop > 60);
-      } else {
-        const docScroll = document.documentElement.scrollTop || document.body.scrollTop || window.scrollY || 0;
-        setIsScrolledDown(docScroll > 60);
-      }
+      const scrollTop = target && typeof target.scrollTop === 'number'
+        ? target.scrollTop
+        : (document.documentElement.scrollTop || document.body.scrollTop || window.scrollY || 0);
+
+      setIsScrolledDown(scrollTop > 60);
+      setIsActivelyScrolling(true);
+
+      clearTimeout(scrollTimeout);
+      scrollTimeout = setTimeout(() => {
+        setIsActivelyScrolling(false);
+      }, 250); // Reappear immediately 250ms after scroll stops
     };
 
-    // Phase de capture pour capter le scroll de tous les conteneurs enfants (dont #accueil-view-container)
     window.addEventListener('scroll', handleScroll, true);
     return () => {
       window.removeEventListener('scroll', handleScroll, true);
+      clearTimeout(scrollTimeout);
     };
   }, []);
 
@@ -139,6 +147,7 @@ export default function App() {
   const [preselectedProjectForQuote, setPreselectedProjectForQuote] = useState<Project | null>(null);
 
   const isDetailModalVisible = Boolean(selectedProject) || isRealisationModalOpen;
+  const isAnyModalOrFormOpen = isDetailModalVisible || isQuoteModalOpen;
 
   const { realisations: liveProjects, isUsingStaticFallback: realisationsFallback } = useRealisations();
   const { config: homepageConfig } = useHomepageConfig();
@@ -209,22 +218,21 @@ export default function App() {
           <div className="absolute inset-0 bg-black/35" />
         </div>
 
-        {/* Sidebar Navigation & Top Header Bar (masqués sur ProjectDetailModal) */}
-        {!isDetailModalVisible && (
-          <>
-            <SidebarNav
-              activeTab={activeTab}
-              setActiveTab={setActiveTab}
-              isScrolledDown={isScrolledDown}
-            />
+        {/* Sidebar Navigation & Top Header Bar */}
+        <SidebarNav
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          isActivelyScrolling={isActivelyScrolling}
+          isHidden={isAnyModalOrFormOpen}
+        />
 
-            <TopBar
-              activeTab={activeTab}
-              setActiveTab={setActiveTab}
-              openQuoteModal={() => handleOpenQuoteModal()}
-            />
-          </>
-        )}
+        <TopBar
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          openQuoteModal={() => handleOpenQuoteModal()}
+          isActivelyScrolling={isActivelyScrolling}
+          isHidden={isAnyModalOrFormOpen}
+        />
 
         {/* Main Dynamic View Content */}
         <div className="relative z-20 flex-1 min-h-0 w-full overflow-hidden flex flex-col">

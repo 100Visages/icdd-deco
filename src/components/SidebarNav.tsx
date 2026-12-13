@@ -5,15 +5,17 @@ import { NavTab } from '../types';
 interface SidebarNavProps {
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
-  isScrolledDown?: boolean;
+  isActivelyScrolling?: boolean;
+  isHidden?: boolean;
 }
 
 export const SidebarNav: React.FC<SidebarNavProps> = ({
   activeTab,
   setActiveTab,
-  isScrolledDown = false,
+  isActivelyScrolling = false,
+  isHidden = false,
 }) => {
-  const shouldShowMobileNav = activeTab === 'accueil' ? isScrolledDown : true;
+  const shouldShowMobileNav = !isHidden && !isActivelyScrolling;
 
   const navItems = [
     { id: 'accueil' as NavTab, label: 'Accueil', icon: Home },
@@ -24,7 +26,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   return (
     <nav
       id="mobile-bottom-navigation"
-      className={`md:hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-40 transition-all duration-400 ease-out transform ${
+      className={`md:hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-40 transition-all duration-300 ease-out transform ${
         shouldShowMobileNav
           ? 'translate-y-0 opacity-100 pointer-events-auto scale-100 shadow-2xl'
           : 'translate-y-20 opacity-0 pointer-events-none scale-95'
