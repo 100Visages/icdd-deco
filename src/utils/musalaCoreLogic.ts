@@ -21,6 +21,7 @@ import type {
   MusalaOrder,
   MusalaProject,
   MusalaSettings,
+  MusalaStaffDirectoryEntry,
   MusalaStage,
   MusalaTeam,
   MusalaTeamHistoryEntry,
@@ -30,6 +31,7 @@ import type {
   SkillLevel,
   SkillValidationHistoryEntry,
   TeamMemberHistoryEntry,
+  WorkerAvailability,
   WorkerEligibilityBlockingCode,
   WorkerMatchingEvaluation,
   WorkerSkillRecord,
@@ -2281,4 +2283,204 @@ export function resolveWorkerWorkspaceProfile(params: {
     detectedTestWorkers: [],
   };
 }
+
+// ============================================================================
+// WORKER PROVISIONING & UNIFIED TEAM CANDIDATE RESOLUTION (USERS role=='worker')
+// ============================================================================
+
+export function buildDeterministicWorkerId(uid: string): string {
+  const cleaned = uid.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '') || 'user';
+  return `w_${cleaned}`.slice(0, 128);
+}
+
+export function buildProvisionedWorkerFromUser(params: {
+  uid: string;
+  workerId?: string;
+  professionalId: string;
+  displayName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  photoUrl?: string | null;
+  primaryTradeId?: string;
+  primaryTradeCode?: string;
+  primaryTradeName?: string;
+  functionTitle?: string;
+  specialty?: string;
+  secondarySpecialties?: string[];
+  skills?: string[];
+  availability?: WorkerAvailability;
+  teamId?: string;
+  hireDate?: string;
+}): MusalaWorker {
+  const nameFromParts = [params.firstName?.trim(), params.lastName?.trim()]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  const emailHandle = (params.email || '').split('@')[0]?.trim() || '';
+  const resolvedFullName = (
+    (params.displayName || '').trim() ||
+    nameFromParts ||
+    emailHandle ||
+    'Travailleur ICDD'
+  ).slice(0, 120);
+
+  const availability: WorkerAvailability = params.availability || 'available';
+  const resolvedTitle = (
+    (params.functionTitle || '').trim() ||
+    (params.primaryTradeName || '').trim() ||
+    'Technicien polyvalent'
+  ).slice(0, 120);
+
+  return {
+    id: params.workerId || buildDeterministicWorkerId(params.uid),
+    professionalId: params.professionalId,
+    userId: params.uid,
+    fullName: resolvedFullName,
+    ...(params.firstName?.trim() ? { firstName: params.firstName.trim().slice(0, 80) } : {}),
+    ...(params.lastName?.trim() ? { lastName: params.lastName.trim().slice(0, 80) } : {}),
+    photoUrl: (params.photoUrl || '').trim(),
+    functionTitle: resolvedTitle,
+    ...(params.primaryTradeId ? { primaryTradeId: params.primaryTradeId } : {}),
+    ...(params.primaryTradeCode ? { primaryTradeCode: params.primaryTradeCode } : {}),
+    ...(params.primaryTradeName ? { primaryTradeName: params.primaryTradeName } : {}),
+    specialty: (params.specialty || '').trim() || 'Travaux & finition',
+    secondarySpecialties: params.secondarySpecialties || [],
+    skills: params.skills || [],
+    verifiedSkills: [],
+    skillLevel: 'intermediaire',
+    availability,
+    phone: (params.phone || '').trim() || '+243',
+    email: (params.email || '').trim(),
+    status: availability === 'on_leave' ? 'on_leave' : 'active',
+    hireDate: params.hireDate || new Date().toISOString().split('T')[0],
+    ...(params.teamId ? { teamId: params.teamId } : {}),
+    teamHistory: [],
+  };
+}
+
+export interface TeamWorkerCandidate {
+  kind: 'worker_doc' | 'worker_user';
+  selectionKey: string;
+  workerId: string | null;
+  uid: string | null;
+  displayName: string;
+  professionalId?: string;
+  functionTitle: string;
+  email?: string;
+  phone?: string;
+  photoUrl?: string;
+  teamId?: string;
+  primaryTeamName?: string;
+  status: string;
+  needsProvisioning: boolean;
+}
+
+export function resolveTeamWorkerCandidates(params: {
+  workers: MusalaWorker[];
+  staffDirectory?: MusalaStaffDirectoryEntry[];
+  users?: Array<{
+    uid: string;
+    displayName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    photoUrl?: string | null;
+    role: string;
+    status: string;
+    workerId?: string | null;
+  }>;
+  currentMemberIds?: string[];
+}): TeamWorkerCandidate[] {
+  const { workers, staffDirectory = [], users = [], currentMemberIds = [] } = params;
+  const currentSet = new Set(currentMemberIds);
+
+  const workerIds = new Set(workers.map((w) => w.id));
+  const linkedUids = new Set(
+    workers.map((w) => (w.userId || '').trim()).filter(Boolean)
+  );
+
+  const workerDocCandidates: TeamWorkerCandidate[] = workers
+    .filter((w) => !isTestWorkerRecord(w) || currentSet.has(w.id))
+    .map((w) => ({
+      kind: 'worker_doc' as const,
+      selectionKey: w.id,
+      workerId: w.id,
+      uid: w.userId || null,
+      displayName: w.fullName,
+      professionalId: w.professionalId,
+      functionTitle: w.primaryTradeName || w.functionTitle || 'Technicien',
+      email: w.email,
+      phone: w.phone,
+      photoUrl: w.photoUrl,
+      teamId: w.teamId,
+      primaryTeamName: w.primaryTeamName,
+      status: w.status,
+      needsProvisioning: false,
+    }));
+
+  const mergedUsers = new Map<
+    string,
+    {
+      uid: string;
+      displayName: string;
+      email?: string;
+      phone?: string;
+      photoUrl?: string;
+      role: string;
+      status: string;
+      workerId: string | null;
+    }
+  >();
+
+  for (const s of staffDirectory) {
+    mergedUsers.set(s.uid, {
+      uid: s.uid,
+      displayName: s.displayName || s.uid,
+      role: s.role,
+      status: s.status,
+      workerId: s.workerId ?? null,
+    });
+  }
+  for (const u of users) {
+    mergedUsers.set(u.uid, {
+      uid: u.uid,
+      displayName: (u.displayName || u.email || u.uid).trim(),
+      email: u.email || undefined,
+      phone: u.phone || undefined,
+      photoUrl: u.photoUrl || undefined,
+      role: u.role,
+      status: u.status,
+      workerId: u.workerId ?? null,
+    });
+  }
+
+  const userCandidates: TeamWorkerCandidate[] = [];
+  for (const u of mergedUsers.values()) {
+    if (u.status !== 'active' || u.role !== 'worker') continue;
+    if (isTestUserAccount({ displayName: u.displayName, email: u.email })) continue;
+    if (linkedUids.has(u.uid)) continue;
+    if (u.workerId && workerIds.has(u.workerId)) continue;
+
+    userCandidates.push({
+      kind: 'worker_user',
+      selectionKey: `user:${u.uid}`,
+      workerId: null,
+      uid: u.uid,
+      displayName: u.displayName,
+      functionTitle: 'Compte Travailleur (prêt à intégrer)',
+      email: u.email,
+      phone: u.phone,
+      photoUrl: u.photoUrl,
+      status: u.status,
+      needsProvisioning: true,
+    });
+  }
+
+  workerDocCandidates.sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
+  userCandidates.sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
+
+  return [...workerDocCandidates, ...userCandidates];
+}
+
 

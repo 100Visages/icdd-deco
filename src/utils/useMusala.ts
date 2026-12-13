@@ -1856,6 +1856,7 @@ export function useMusalaWorkers(enabled = true) {
     error,
     saveWorker,
     saveWorkerWithTeamSync,
+    provisionWorkerFromUser,
     updateMyWorkerProfile,
     updateWorkerOfficialPosition,
     declareWorkerSkill,
