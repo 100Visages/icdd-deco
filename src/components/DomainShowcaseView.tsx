@@ -255,14 +255,14 @@ export const DomainShowcaseView: React.FC<DomainShowcaseViewProps> = ({
                           : ''
                       }`}
                     >
-                      {/* Full-bleed image taking 100% of its split block */}
+                      {/* Full-bleed image taking 100% of its split block with smooth zoom/movement effect */}
                       <img
                         src={photo.image}
                         alt={`${photo.title} — ${photo.location}`}
                         loading={screenIdx === 0 ? 'eager' : 'lazy'}
                         decoding="async"
                         referrerPolicy="no-referrer"
-                        className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-105"
+                        className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-1000 ease-out group-hover:scale-110 group-active:scale-105 scale-100"
                       />
 
                       {/* Measured gradient scrim for guaranteed legibility */}

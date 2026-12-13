@@ -148,6 +148,7 @@ export default function App() {
 
   const isDetailModalVisible = Boolean(selectedProject) || isRealisationModalOpen;
   const isAnyModalOrFormOpen = isDetailModalVisible || isQuoteModalOpen;
+  const isTopBarAndNavHidden = isAnyModalOrFormOpen || isActivelyScrolling || (activeTab === 'accueil' && !isScrolledDown);
 
   const { realisations: liveProjects, isUsingStaticFallback: realisationsFallback } = useRealisations();
   const { config: homepageConfig } = useHomepageConfig();
@@ -223,7 +224,7 @@ export default function App() {
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           isActivelyScrolling={isActivelyScrolling}
-          isHidden={isAnyModalOrFormOpen}
+          isHidden={isTopBarAndNavHidden}
         />
 
         <TopBar
@@ -231,7 +232,7 @@ export default function App() {
           setActiveTab={setActiveTab}
           openQuoteModal={() => handleOpenQuoteModal()}
           isActivelyScrolling={isActivelyScrolling}
-          isHidden={isAnyModalOrFormOpen}
+          isHidden={isTopBarAndNavHidden}
         />
 
         {/* Main Dynamic View Content */}

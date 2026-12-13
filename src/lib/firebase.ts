@@ -165,18 +165,4 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Connection test on boot (optional & non-blocking)
-export async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && (error.message.includes('the client is offline') || error.message.includes('unavailable'))) {
-      console.warn("Firestore running in offline or long-polling fallback mode.");
-    }
-  }
-}
-
-// Automatically verify connection on module load in browser without blocking
-if (typeof window !== 'undefined') {
-  testConnection().catch(() => {});
-}
+// Connection test removed to prevent 10s backend timeout warnings in offline/unseeded environments
