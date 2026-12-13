@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Project, NavTab, RealisationCategory } from '../types';
+import { HomepageConfig, Project, NavTab, RealisationCategory } from '../types';
 import { 
   ArrowRight, 
   Sparkles, 
@@ -31,6 +31,7 @@ import {
   Sofa
 } from 'lucide-react';
 import { ICDD_PROJECTS, ICDD_ASSETS } from '../data/projects';
+import { mergeHomepageConfig } from '../utils/useAppData';
 import { MobileHomeContent } from './MobileHomeContent';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
 
@@ -41,6 +42,7 @@ interface HeroOverlayProps {
   openQuoteModal: () => void;
   setActiveTab: (tab: NavTab) => void;
   onSelectCategory?: (category: RealisationCategory) => void;
+  homepageConfig?: HomepageConfig | null;
 }
 
 export const HeroOverlay: React.FC<HeroOverlayProps> = ({
@@ -50,7 +52,13 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   openQuoteModal,
   setActiveTab,
   onSelectCategory,
+  homepageConfig,
 }) => {
+  const resolvedHomeConfig = React.useMemo(
+    () => mergeHomepageConfig(homepageConfig),
+    [homepageConfig]
+  );
+
   // Filtre actif pour les réalisations présentées sur la page d'accueil
   const [homeCategoryFilter, setHomeCategoryFilter] = useState<RealisationCategory>('Tous');
 
@@ -64,51 +72,14 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   const [photosShownInCycle, setPhotosShownInCycle] = useState<number>(0);
   const [mainPhotoKey, setMainPhotoKey] = useState<number>(0);
 
-  // Photos de réalisations d'exception réalisées par ICDD
-  const heroMobilePhotos = [
-    {
-      src: ICDD_ASSETS.r19,
-      alt: 'Salon Contemporain & Lignes Épurées réalisé par ICDD',
-      title: 'Salon Contemporain & Lignes Épurées',
-      category: 'Déco Maison • Appartement',
-      location: 'Kinshasa, Gombe',
-    },
-    {
-      src: ICDD_ASSETS.r16,
-      alt: 'Habillage Mural Tasseaux de Bois & Marbre Noir par ICDD',
-      title: 'Habillage Mural Tasseaux & Marbre',
-      category: 'Déco Maison • Appartement',
-      location: 'Kinshasa, Ngaliema',
-    },
-    {
-      src: ICDD_ASSETS.bureau1,
-      alt: 'Bureau Exécutif & Espace de Travail Contemporain par ICDD',
-      title: 'Bureau Exécutif Contemporain',
-      category: 'Déco Bureau',
-      location: 'Kinshasa, Gombe',
-    },
-    {
-      src: ICDD_ASSETS.cuisine1,
-      alt: 'Cuisine Moderne Américaine & Îlot Central sur mesure par ICDD',
-      title: 'Cuisine Moderne Sur-Mesure',
-      category: 'Déco Cuisine',
-      location: 'Kinshasa, Gombe',
-    },
-    {
-      src: ICDD_ASSETS.r22,
-      alt: 'Espace de Vie & Décoration Contemporaine par ICDD',
-      title: 'Espace de Vie & Décoration Contemporaine',
-      category: 'Déco Maison • Appartement',
-      location: 'Kinshasa, Macampagne',
-    },
-    {
-      src: ICDD_ASSETS.chambre2,
-      alt: 'Suite Parentale & Staff Profilé Lumineux par ICDD',
-      title: 'Suite Parentale & Staff Lumineux',
-      category: 'Déco Maison • Chambre',
-      location: 'Kinshasa, Mont-Fleury',
-    },
-  ];
+  // Photos de réalisations d'exception réalisées par ICDD (pilotées par Admin)
+  const heroMobilePhotos = resolvedHomeConfig.heroSlides.map((slide) => ({
+    src: slide.image,
+    alt: slide.title,
+    title: slide.title,
+    category: slide.category,
+    location: slide.location,
+  }));
   const [currentHeroPhotoIdx, setCurrentHeroPhotoIdx] = useState<number>(0);
 
   // Sitora UI Interactive State (Heart/Like, Share)
@@ -222,90 +193,12 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
 
   const realisationsRef = useRef<HTMLDivElement>(null);
 
-  // Défilement automatique toutes les 2 secondes avec les photos choisies pour le HeroOverlay
-  const heroRealisationSlides = [
-    {
-      id: 'hero-icdd-real-19',
-      title: 'Salon Contemporain & Lignes Épurées',
-      subtitle: 'Harmonie des enduits fins, éclairage indirect tamisé et agencement sur mesure.',
-      category: 'Déco Maison • Appartement',
-      location: 'Kinshasa, Gombe',
-      image: ICDD_ASSETS.r19,
-      targetProject: projects.find((p) => p.id === 'appartement-moderne-kinshasa') || projects[0],
-    },
-    {
-      id: 'hero-icdd-real-16',
-      title: 'Habillage Mural Tasseaux & Marbre Noir',
-      subtitle: 'Combinaison raffinée de tasseaux de bois nobles, marbre sombre poli et rubans LED intégrés.',
-      category: 'Déco Maison • Habillage Mural',
-      location: 'Kinshasa, Ngaliema',
-      image: ICDD_ASSETS.r16,
-      targetProject: projects.find((p) => p.id === 'realisation-suite-moderne-kinshasa') || projects[0],
-    },
-    {
-      id: 'hero-icdd-bureau-1',
-      title: 'Bureau Exécutif & Espace de Direction',
-      subtitle: 'Agencement professionnel contemporain, habillage mural acoustique et éclairage ergonomique.',
-      category: 'Déco Bureau',
-      location: 'Kinshasa, Gombe',
-      image: ICDD_ASSETS.bureau1,
-      targetProject: projects.find((p) => p.id === 'bureau-direction-moderne-kinshasa') || projects[0],
-    },
-    {
-      id: 'hero-icdd-cuisine-1',
-      title: 'Cuisine Moderne Américaine & Îlot Central',
-      subtitle: 'Conception sur-mesure haut de gamme, placards intégrés et finitions laquées.',
-      category: 'Déco Cuisine',
-      location: 'Kinshasa, Gombe',
-      image: ICDD_ASSETS.cuisine1,
-      targetProject: projects.find((p) => p.id === 'cuisine-moderne-sur-mesure-kinshasa') || projects[0],
-    },
-    {
-      id: 'hero-icdd-real-22',
-      title: 'Espace de Vie & Décoration Contemporaine',
-      subtitle: 'Harmonie des volumes, boiseries décoratives et finitions soignées.',
-      category: 'Déco Maison • Séjour',
-      location: 'Kinshasa, Macampagne',
-      image: ICDD_ASSETS.r22,
-      targetProject: projects.find((p) => p.id === 'appartement-lounge-ngaliema') || projects[0],
-    },
-    {
-      id: 'hero-icdd-chambre-2',
-      title: 'Suite Parentale & Staff Profilé Lumineux',
-      subtitle: 'Ambiance reposante, tête de lit sur-mesure et éclairage d’ambiance indirect.',
-      category: 'Déco Maison • Chambre',
-      location: 'Kinshasa, Mont-Fleury',
-      image: ICDD_ASSETS.chambre2,
-      targetProject: projects.find((p) => p.id === 'chambre-suite-royale-gombe') || projects[0],
-    },
-    {
-      id: 'hero-real-project-3',
-      title: 'Salon Royal – Reliefs 3D & Dorures',
-      subtitle: 'Enduits structurés artistiques, feuilles de dorure et mise en lumière rasante.',
-      category: 'Déco Maison • Top Modèle',
-      location: 'Kinshasa, Gombe',
-      image: ICDD_ASSETS.project3,
-      targetProject: projects.find((p) => p.id === 'residence-top-modele') || projects[0],
-    },
-    {
-      id: 'hero-real-project-1',
-      title: 'Salon Contemporain – Finition Gold & Boiseries',
-      subtitle: 'Enduits veloutés, mobilier haut standing et boiseries d’exception.',
-      category: 'Déco Maison • Finition Gold',
-      location: 'Kinshasa, Ngaliema',
-      image: ICDD_ASSETS.project1,
-      targetProject: projects.find((p) => p.id === 'suite-gold-prestige') || projects[0],
-    },
-    {
-      id: 'hero-deco-chambre-5',
-      title: 'Chambre Moderne & Mur d’Accent Bois',
-      subtitle: 'Camaïeux doux, textures chaleureuses et éclairage d’ambiance feutré.',
-      category: 'Déco Maison • Chambre',
-      location: 'Kinshasa, Ngaliema',
-      image: ICDD_ASSETS.chambre5,
-      targetProject: projects.find((p) => p.id === 'chambre-cosy-moderne-ngaliema') || projects[0],
-    },
-  ];
+  // Défilement automatique avec les slides configurés par l'Admin (fallback statique si vide)
+  const heroRealisationSlides = resolvedHomeConfig.heroSlides.map((slide) => ({
+    ...slide,
+    targetProject:
+      (slide.projectId ? projects.find((p) => p.id === slide.projectId) : undefined) || projects[0],
+  }));
 
   const [currentSlideIndex, setCurrentSlideIndex] = useState<number>(0);
   const [isHovered, setIsHovered] = useState<boolean>(false);
@@ -383,7 +276,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               }`}
             >
               <img
-                src="/IMG_0385.png"
+                src={resolvedHomeConfig.mobileHeroMainImage || '/IMG_0385.png'}
                 alt="ICDD Décoration & Architecture d'Intérieur Kinshasa"
                 className={`w-full h-full object-cover object-center brightness-[0.78] contrast-[1.05] ${
                   mobileMediaMode === 'main' ? 'animate-kenburns' : ''
@@ -807,6 +700,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
           openQuoteModal={openQuoteModal}
           setActiveTab={setActiveTab}
           onExploreCategory={handleExploreCategory}
+          homepageConfig={homepageConfig}
         />
 
         {/* DESKTOP EXPERIENCE (rendu PC préservé) */}
@@ -881,7 +775,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
               >
                 <img
-                  src={ICDD_ASSETS.r7}
+                  src={resolvedHomeConfig.universeOverrides?.Décoration?.image || ICDD_ASSETS.r7}
                   alt="Salons contemporains et royaux par ICDD à Kinshasa"
                   className="absolute inset-0 w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
                   referrerPolicy="no-referrer"
@@ -897,10 +791,10 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 <div className="relative z-10 flex items-center justify-between gap-2">
                   <div className="bg-slate-950/70 backdrop-blur-md px-3 py-1.5 rounded-full text-[11px] font-medium text-white border border-white/20 shadow-xs flex items-center gap-1.5">
                     <Sofa className="w-3.5 h-3.5 text-[#00D7FF]" />
-                    <span>Salons & Réceptions VIP</span>
+                    <span>{resolvedHomeConfig.universeOverrides?.Décoration?.kicker || 'Salons & Réceptions VIP'}</span>
                   </div>
                   <div className="bg-white/95 backdrop-blur-md px-3 py-1 rounded-full text-[11px] font-semibold text-slate-900 border border-white/70 shadow-xs">
-                    Dès 350 $
+                    {resolvedHomeConfig.universeOverrides?.Décoration?.startingLabel || 'Dès 350 $'}
                   </div>
                 </div>
 
@@ -910,7 +804,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
 
                   <div>
                     <h3 className="text-xl sm:text-2xl font-light text-white tracking-tight group-hover:text-sky-200 transition-colors">
-                      Salons Contemporains & Royaux
+                      {resolvedHomeConfig.universeOverrides?.Décoration?.title || 'Salons Contemporains & Royaux'}
                     </h3>
                     <p className="text-xs text-slate-300 font-light mt-1 line-clamp-2">
                       Stuc vénitien haut de gamme, corniches lumineuses, marbre de Carrare et agencement d'art pour villas privées.
@@ -945,7 +839,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
               >
                 <img
-                  src={ICDD_ASSETS.cuisine3}
+                  src={resolvedHomeConfig.universeOverrides?.Cuisines?.image || ICDD_ASSETS.cuisine3}
                   alt="Cuisines d'architecte sur mesure par ICDD à Kinshasa"
                   className="absolute inset-0 w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
                   referrerPolicy="no-referrer"
@@ -959,10 +853,10 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 <div className="relative z-10 flex items-center justify-between gap-2">
                   <div className="bg-slate-950/70 backdrop-blur-md px-3 py-1.5 rounded-full text-[11px] font-medium text-white border border-white/20 shadow-xs flex items-center gap-1.5">
                     <ChefHat className="w-3.5 h-3.5 text-[#00D7FF]" />
-                    <span>Cuisines & Art Culinaire</span>
+                    <span>{resolvedHomeConfig.universeOverrides?.Cuisines?.kicker || 'Cuisines & Art Culinaire'}</span>
                   </div>
                   <div className="bg-white/95 backdrop-blur-md px-3 py-1 rounded-full text-[11px] font-semibold text-slate-900 border border-white/70 shadow-xs">
-                    Dès 500 $
+                    {resolvedHomeConfig.universeOverrides?.Cuisines?.startingLabel || 'Dès 500 $'}
                   </div>
                 </div>
 
@@ -971,7 +865,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
 
                   <div>
                     <h3 className="text-xl sm:text-2xl font-light text-white tracking-tight group-hover:text-sky-200 transition-colors">
-                      Cuisines Épurées sur Mesure
+                      {resolvedHomeConfig.universeOverrides?.Cuisines?.title || 'Cuisines Épurées sur Mesure'}
                     </h3>
                     <p className="text-xs text-slate-300 font-light mt-1 line-clamp-2">
                       Plans en quartz Calacatta, îlots conviviaux rétroéclairés, façades laquées anti-traces et quincaillerie invisible.
@@ -1004,7 +898,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
               >
                 <img
-                  src={ICDD_ASSETS.sp3}
+                  src={resolvedHomeConfig.universeOverrides?.Staff?.image || ICDD_ASSETS.sp3}
                   alt="Staff et faux-plafonds sculptés par les maîtres artisans ICDD"
                   className="absolute inset-0 w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
                   referrerPolicy="no-referrer"
@@ -1018,10 +912,10 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 <div className="relative z-10 flex items-center justify-between gap-2">
                   <div className="bg-slate-950/70 backdrop-blur-md px-3 py-1.5 rounded-full text-[11px] font-medium text-white border border-white/20 shadow-xs flex items-center gap-1.5">
                     <Layers className="w-3.5 h-3.5 text-[#00D7FF]" />
-                    <span>Staff & Plâtres Sculptés</span>
+                    <span>{resolvedHomeConfig.universeOverrides?.Staff?.kicker || 'Staff & Plâtres Sculptés'}</span>
                   </div>
                   <div className="bg-white/95 backdrop-blur-md px-3 py-1 rounded-full text-[11px] font-semibold text-slate-900 border border-white/70 shadow-xs">
-                    Dès 250 $
+                    {resolvedHomeConfig.universeOverrides?.Staff?.startingLabel || 'Dès 250 $'}
                   </div>
                 </div>
 
@@ -1030,7 +924,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
 
                   <div>
                     <h3 className="text-xl sm:text-2xl font-light text-white tracking-tight group-hover:text-sky-200 transition-colors">
-                      Staff, Rosaces & Gorges LED
+                      {resolvedHomeConfig.universeOverrides?.Staff?.title || 'Staff, Rosaces & Gorges LED'}
                     </h3>
                     <p className="text-xs text-slate-300 font-light mt-1 line-clamp-2">
                       Faux-plafonds suspendus, corniches artistiques en plâtre fibré et gorges lumineuses invisibles pour magnifier vos volumes.
@@ -1063,7 +957,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
               >
                 <img
-                  src={ICDD_ASSETS.porte2}
+                  src={resolvedHomeConfig.universeOverrides?.Portes?.image || ICDD_ASSETS.porte2}
                   alt="Portes d'intérieur isophoniques contemporaines posées par ICDD"
                   className="absolute inset-0 w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
                   referrerPolicy="no-referrer"
@@ -1077,10 +971,10 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 <div className="relative z-10 flex items-center justify-between gap-2">
                   <div className="bg-slate-950/70 backdrop-blur-md px-3 py-1.5 rounded-full text-[11px] font-medium text-white border border-white/20 shadow-xs flex items-center gap-1.5">
                     <DoorClosed className="w-3.5 h-3.5 text-[#00D7FF]" />
-                    <span>Menuiserie & Portes Nobles</span>
+                    <span>{resolvedHomeConfig.universeOverrides?.Portes?.kicker || 'Menuiserie & Portes Nobles'}</span>
                   </div>
                   <div className="bg-white/95 backdrop-blur-md px-3 py-1 rounded-full text-[11px] font-semibold text-slate-900 border border-white/70 shadow-xs">
-                    Dès 290 $
+                    {resolvedHomeConfig.universeOverrides?.Portes?.startingLabel || 'Dès 290 $'}
                   </div>
                 </div>
 
@@ -1089,7 +983,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
 
                   <div>
                     <h3 className="text-xl sm:text-2xl font-light text-white tracking-tight group-hover:text-sky-200 transition-colors">
-                      Blocs-Portes Isophoniques
+                      {resolvedHomeConfig.universeOverrides?.Portes?.title || 'Blocs-Portes Isophoniques'}
                     </h3>
                     <p className="text-xs text-slate-300 font-light mt-1 line-clamp-2">
                       Portes pleines au design minimaliste affleurant, charnières invisibles magnétiques et isolation acoustique certifiée.
@@ -1122,7 +1016,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
               >
                 <img
-                  src={ICDD_ASSETS.chambre5}
+                  src={resolvedHomeConfig.universeOverrides?.Chambres?.image || ICDD_ASSETS.chambre5}
                   alt="Suites parentales et chambres luxueuses conçues par ICDD"
                   className="absolute inset-0 w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
                   referrerPolicy="no-referrer"
@@ -1136,10 +1030,10 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 <div className="relative z-10 flex items-center justify-between gap-2">
                   <div className="bg-slate-950/70 backdrop-blur-md px-3 py-1.5 rounded-full text-[11px] font-medium text-white border border-white/20 shadow-xs flex items-center gap-1.5">
                     <BedDouble className="w-3.5 h-3.5 text-[#00D7FF]" />
-                    <span>Suites & Espace Nuit</span>
+                    <span>{resolvedHomeConfig.universeOverrides?.Chambres?.kicker || 'Suites & Espace Nuit'}</span>
                   </div>
                   <div className="bg-white/95 backdrop-blur-md px-3 py-1 rounded-full text-[11px] font-semibold text-slate-900 border border-white/70 shadow-xs">
-                    Dès 350 $
+                    {resolvedHomeConfig.universeOverrides?.Chambres?.startingLabel || 'Dès 350 $'}
                   </div>
                 </div>
 
@@ -1148,7 +1042,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
 
                   <div>
                     <h3 className="text-xl sm:text-2xl font-light text-white tracking-tight group-hover:text-sky-200 transition-colors">
-                      Chambres & Têtes de Lit Déco
+                      {resolvedHomeConfig.universeOverrides?.Chambres?.title || 'Chambres & Têtes de Lit Déco'}
                     </h3>
                     <p className="text-xs text-slate-300 font-light mt-1 line-clamp-2">
                       Panneaux muraux en velours capitonné, tasseaux de bois précieux, dressings rétroéclairés et atmosphères calmes.
@@ -1181,7 +1075,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
               >
                 <img
-                  src={ICDD_ASSETS.bureau2}
+                  src={resolvedHomeConfig.universeOverrides?.Bureaux?.image || ICDD_ASSETS.bureau2}
                   alt="Bureaux de direction et espaces professionnels réalisés par ICDD"
                   className="absolute inset-0 w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
                   referrerPolicy="no-referrer"
@@ -1195,10 +1089,10 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 <div className="relative z-10 flex items-center justify-between gap-2">
                   <div className="bg-slate-950/70 backdrop-blur-md px-3 py-1.5 rounded-full text-[11px] font-medium text-white border border-white/20 shadow-xs flex items-center gap-1.5">
                     <Briefcase className="w-3.5 h-3.5 text-[#00D7FF]" />
-                    <span>Bureaux & Salons Exécutifs</span>
+                    <span>{resolvedHomeConfig.universeOverrides?.Bureaux?.kicker || 'Bureaux & Salons Exécutifs'}</span>
                   </div>
                   <div className="bg-white/95 backdrop-blur-md px-3 py-1 rounded-full text-[11px] font-semibold text-slate-900 border border-white/70 shadow-xs">
-                    Dès 350 $
+                    {resolvedHomeConfig.universeOverrides?.Bureaux?.startingLabel || 'Dès 350 $'}
                   </div>
                 </div>
 
@@ -1207,7 +1101,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
 
                   <div>
                     <h3 className="text-xl sm:text-2xl font-light text-white tracking-tight group-hover:text-sky-200 transition-colors">
-                      Cabinets & Bureaux Dirigeants
+                      {resolvedHomeConfig.universeOverrides?.Bureaux?.title || 'Cabinets & Bureaux Dirigeants'}
                     </h3>
                     <p className="text-xs text-slate-300 font-light mt-1 line-clamp-2">
                       Claustras bois nobles, panneaux acoustiques feutrés, bibliothèques intégrées et mobilier sur mesure renforçant l'image de marque.
@@ -1288,7 +1182,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               {/* Photo Showcase */}
               <div className="relative h-64 sm:h-72 w-full overflow-hidden bg-slate-950">
                 <img
-                  src={ICDD_ASSETS.r21}
+                  src={resolvedHomeConfig.savoirFaireImages.salon || ICDD_ASSETS.r21}
                   alt="Salon contemporain réalisé par ICDD"
                   className="w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
                   referrerPolicy="no-referrer"
@@ -1378,7 +1272,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               {/* Photo Showcase */}
               <div className="relative h-64 sm:h-72 w-full overflow-hidden bg-slate-950">
                 <img
-                  src={ICDD_ASSETS.cuisine1}
+                  src={resolvedHomeConfig.savoirFaireImages.cuisine || ICDD_ASSETS.cuisine1}
                   alt="Cuisine contemporaine réalisée par ICDD"
                   className="w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
                   referrerPolicy="no-referrer"
@@ -1468,7 +1362,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               {/* Photo Showcase */}
               <div className="relative h-64 sm:h-72 w-full overflow-hidden bg-slate-950">
                 <img
-                  src={ICDD_ASSETS.sp2}
+                  src={resolvedHomeConfig.savoirFaireImages.staff || ICDD_ASSETS.sp2}
                   alt="Staff et plafonds sculptés par ICDD"
                   className="w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
                   referrerPolicy="no-referrer"
@@ -1561,7 +1455,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               {/* Photo Showcase */}
               <div className="relative h-64 sm:h-72 w-full overflow-hidden bg-slate-950">
                 <img
-                  src={ICDD_ASSETS.porte1}
+                  src={resolvedHomeConfig.savoirFaireImages.portes || ICDD_ASSETS.porte1}
                   alt="Portes intérieures contemporaines réalisées par ICDD"
                   className="w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
                   referrerPolicy="no-referrer"
@@ -1770,25 +1664,25 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 title: 'Peintures',
                 desc: 'Velours, mates & stucs minéraux',
                 badge: 'Dès 65 $',
-                image: ICDD_ASSETS.r26
+                image: resolvedHomeConfig.shopPreviewImages.peintures || ICDD_ASSETS.r26
               },
               {
                 title: 'Portes',
                 desc: 'Blocs-portes acoustiques contemporains',
                 badge: 'Dès 290 $',
-                image: ICDD_ASSETS.porte1
+                image: resolvedHomeConfig.shopPreviewImages.portes || ICDD_ASSETS.porte1
               },
               {
                 title: 'Cuisines',
                 desc: 'Plans quartz, façades & caissons',
                 badge: 'Sur devis',
-                image: ICDD_ASSETS.cuisine2
+                image: resolvedHomeConfig.shopPreviewImages.cuisines || ICDD_ASSETS.cuisine2
               },
               {
                 title: 'Staff & Corniches',
                 desc: 'Corniches d’art & rosaces pour LED',
                 badge: 'Dès 35 $',
-                image: ICDD_ASSETS.sp8
+                image: resolvedHomeConfig.shopPreviewImages.staff || ICDD_ASSETS.sp8
               }
             ].map((prod, idx) => (
               <div

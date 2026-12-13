@@ -26,11 +26,15 @@ import {
   ClientMessage,
   DirectOrder,
   DirectOrderStatus,
+  HomepageConfig,
+  HomepageDomainKey,
+  HomepageHeroSlide,
 } from '../types';
 import { ICDD_SHOP_PRODUCTS } from '../data/shop';
 import { INITIAL_STAFF_MEMBERS } from '../data/staff';
 import { ICDD_SERVICES } from '../data/services';
-import { ICDD_PROJECTS } from '../data/projects';
+import { ICDD_ASSETS, ICDD_PROJECTS } from '../data/projects';
+import icddDecoBg from '../assets/realisations/icdd_realisation_19.jpg';
 import { logMusalaActivity } from './useMusala';
 import { omitUndefined } from './firestoreClean';
 
@@ -1311,3 +1315,273 @@ export function useDirectOrders(enabled = true) {
     transferOrderToMusala,
   };
 }
+
+// ============================================================================
+// HOMEPAGE CONFIGURATION (app_settings/homepage_config)
+// ============================================================================
+const HOMEPAGE_CONFIG_REF = () => doc(db, 'app_settings', 'homepage_config');
+
+export const DEFAULT_HERO_SLIDES: HomepageHeroSlide[] = [
+  {
+    id: 'hero-icdd-real-19',
+    title: 'Salon Contemporain & Lignes Épurées',
+    subtitle: 'Harmonie des enduits fins, éclairage indirect tamisé et agencement sur mesure.',
+    category: 'Déco Maison • Appartement',
+    location: 'Kinshasa, Gombe',
+    image: ICDD_ASSETS.r19,
+    projectId: 'appartement-moderne-kinshasa',
+  },
+  {
+    id: 'hero-icdd-real-16',
+    title: 'Habillage Mural Tasseaux & Marbre Noir',
+    subtitle: 'Combinaison raffinée de tasseaux de bois nobles, marbre sombre poli et rubans LED intégrés.',
+    category: 'Déco Maison • Habillage Mural',
+    location: 'Kinshasa, Ngaliema',
+    image: ICDD_ASSETS.r16,
+    projectId: 'realisation-suite-moderne-kinshasa',
+  },
+  {
+    id: 'hero-icdd-bureau-1',
+    title: 'Bureau Exécutif & Espace de Direction',
+    subtitle: 'Agencement professionnel contemporain, habillage mural acoustique et éclairage ergonomique.',
+    category: 'Déco Bureau',
+    location: 'Kinshasa, Gombe',
+    image: ICDD_ASSETS.bureau1,
+    projectId: 'bureau-direction-moderne-kinshasa',
+  },
+  {
+    id: 'hero-icdd-cuisine-1',
+    title: 'Cuisine Moderne Américaine & Îlot Central',
+    subtitle: 'Conception sur-mesure haut de gamme, placards intégrés et finitions laquées.',
+    category: 'Déco Cuisine',
+    location: 'Kinshasa, Gombe',
+    image: ICDD_ASSETS.cuisine1,
+    projectId: 'cuisine-moderne-sur-mesure-kinshasa',
+  },
+  {
+    id: 'hero-icdd-real-22',
+    title: 'Espace de Vie & Décoration Contemporaine',
+    subtitle: 'Harmonie des volumes, boiseries décoratives et finitions soignées.',
+    category: 'Déco Maison • Séjour',
+    location: 'Kinshasa, Macampagne',
+    image: ICDD_ASSETS.r22,
+    projectId: 'appartement-lounge-ngaliema',
+  },
+  {
+    id: 'hero-icdd-chambre-2',
+    title: 'Suite Parentale & Staff Profilé Lumineux',
+    subtitle: 'Ambiance reposante, tête de lit sur-mesure et éclairage d’ambiance indirect.',
+    category: 'Déco Maison • Chambre',
+    location: 'Kinshasa, Mont-Fleury',
+    image: ICDD_ASSETS.chambre2,
+    projectId: 'chambre-suite-royale-gombe',
+  },
+];
+
+export const DEFAULT_HOMEPAGE_CONFIG: Required<
+  Pick<
+    HomepageConfig,
+    | 'accueilBackgroundImage'
+    | 'mobileHeroMainImage'
+    | 'heroSlides'
+    | 'universeOverrides'
+    | 'savoirFaireImages'
+    | 'shopPreviewImages'
+  >
+> & { featuredProjectId?: string } = {
+  accueilBackgroundImage: icddDecoBg,
+  mobileHeroMainImage: '/IMG_0385.png',
+  heroSlides: DEFAULT_HERO_SLIDES,
+  universeOverrides: {
+    Décoration: {
+      kicker: 'Salons & Réceptions',
+      title: 'Salons Contemporains & Royaux',
+      shortDesc: 'Stuc vénitien, marbre et gorges LED sur mesure pour vos espaces de vie.',
+      craftDetails: 'Stuc vénitien · Gorges LED · Marbre',
+      startingLabel: 'Dès 350 $',
+      image: ICDD_ASSETS.r7,
+    },
+    Cuisines: {
+      kicker: 'Art Culinaire',
+      title: 'Cuisines Épurées sur Mesure',
+      shortDesc: 'Plans en quartz, îlots rétroéclairés et caissons hydrofuges haute densité.',
+      craftDetails: 'Plans Quartz · Îlot central · Soft-close',
+      startingLabel: 'Dès 500 $',
+      image: ICDD_ASSETS.cuisine3,
+    },
+    Staff: {
+      kicker: 'Art du Plâtre',
+      title: 'Staff, Rosaces & Faux-Plafonds',
+      shortDesc: 'Moulage manuel, corniches sculptées et gorges lumineuses invisibles.',
+      craftDetails: 'Plâtre fibré · Corniches · LED doubles',
+      startingLabel: 'Dès 250 $',
+      image: ICDD_ASSETS.sp3,
+    },
+    Portes: {
+      kicker: 'Menuiserie Noble',
+      title: 'Blocs-Portes Isophoniques',
+      shortDesc: 'Vantaux pleins acoustiques, charnières 3D invisibles et serrures magnétiques.',
+      craftDetails: 'Âme acoustique · Rainurages · Pose précise',
+      startingLabel: 'Dès 290 $',
+      image: ICDD_ASSETS.porte2,
+    },
+    Chambres: {
+      kicker: 'Espace Nuit',
+      title: 'Suites & Têtes de Lit Déco',
+      shortDesc: 'Panneaux velours, tasseaux bois et dressings rétroéclairés du sol au plafond.',
+      craftDetails: 'Têtes de lit · Tasseaux chêne · Dressing LED',
+      startingLabel: 'Dès 350 $',
+      image: ICDD_ASSETS.chambre5,
+    },
+    Bureaux: {
+      kicker: 'Espaces Pro',
+      title: 'Cabinets & Bureaux Dirigeants',
+      shortDesc: 'Claustras bois, habillage acoustique feutré et agencement corporate.',
+      craftDetails: 'Claustras bois · Acoustique · Lumière',
+      startingLabel: 'Dès 350 $',
+      image: ICDD_ASSETS.bureau2,
+    },
+    Appartements: {
+      kicker: 'Résidences Clé en Main',
+      title: 'Appartements & Villas Standing',
+      shortDesc: 'Restructuration complète, décoration murale et éclairage architectural.',
+      craftDetails: 'Rénovation globale · Stuc · Éclairage',
+      startingLabel: 'Dès 500 $',
+      image: ICDD_ASSETS.r19,
+    },
+  },
+  savoirFaireImages: {
+    salon: ICDD_ASSETS.r21,
+    cuisine: ICDD_ASSETS.cuisine1,
+    staff: ICDD_ASSETS.sp2,
+    portes: ICDD_ASSETS.porte1,
+  },
+  shopPreviewImages: {
+    peintures: ICDD_ASSETS.r26,
+    portes: ICDD_ASSETS.porte1,
+    cuisines: ICDD_ASSETS.cuisine2,
+    staff: ICDD_ASSETS.sp8,
+  },
+};
+
+export function mergeHomepageConfig(raw?: HomepageConfig | null) {
+  const src = raw || {};
+  const mergedUniverses: Partial<Record<HomepageDomainKey, NonNullable<HomepageConfig['universeOverrides']>[HomepageDomainKey]>> = {};
+  (Object.keys(DEFAULT_HOMEPAGE_CONFIG.universeOverrides) as HomepageDomainKey[]).forEach((key) => {
+    mergedUniverses[key] = {
+      ...(DEFAULT_HOMEPAGE_CONFIG.universeOverrides[key] || {}),
+      ...(src.universeOverrides?.[key] || {}),
+    };
+  });
+
+  return {
+    accueilBackgroundImage: src.accueilBackgroundImage || DEFAULT_HOMEPAGE_CONFIG.accueilBackgroundImage,
+    mobileHeroMainImage: src.mobileHeroMainImage || DEFAULT_HOMEPAGE_CONFIG.mobileHeroMainImage,
+    heroSlides:
+      Array.isArray(src.heroSlides) && src.heroSlides.length > 0
+        ? src.heroSlides
+        : DEFAULT_HOMEPAGE_CONFIG.heroSlides,
+    universeOverrides: mergedUniverses,
+    savoirFaireImages: {
+      ...DEFAULT_HOMEPAGE_CONFIG.savoirFaireImages,
+      ...(src.savoirFaireImages || {}),
+    },
+    shopPreviewImages: {
+      ...DEFAULT_HOMEPAGE_CONFIG.shopPreviewImages,
+      ...(src.shopPreviewImages || {}),
+    },
+    featuredProjectId: src.featuredProjectId,
+  };
+}
+
+export function useHomepageConfig() {
+  const [rawConfig, setRawConfig] = useState<HomepageConfig | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [rulesError, setRulesError] = useState<string | null>(null);
+  const [isUsingDefault, setIsUsingDefault] = useState(true);
+
+  useEffect(() => {
+    const unsub = onSnapshot(
+      HOMEPAGE_CONFIG_REF(),
+      (snap) => {
+        setRulesError(null);
+        if (snap.exists()) {
+          setRawConfig(snap.data() as HomepageConfig);
+          setIsUsingDefault(false);
+        } else {
+          setRawConfig(null);
+          setIsUsingDefault(true);
+        }
+        setLoading(false);
+      },
+      (err) => {
+        setRulesError(
+          (err as { code?: string })?.code === 'permission-denied'
+            ? "Le document Firestore 'app_settings/homepage_config' nécessite le déploiement des nouvelles règles Firestore."
+            : err.message
+        );
+        setRawConfig(null);
+        setIsUsingDefault(true);
+        setLoading(false);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  const config = mergeHomepageConfig(rawConfig);
+
+  const saveHomepageConfig = async (next: HomepageConfig) => {
+    const actorUid = auth.currentUser?.uid || '';
+    const cleaned = omitUndefined({
+      accueilBackgroundImage: next.accueilBackgroundImage,
+      mobileHeroMainImage: next.mobileHeroMainImage,
+      heroSlides: next.heroSlides,
+      universeOverrides: next.universeOverrides,
+      savoirFaireImages: next.savoirFaireImages,
+      shopPreviewImages: next.shopPreviewImages,
+      featuredProjectId: next.featuredProjectId,
+      updatedBy: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(HOMEPAGE_CONFIG_REF(), cleaned, { merge: true });
+    await logMusalaActivity({
+      action: 'homepage_config.save',
+      resourceType: 'app_settings',
+      resourceId: 'homepage_config',
+      details: "Mise à jour de la configuration visuelle de la page d'accueil",
+      actorRole: 'admin',
+    });
+  };
+
+  const resetHomepageConfig = async () => {
+    const actorUid = auth.currentUser?.uid || '';
+    await setDoc(HOMEPAGE_CONFIG_REF(), {
+      accueilBackgroundImage: DEFAULT_HOMEPAGE_CONFIG.accueilBackgroundImage,
+      mobileHeroMainImage: DEFAULT_HOMEPAGE_CONFIG.mobileHeroMainImage,
+      heroSlides: DEFAULT_HOMEPAGE_CONFIG.heroSlides,
+      universeOverrides: DEFAULT_HOMEPAGE_CONFIG.universeOverrides,
+      savoirFaireImages: DEFAULT_HOMEPAGE_CONFIG.savoirFaireImages,
+      shopPreviewImages: DEFAULT_HOMEPAGE_CONFIG.shopPreviewImages,
+      updatedBy: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+    await logMusalaActivity({
+      action: 'homepage_config.reset',
+      resourceType: 'app_settings',
+      resourceId: 'homepage_config',
+      details: "Réinitialisation des médias par défaut de la page d'accueil",
+      actorRole: 'admin',
+    });
+  };
+
+  return {
+    config,
+    rawConfig,
+    loading,
+    rulesError,
+    isUsingDefault,
+    saveHomepageConfig,
+    resetHomepageConfig,
+  };
+}
+

@@ -9,6 +9,7 @@ import {
   DollarSign,
   FileText,
   FolderKanban,
+  Home,
   Image as ImageIcon,
   Layers,
   Mail,
@@ -36,6 +37,7 @@ export type AdminModuleId =
   | 'messages'
   | 'products'
   | 'services'
+  | 'homepage'
   | 'realisations'
   | 'staff'
   | 'musala'
@@ -186,6 +188,14 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
       sub: `${services.filter((s) => s.published !== false && !s.archived).length} publié(s)`,
       icon: Wrench,
       accent: 'text-violet-400 bg-violet-500/15 border-violet-500/30',
+    },
+    {
+      id: 'homepage',
+      label: "Page d'accueil",
+      value: 'Home & Domaines',
+      sub: 'Hero, images univers & blocs 2/écran',
+      icon: Home,
+      accent: 'text-[#00D7FF] bg-[#005EA6]/25 border-sky-400/40',
     },
     {
       id: 'realisations',

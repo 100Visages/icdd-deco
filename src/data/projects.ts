@@ -1382,6 +1382,8 @@ export interface RealisationPhotoItem {
   projectId: string;
   project: Project;
   startingPrice?: number;
+  priceEstimateLabel?: string;
+  budgetRange?: string;
   categoryName?: string;
   services?: string[];
 }
@@ -1473,6 +1475,8 @@ export function buildRealisationPhotosFromProjects(projects: Project[]): Realisa
           projectId: project.id,
           project: project,
           startingPrice: project.startingPrice,
+          priceEstimateLabel: project.priceEstimateLabel,
+          budgetRange: project.budgetRange,
           categoryName: project.category,
           services: project.services
         });

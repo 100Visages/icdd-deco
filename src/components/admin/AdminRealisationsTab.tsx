@@ -253,6 +253,9 @@ export const AdminRealisationsTab: React.FC<AdminRealisationsTabProps> = ({
                   <p className="text-xs text-slate-400 inline-flex items-center gap-1 mt-0.5">
                     <MapPin className="w-3 h-3" /> {r.location} · {r.area} m² · {r.year}
                   </p>
+                  <p className="text-[11px] text-sky-300 font-semibold mt-1">
+                    {r.priceEstimateLabel || (r.startingPrice ? `Estimation devis : Dès ${r.startingPrice} $` : r.budgetRange)}
+                  </p>
                   <p className="text-xs text-slate-400 mt-1 line-clamp-2">{r.description}</p>
                 </div>
                 <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-white/10">
@@ -329,8 +332,8 @@ export const AdminRealisationsTab: React.FC<AdminRealisationsTabProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">Localisation</label>
-                  <input type="text" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-sm text-white" />
+                  <label className="block text-xs text-slate-300 mb-1">Localisation / Adresse</label>
+                  <input type="text" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="Ex: Gombe, Kinshasa" className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-sm text-white" />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -341,6 +344,26 @@ export const AdminRealisationsTab: React.FC<AdminRealisationsTabProps> = ({
                     <label className="block text-xs text-slate-300 mb-1">Année</label>
                     <input type="number" min={2020} max={2035} value={form.year} onChange={(e) => setForm({ ...form, year: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-sm text-white" />
                   </div>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">Estimation prix devis ($)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={form.startingPrice}
+                    onChange={(e) => setForm({ ...form, startingPrice: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">Libellé estimation devis (affiché sur l’image)</label>
+                  <input
+                    type="text"
+                    value={form.priceEstimateLabel || ''}
+                    onChange={(e) => setForm({ ...form, priceEstimateLabel: e.target.value })}
+                    placeholder="Ex: Dès 750 $ ou 600 $ - 900 $"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-sm text-white"
+                  />
                 </div>
               </div>
 

@@ -10,11 +10,13 @@ import {
   ArrowRight,
   Maximize2,
   FileText,
-  Heart
+  Heart,
+  Columns2
 } from 'lucide-react';
 import { buildRealisationPhotosFromProjects, ICDD_PROJECTS, RealisationPhotoItem } from '../data/projects';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
 import { ProjectDetailModal } from './ProjectDetailModal';
+import { DomainShowcaseView } from './DomainShowcaseView';
 import { useLikes } from '../utils/useLikes';
 
 interface RealisationsViewProps {
@@ -24,6 +26,9 @@ interface RealisationsViewProps {
   selectedCategory?: RealisationCategory;
   onSelectCategory?: (category: RealisationCategory) => void;
   initialCategory?: RealisationCategory;
+  viewMode?: 'grid' | 'domain_split';
+  onViewModeChange?: (mode: 'grid' | 'domain_split') => void;
+  onBackHome?: () => void;
   onModalOpenChange?: (isOpen: boolean) => void;
 }
 
@@ -33,16 +38,29 @@ export const RealisationsView: React.FC<RealisationsViewProps> = ({
   selectedCategory: controlledCategory,
   onSelectCategory: controlledOnSelectCategory,
   initialCategory = 'Tous',
+  viewMode: controlledViewMode,
+  onViewModeChange: controlledOnViewModeChange,
+  onBackHome,
   onModalOpenChange,
 }) => {
   const [internalCategory, setInternalCategory] = useState<RealisationCategory>(initialCategory);
+  const [internalViewMode, setInternalViewMode] = useState<'grid' | 'domain_split'>('grid');
   const selectedCategory = controlledCategory !== undefined ? controlledCategory : internalCategory;
+  const viewMode = controlledViewMode !== undefined ? controlledViewMode : internalViewMode;
+
+  const setViewMode = (mode: 'grid' | 'domain_split') => {
+    if (controlledOnViewModeChange) controlledOnViewModeChange(mode);
+    setInternalViewMode(mode);
+  };
 
   const setSelectedCategory = (cat: RealisationCategory) => {
     if (controlledOnSelectCategory) {
       controlledOnSelectCategory(cat);
     }
     setInternalCategory(cat);
+    if (cat === 'Tous') {
+      setViewMode('grid');
+    }
   };
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -98,6 +116,34 @@ export const RealisationsView: React.FC<RealisationsViewProps> = ({
     activePhotoIndex !== null && activePhotoIndex < filteredPhotos.length
       ? filteredPhotos[activePhotoIndex]
       : null;
+
+  if (viewMode === 'domain_split' && selectedCategory !== 'Tous') {
+    return (
+      <>
+        <DomainShowcaseView
+          selectedCategory={selectedCategory}
+          photos={filteredPhotos}
+          onSelectCategory={(cat) => {
+            setSelectedCategory(cat);
+            setActivePhotoIndex(null);
+          }}
+          onOpenPhoto={(idx) => setActivePhotoIndex(idx)}
+          onSwitchToGrid={() => setViewMode('grid')}
+          onBackHome={onBackHome}
+          openQuoteModal={openQuoteModal}
+        />
+        {activePhoto && activePhotoIndex !== null && (
+          <ProjectDetailModal
+            project={activePhoto.project}
+            photoItems={filteredPhotos}
+            initialPhotoIndex={activePhotoIndex}
+            onClose={() => setActivePhotoIndex(null)}
+            onRequestSimilar={(p) => openQuoteModal(p)}
+          />
+        )}
+      </>
+    );
+  }
 
   return (
     <div id="realisations-view-container" className="w-full h-full min-h-0 overflow-y-auto pt-20 sm:pt-24 md:pt-28 px-3 sm:px-6 md:px-8 lg:px-10 pb-6 custom-scrollbar">
@@ -182,24 +228,38 @@ export const RealisationsView: React.FC<RealisationsViewProps> = ({
           })}
         </div>
 
-        {/* Filter Count & Reset */}
-        <div className="flex items-center justify-between text-xs text-slate-300 px-1">
+        {/* Filter Count & Reset / Full-Screen Split Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 px-1">
           <div className="flex items-center gap-1.5 font-normal">
             <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
             <span>{filteredPhotos.length} photos disponibles</span>
           </div>
 
-          {(selectedCategory !== 'Tous' || searchQuery) && (
-            <button
-              onClick={() => {
-                setSelectedCategory('Tous');
-                setSearchQuery('');
-              }}
-              className="text-sky-300 hover:text-white text-xs hover:underline cursor-pointer transition-colors"
-            >
-              Afficher toutes les photos
-            </button>
-          )}
+          <div className="flex items-center gap-3">
+            {selectedCategory !== 'Tous' && (
+              <button
+                type="button"
+                onClick={() => setViewMode('domain_split')}
+                className="px-3 py-1.5 rounded-full bg-[#005EA6] hover:bg-[#0074cc] text-white text-[11px] font-bold inline-flex items-center gap-1.5 border border-sky-400/50 cursor-pointer shadow-sm transition"
+              >
+                <Columns2 className="w-3.5 h-3.5" />
+                <span>Vue Plein Écran (2 blocs)</span>
+              </button>
+            )}
+
+            {(selectedCategory !== 'Tous' || searchQuery) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCategory('Tous');
+                  setSearchQuery('');
+                }}
+                className="text-sky-300 hover:text-white text-xs hover:underline cursor-pointer transition-colors"
+              >
+                Afficher toutes les photos
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Visual Gallery Grid - Pure Focus on Decorative Imagery with Concise Details */}

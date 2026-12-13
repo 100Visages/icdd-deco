@@ -290,6 +290,31 @@ service cloud.firestore {
       );
     }
 
+    function isValidHomepageConfig(data) {
+      return (
+        data.keys().hasOnly([
+          'accueilBackgroundImage',
+          'mobileHeroMainImage',
+          'heroSlides',
+          'universeOverrides',
+          'savoirFaireImages',
+          'shopPreviewImages',
+          'featuredProjectId',
+          'updatedAt',
+          'updatedBy'
+        ]) &&
+        data.updatedAt == request.time &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        (!('accueilBackgroundImage' in data) || (data.accueilBackgroundImage is string && data.accueilBackgroundImage.size() <= 2048)) &&
+        (!('mobileHeroMainImage' in data) || (data.mobileHeroMainImage is string && data.mobileHeroMainImage.size() <= 2048)) &&
+        (!('featuredProjectId' in data) || (data.featuredProjectId is string && data.featuredProjectId.size() <= 128)) &&
+        (!('heroSlides' in data) || (data.heroSlides is list && data.heroSlides.size() <= 20)) &&
+        (!('universeOverrides' in data) || data.universeOverrides is map) &&
+        (!('savoirFaireImages' in data) || data.savoirFaireImages is map) &&
+        (!('shopPreviewImages' in data) || data.shopPreviewImages is map)
+      );
+    }
+
     function isValidQuote(data) {
       return (
         data.keys().hasAll(['userId', 'clientName', 'clientEmail', 'selectedOffer', 'wallArea', 'roomType', 'status', 'createdAt']) &&
@@ -759,14 +784,15 @@ service cloud.firestore {
     }
 
     match /app_settings/{settingId} {
-      allow get: if settingId == 'catalog_meta' || isAdmin() || isActiveStaff();
+      allow get: if settingId == 'catalog_meta' || settingId == 'homepage_config' || isAdmin() || isActiveStaff();
       allow list: if isAdmin();
-      // Critical org settings strictly restricted to Primary Owner UID; counters allow CM & PM transactions
+      // Critical org settings strictly restricted to Primary Owner UID; homepage_config & catalog_meta writable by active Admins; counters allow CM & PM transactions
       allow create, update: if isValidId(settingId) && (
         (settingId == 'musala_config' && isSignedIn() && isPrimaryOwnerUid(request.auth.uid))
         || (settingId == 'catalog_meta' && isAdmin())
+        || (settingId == 'homepage_config' && isAdmin() && isValidHomepageConfig(incoming()))
         || (settingId == 'counters' && (isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.create') || hasGrantedPermission('projects.create')))
-        || (settingId != 'musala_config' && settingId != 'catalog_meta' && settingId != 'counters' && isSignedIn() && isPrimaryOwnerUid(request.auth.uid))
+        || (settingId != 'musala_config' && settingId != 'catalog_meta' && settingId != 'homepage_config' && settingId != 'counters' && isSignedIn() && isPrimaryOwnerUid(request.auth.uid))
       );
       allow delete: if false;
     }

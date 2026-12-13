@@ -23,6 +23,7 @@ export interface Project {
   style: 'Moderne & Épuré' | 'Classique Élégant' | 'Luxe Contemporain' | 'Gold Prestige' | 'Haute Couture';
   budgetRange: '250 $ - 350 $' | '350 $ - 500 $' | '500 $ - 700 $' | '≥ 700 $';
   startingPrice: number; // in $
+  priceEstimateLabel?: string; // ex: "Dès 750 $" ou "600 $ - 950 $"
   description: string;
   fullDescription: string;
   coverImage: string;
@@ -105,6 +106,56 @@ export interface CatalogMeta {
   servicesSeeded?: boolean;
   projectsSeeded?: boolean;
   updatedAt?: unknown;
+}
+
+export type HomepageDomainKey =
+  | 'Décoration'
+  | 'Cuisines'
+  | 'Staff'
+  | 'Portes'
+  | 'Chambres'
+  | 'Bureaux'
+  | 'Appartements';
+
+export interface HomepageHeroSlide {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  location: string;
+  image: string;
+  projectId?: string;
+}
+
+export interface HomepageUniverseOverride {
+  title?: string;
+  kicker?: string;
+  shortDesc?: string;
+  craftDetails?: string;
+  startingLabel?: string;
+  image?: string;
+}
+
+export interface HomepageConfig {
+  accueilBackgroundImage?: string;
+  mobileHeroMainImage?: string;
+  heroSlides?: HomepageHeroSlide[];
+  universeOverrides?: Partial<Record<HomepageDomainKey, HomepageUniverseOverride>>;
+  savoirFaireImages?: {
+    salon?: string;
+    cuisine?: string;
+    staff?: string;
+    portes?: string;
+  };
+  shopPreviewImages?: {
+    peintures?: string;
+    portes?: string;
+    cuisines?: string;
+    staff?: string;
+  };
+  featuredProjectId?: string;
+  updatedAt?: unknown;
+  updatedBy?: string;
 }
 
 export interface QuoteFormData {

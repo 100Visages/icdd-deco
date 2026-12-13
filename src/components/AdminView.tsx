@@ -7,6 +7,7 @@ import {
   Crown,
   FileText,
   FolderOpen,
+  Home,
   Image as ImageIcon,
   Layers,
   LayoutDashboard,
@@ -27,6 +28,7 @@ import { useAuth } from '../context/AuthContext';
 import {
   useContactMessages,
   useDirectOrders,
+  useHomepageConfig,
   useQuotes,
   useRealisations,
   useServices,
@@ -58,6 +60,7 @@ import { AdminServicesTab } from './admin/AdminServicesTab';
 import { AdminRealisationsTab } from './admin/AdminRealisationsTab';
 import { AdminStaffTab } from './admin/AdminStaffTab';
 import { AdminDocumentsTab } from './admin/AdminDocumentsTab';
+import { AdminHomepageTab } from './admin/AdminHomepageTab';
 import { AdminSettingsTab } from './admin/AdminSettingsTab';
 import { SecondaryAdminsPanel } from './admin/SecondaryAdminsPanel';
 import { AdminWorkspace } from './musala/AdminWorkspace';
@@ -133,6 +136,15 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     deleteRealisation,
     seedInitialRealisations,
   } = useRealisations({ includeUnpublished: true });
+
+  const {
+    config: homepageConfig,
+    loading: homepageLoading,
+    rulesError: homepageRulesError,
+    isUsingDefault: homepageUsingDefault,
+    saveHomepageConfig,
+    resetHomepageConfig,
+  } = useHomepageConfig();
 
   const {
     quotes,
@@ -269,6 +281,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     { id: 'orders', label: 'Commandes', icon: ShoppingBag, badge: pendingOrdersCount, group: 'Commercial' },
     { id: 'quotes', label: 'Devis', icon: FileText, badge: pendingQuotesCount, group: 'Commercial' },
     { id: 'messages', label: 'Messages', icon: Mail, badge: unreadMessagesCount, group: 'Commercial' },
+    { id: 'homepage', label: "Page d'accueil", icon: Home, group: 'Contenu public' },
     { id: 'products', label: 'Produits', icon: Layers, group: 'Contenu public' },
     { id: 'services', label: 'Services', icon: Wrench, group: 'Contenu public' },
     { id: 'realisations', label: 'Réalisations', icon: ImageIcon, group: 'Contenu public' },
@@ -576,6 +589,23 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
                 onSaveService={saveService}
                 onDeleteService={deleteService}
                 onSeedInitial={seedInitialServices}
+                onNotify={notify}
+              />
+            )}
+
+            {activeModule === 'homepage' && (
+              <AdminHomepageTab
+                config={homepageConfig}
+                loading={homepageLoading}
+                rulesError={homepageRulesError}
+                isUsingDefault={homepageUsingDefault}
+                realisations={allRealisations}
+                realisationsStatic={realisationsStatic}
+                onSaveConfig={saveHomepageConfig}
+                onResetConfig={resetHomepageConfig}
+                onSaveRealisation={saveRealisation}
+                onDeleteRealisation={deleteRealisation}
+                onSeedRealisations={seedInitialRealisations}
                 onNotify={notify}
               />
             )}

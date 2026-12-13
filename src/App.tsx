@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { NavTab, Project, RealisationCategory } from './types';
 import { ICDD_PROJECTS } from './data/projects';
-import { useRealisations } from './utils/useAppData';
+import { useHomepageConfig, useRealisations } from './utils/useAppData';
 import { SidebarNav } from './components/SidebarNav';
 import { TopBar } from './components/TopBar';
 import { HeroOverlay } from './components/HeroOverlay';
@@ -67,6 +67,9 @@ export default function App() {
   };
 
   const setActiveTab = (tab: NavTab) => {
+    if (tab === 'realisations' && activeTab !== 'realisations') {
+      setRealisationsViewMode('grid');
+    }
     setActiveTabState(tab);
     if (tab !== 'musala') {
       setRequestedMusalaSpace(null);
@@ -96,6 +99,7 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
   const [selectedRealisationCategory, setSelectedRealisationCategory] = useState<RealisationCategory>('Tous');
+  const [realisationsViewMode, setRealisationsViewMode] = useState<'grid' | 'domain_split'>('grid');
 
   // État de défilement vers le bas pour afficher la barre de navigation uniquement après défilement
   const [isScrolledDown, setIsScrolledDown] = useState(false);
@@ -137,8 +141,14 @@ export default function App() {
   const isDetailModalVisible = Boolean(selectedProject) || isRealisationModalOpen;
 
   const { realisations: liveProjects, isUsingStaticFallback: realisationsFallback } = useRealisations();
+  const { config: homepageConfig } = useHomepageConfig();
   const displayProjects = realisationsFallback && liveProjects.length === 0 ? ICDD_PROJECTS : liveProjects;
-  const featuredProject = displayProjects[0] || ICDD_PROJECTS[0];
+  const featuredProject =
+    (homepageConfig.featuredProjectId
+      ? displayProjects.find((p) => p.id === homepageConfig.featuredProjectId)
+      : undefined) ||
+    displayProjects[0] ||
+    ICDD_PROJECTS[0];
 
   const handleOpenProject = (project: Project) => {
     setSelectedProject(project);
@@ -163,7 +173,10 @@ export default function App() {
 
   const handleSelectCategoryFromHome = (cat: RealisationCategory) => {
     setSelectedRealisationCategory(cat);
-    setActiveTab('realisations');
+    setRealisationsViewMode(cat === 'Tous' ? 'grid' : 'domain_split');
+    setActiveTabState('realisations');
+    setRequestedMusalaSpace(null);
+    syncHistory('realisations', null);
   };
 
   return (
@@ -179,7 +192,11 @@ export default function App() {
         <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none bg-slate-950">
           <img
             key={activeTab}
-            src={TAB_BACKGROUNDS[activeTab] || icddDecoBg}
+            src={
+              activeTab === 'accueil'
+                ? homepageConfig.accueilBackgroundImage || icddDecoBg
+                : TAB_BACKGROUNDS[activeTab] || icddDecoBg
+            }
             alt="ICDD - Décoration et Aménagement d'Intérieur"
             className="w-full h-full object-cover object-center brightness-[0.75] contrast-[1.10] scale-100 opacity-75 transition-all duration-700 animate-in fade-in"
             referrerPolicy="no-referrer"
@@ -220,6 +237,7 @@ export default function App() {
               openQuoteModal={() => handleOpenQuoteModal()}
               setActiveTab={setActiveTab}
               onSelectCategory={handleSelectCategoryFromHome}
+              homepageConfig={homepageConfig}
             />
           )}
 
@@ -228,8 +246,11 @@ export default function App() {
               projects={displayProjects}
               selectedCategory={selectedRealisationCategory}
               onSelectCategory={setSelectedRealisationCategory}
+              viewMode={realisationsViewMode}
+              onViewModeChange={setRealisationsViewMode}
+              onBackHome={() => setActiveTab('accueil')}
               onOpenProject={handleOpenProject}
-              openQuoteModal={() => handleOpenQuoteModal()}
+              openQuoteModal={(p) => handleOpenQuoteModal(p)}
               onModalOpenChange={setIsRealisationModalOpen}
             />
           )}

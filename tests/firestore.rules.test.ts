@@ -1849,4 +1849,71 @@ describe('ICDD + Musala Firestore Security Rules (32 Scenarios)', () => {
       })
     );
   });
+
+  it('41. app_settings/homepage_config: public get allowed, active Admin write validated, non-admin & invalid fields rejected', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+    const secAdminDb = testEnv.authenticatedContext(SEC_ADMIN_UID).firestore();
+    const workerDb = testEnv.authenticatedContext(WORKER_A_UID).firestore();
+    const clientDb = testEnv.authenticatedContext(PUBLIC_CLIENT_UID).firestore();
+
+    // Non-admin CANNOT write homepage_config
+    await assertFails(
+      setDoc(doc(workerDb, 'app_settings', 'homepage_config'), {
+        accueilBackgroundImage: 'https://example.com/hack.jpg',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(clientDb, 'app_settings', 'homepage_config'), {
+        mobileHeroMainImage: 'https://example.com/hack.jpg',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Admin CANNOT write disallowed keys or omit serverTimestamp()
+    await assertFails(
+      setDoc(doc(secAdminDb, 'app_settings', 'homepage_config'), {
+        injectedSecretKey: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Secondary Admin & Primary Owner CAN write valid homepage_config
+    await assertSucceeds(
+      setDoc(doc(secAdminDb, 'app_settings', 'homepage_config'), {
+        accueilBackgroundImage: 'https://pjlwrlgldidpjpoffbuk.supabase.co/storage/v1/object/public/icdd-storage/homepage/bg.jpg',
+        mobileHeroMainImage: 'https://pjlwrlgldidpjpoffbuk.supabase.co/storage/v1/object/public/icdd-storage/homepage/hero.jpg',
+        universeOverrides: {
+          Décoration: {
+            title: 'Salons Prestige',
+            startingLabel: 'Dès 450 $',
+            image: 'https://pjlwrlgldidpjpoffbuk.supabase.co/storage/v1/object/public/icdd-storage/homepage/salon.jpg',
+          },
+        },
+        updatedBy: SEC_ADMIN_UID,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Unauthenticated public visitor CAN get homepage_config, CANNOT list app_settings
+    await assertSucceeds(getDoc(doc(anonDb, 'app_settings', 'homepage_config')));
+    await assertFails(getDocs(collection(anonDb, 'app_settings')));
+
+    // Primary owner CAN update savoirFaireImages
+    await assertSucceeds(
+      setDoc(
+        doc(ownerDb, 'app_settings', 'homepage_config'),
+        {
+          savoirFaireImages: {
+            salon: 'https://pjlwrlgldidpjpoffbuk.supabase.co/storage/v1/object/public/icdd-storage/homepage/sf-salon.jpg',
+          },
+          updatedBy: OWNER_UID,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      )
+    );
+  });
 });
+

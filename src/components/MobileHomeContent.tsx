@@ -19,9 +19,9 @@ import {
   Sparkles,
   UserCheck,
 } from 'lucide-react';
-import { NavTab, Project, RealisationCategory, ServiceItem } from '../types';
+import { HomepageConfig, HomepageDomainKey, NavTab, Project, RealisationCategory, ServiceItem } from '../types';
 import { ICDD_ASSETS, ICDD_PROJECTS } from '../data/projects';
-import { useServices, useShopProducts } from '../utils/useAppData';
+import { mergeHomepageConfig, useServices, useShopProducts } from '../utils/useAppData';
 import { useAuth } from '../context/AuthContext';
 import { buildServiceWhatsAppMessage, openWhatsAppChat } from '../utils/whatsapp';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
@@ -35,6 +35,7 @@ interface MobileHomeContentProps {
   openQuoteModal: () => void;
   setActiveTab: (tab: NavTab) => void;
   onExploreCategory: (cat: RealisationCategory) => void;
+  homepageConfig?: HomepageConfig | null;
 }
 
 const SERVICE_ICONS: Record<string, React.ElementType> = {
@@ -198,6 +199,7 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
   openQuoteModal,
   setActiveTab,
   onExploreCategory,
+  homepageConfig,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const { user } = useAuth();
@@ -207,6 +209,24 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
     services[0]?.id ?? 'architecture-interieure'
   );
   const profileTabTarget: NavTab = user ? 'profil' : 'connexion';
+
+  const resolvedConfig = useMemo(() => mergeHomepageConfig(homepageConfig), [homepageConfig]);
+
+  const homeUniverses = useMemo(() => {
+    return HOME_UNIVERSES.map((u) => {
+      const ov = resolvedConfig.universeOverrides?.[u.id as HomepageDomainKey];
+      if (!ov) return u;
+      return {
+        ...u,
+        title: ov.title || u.title,
+        kicker: ov.kicker || u.kicker,
+        shortDesc: ov.shortDesc || u.shortDesc,
+        craftDetails: ov.craftDetails || u.craftDetails,
+        startingLabel: ov.startingLabel || u.startingLabel,
+        image: ov.image || u.image,
+      };
+    });
+  }, [resolvedConfig]);
 
   const liveVisibleProjects = useMemo(() => {
     const source = projects.length > 0 ? projects : ICDD_PROJECTS;
@@ -229,8 +249,8 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
   }, [liveVisibleProjects, homeCategoryFilter]);
 
   const selectedUniverse = useMemo(
-    () => HOME_UNIVERSES.find((u) => u.id === homeCategoryFilter) || null,
-    [homeCategoryFilter]
+    () => homeUniverses.find((u) => u.id === homeCategoryFilter) || null,
+    [homeCategoryFilter, homeUniverses]
   );
 
   const curatedShopHighlights = useMemo(() => {
@@ -413,38 +433,38 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
             <div
               role="button"
               tabIndex={0}
-              onClick={() => onExploreCategory(HOME_UNIVERSES[0].id)}
+              onClick={() => onExploreCategory(homeUniverses[0].id)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  onExploreCategory(HOME_UNIVERSES[0].id);
+                  onExploreCategory(homeUniverses[0].id);
                 }
               }}
               className="group relative h-[250px] rounded-[24px] overflow-hidden border border-white/20 shadow-xl bg-slate-950 cursor-pointer active:scale-[0.99] transition-transform"
             >
               <SafeMediaImage
-                src={HOME_UNIVERSES[0].image}
-                fallbackSrc={HOME_UNIVERSES[0].fallbackSrc}
-                alt={HOME_UNIVERSES[0].title}
+                src={homeUniverses[0].image}
+                fallbackSrc={homeUniverses[0].fallbackSrc}
+                alt={homeUniverses[0].title}
                 className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-black/20" />
               <div className="relative z-10 h-full p-5 flex flex-col justify-between text-white">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-mono tabular-nums text-[#00D7FF] font-semibold">
-                    {HOME_UNIVERSES[0].indexLabel} · {HOME_UNIVERSES[0].kicker}
+                    {homeUniverses[0].indexLabel} · {homeUniverses[0].kicker}
                   </span>
                   <span className="font-mono tabular-nums text-white/90 font-semibold">
-                    {HOME_UNIVERSES[0].startingLabel}
+                    {homeUniverses[0].startingLabel}
                   </span>
                 </div>
                 <div className="flex items-end justify-between gap-3">
                   <div className="min-w-0">
                     <h3 className="font-display text-xl font-bold text-white leading-tight">
-                      {HOME_UNIVERSES[0].title}
+                      {homeUniverses[0].title}
                     </h3>
                     <p className="text-xs text-slate-200/90 mt-1 line-clamp-1">
-                      {HOME_UNIVERSES[0].craftDetails}
+                      {homeUniverses[0].craftDetails}
                     </p>
                   </div>
                   <div className="w-11 h-11 rounded-full bg-[#005EA6] border border-sky-300/40 flex items-center justify-center flex-shrink-0 shadow-lg">
@@ -456,7 +476,7 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
 
             {/* BLOC B : Dyptique asymétrique 2 colonnes (Cuisines + Staff) */}
             <div className="grid grid-cols-2 gap-3">
-              {[HOME_UNIVERSES[1], HOME_UNIVERSES[2]].map((item) => (
+              {[homeUniverses[1], homeUniverses[2]].map((item) => (
                 <div
                   key={item.id}
                   role="button"
@@ -501,20 +521,20 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
             <div
               role="button"
               tabIndex={0}
-              onClick={() => onExploreCategory(HOME_UNIVERSES[3].id)}
+              onClick={() => onExploreCategory(homeUniverses[3].id)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  onExploreCategory(HOME_UNIVERSES[3].id);
+                  onExploreCategory(homeUniverses[3].id);
                 }
               }}
               className="group flex items-stretch min-h-[144px] rounded-[24px] overflow-hidden bg-slate-900/90 backdrop-blur-xl border border-white/15 shadow-xl cursor-pointer active:scale-[0.99] transition-transform"
             >
               <div className="w-[40%] relative overflow-hidden bg-slate-950 flex-shrink-0">
                 <SafeMediaImage
-                  src={HOME_UNIVERSES[3].image}
-                  fallbackSrc={HOME_UNIVERSES[3].fallbackSrc}
-                  alt={HOME_UNIVERSES[3].title}
+                  src={homeUniverses[3].image}
+                  fallbackSrc={homeUniverses[3].fallbackSrc}
+                  alt={homeUniverses[3].title}
                   className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                 />
                 <div className="absolute inset-0 bg-gradient-to-r from-transparent to-slate-900/35" />
@@ -522,18 +542,18 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
               <div className="flex-1 p-4 flex flex-col justify-between min-w-0 text-white">
                 <div className="flex items-center justify-between gap-2 text-[10px]">
                   <span className="font-mono tabular-nums text-[#00D7FF] font-semibold">
-                    {HOME_UNIVERSES[3].indexLabel} · {HOME_UNIVERSES[3].kicker}
+                    {homeUniverses[3].indexLabel} · {homeUniverses[3].kicker}
                   </span>
                   <span className="font-mono tabular-nums text-slate-300">
-                    {HOME_UNIVERSES[3].startingLabel}
+                    {homeUniverses[3].startingLabel}
                   </span>
                 </div>
                 <div className="my-1">
                   <h3 className="font-display text-base font-bold text-white leading-snug">
-                    {HOME_UNIVERSES[3].title}
+                    {homeUniverses[3].title}
                   </h3>
                   <p className="text-[11px] text-slate-300 line-clamp-2 mt-1 leading-relaxed">
-                    {HOME_UNIVERSES[3].shortDesc}
+                    {homeUniverses[3].shortDesc}
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-200">
@@ -548,32 +568,32 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
               <div
                 role="button"
                 tabIndex={0}
-                onClick={() => onExploreCategory(HOME_UNIVERSES[4].id)}
+                onClick={() => onExploreCategory(homeUniverses[4].id)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    onExploreCategory(HOME_UNIVERSES[4].id);
+                    onExploreCategory(homeUniverses[4].id);
                   }
                 }}
                 className="col-span-7 group relative h-[185px] rounded-[22px] overflow-hidden border border-white/15 shadow-lg bg-slate-950 cursor-pointer active:scale-[0.98] transition-transform"
               >
                 <SafeMediaImage
-                  src={HOME_UNIVERSES[4].image}
-                  fallbackSrc={HOME_UNIVERSES[4].fallbackSrc}
-                  alt={HOME_UNIVERSES[4].title}
+                  src={homeUniverses[4].image}
+                  fallbackSrc={homeUniverses[4].fallbackSrc}
+                  alt={homeUniverses[4].title}
                   className="absolute inset-0 w-full h-full object-cover"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-black/20" />
                 <div className="relative z-10 h-full p-3.5 flex flex-col justify-between text-white">
                   <span className="font-mono text-[10px] text-[#00D7FF] font-semibold">
-                    {HOME_UNIVERSES[4].indexLabel} · {HOME_UNIVERSES[4].kicker}
+                    {homeUniverses[4].indexLabel} · {homeUniverses[4].kicker}
                   </span>
                   <div>
                     <h3 className="font-display text-[15px] font-bold leading-snug">
-                      {HOME_UNIVERSES[4].title}
+                      {homeUniverses[4].title}
                     </h3>
                     <span className="text-[11px] text-slate-300 mt-0.5 block">
-                      {HOME_UNIVERSES[4].startingLabel}
+                      {homeUniverses[4].startingLabel}
                     </span>
                   </div>
                 </div>
@@ -582,28 +602,28 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
               <div
                 role="button"
                 tabIndex={0}
-                onClick={() => onExploreCategory(HOME_UNIVERSES[5].id)}
+                onClick={() => onExploreCategory(homeUniverses[5].id)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    onExploreCategory(HOME_UNIVERSES[5].id);
+                    onExploreCategory(homeUniverses[5].id);
                   }
                 }}
                 className="col-span-5 group relative h-[185px] rounded-[22px] overflow-hidden border border-white/15 shadow-lg bg-slate-950 cursor-pointer active:scale-[0.98] transition-transform"
               >
                 <SafeMediaImage
-                  src={HOME_UNIVERSES[5].image}
-                  fallbackSrc={HOME_UNIVERSES[5].fallbackSrc}
-                  alt={HOME_UNIVERSES[5].title}
+                  src={homeUniverses[5].image}
+                  fallbackSrc={homeUniverses[5].fallbackSrc}
+                  alt={homeUniverses[5].title}
                   className="absolute inset-0 w-full h-full object-cover"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/50 to-black/25" />
                 <div className="relative z-10 h-full p-3.5 flex flex-col justify-between text-white">
                   <span className="font-mono text-[10px] text-[#00D7FF] font-semibold">
-                    {HOME_UNIVERSES[5].indexLabel}
+                    {homeUniverses[5].indexLabel}
                   </span>
                   <div>
-                    <span className="text-[10px] text-sky-200 block">{HOME_UNIVERSES[5].kicker}</span>
+                    <span className="text-[10px] text-sky-200 block">{homeUniverses[5].kicker}</span>
                     <h3 className="font-display text-sm font-bold leading-snug">
                       Bureaux Pro
                     </h3>
