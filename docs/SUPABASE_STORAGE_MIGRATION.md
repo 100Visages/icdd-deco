@@ -17,10 +17,12 @@
 
 ## 2. État actuel upload / lecture / suppression
 
-- **Upload (`src/lib/supabase.ts`)** : `uploadFileToSupabase()` tente l’upload via clé publique `publishable` sur `icdd-storage` (puis buckets candidats) et retourne `{ url, source, bucket, objectPath }`. Le repli Base64 est plafonné à **300 Ko** pour éviter de dépasser la limite Firestore de 1 Mo/document.
-- **Lecture** : les URLs retournées sont actuellement des URLs publiques `/storage/v1/object/public/<bucket>/<path>`.
+- **Upload public (`src/lib/supabase.ts`)** : `uploadFileToSupabase()` lit `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`, tente l’upload via clé publique `publishable` sur les buckets publics (`icdd-storage`, `icdd-public`, `images`, `shop`, `avatars`, `public`, `media` — jamais `musala-private`) et retourne `{ url, source, bucket, objectPath }`. Le repli Base64 est plafonné à **300 Ko** (et désactivable via `disallowBase64Fallback`).
+- **Upload / Lecture privés (`AdminDocumentsTab.tsx` + `clientPortalService.ts`)** :
+  - Sans `VITE_CLIENT_PORTAL_API_URL`, la visibilité `private` est **strictement bloquée** côté UI (aucune URL publique ni repli Base64).
+  - Avec `VITE_CLIENT_PORTAL_API_URL`, `createSignedUploadUrl` délivre un jeton signé vers `musala-private`, `musala_project_media` enregistre `{ url: '', storageBucket: 'musala-private', storagePath }`, et `createSignedReadUrl` génère des URLs de lecture temporaires (15 min) après contrôle du rôle.
 - **Suppression (`useMusalaMedia.deleteMediaRecord`)** :
-  - Si `VITE_CLIENT_PORTAL_API_URL` est configuré **et** que l’URL est une URL Supabase publique valide, le client appelle `POST /deleteSupabaseMedia` avec le JWT Firebase (`Bearer <idToken>`). La Cloud Function vérifie l’identité admin, supprime physiquement l’objet via `SUPABASE_SERVICE_ROLE_KEY`, efface le document Firestore et journalise `media.delete_physical`.
+  - Si `VITE_CLIENT_PORTAL_API_URL` est configuré **et** que l’entrée possède une URL Supabase publique ou `{ storageBucket, storagePath }`, le client appelle `POST /deleteSupabaseMedia` avec le JWT Firebase (`Bearer <idToken>`). La Cloud Function vérifie l’identité admin, supprime physiquement l’objet via `SUPABASE_SERVICE_ROLE_KEY`, efface le document Firestore et journalise `media.delete_physical`.
   - Sans backend déployé (mode transitoire), seule la métadonnée Firestore est supprimée (le fichier physique reste orphelin dans Supabase Storage jusqu’au nettoyage).
 
 ## 3. Plan de migration sans casser les URLs existantes
@@ -28,12 +30,11 @@
 1. **Phase A — Création des nouveaux buckets (aucun impact)** :
    - Conserver `icdd-storage` en lecture publique pendant la transition afin de ne casser aucune URL existante en base.
    - Créer `musala-private` (`public = false`) avec politique RLS bloquant tout accès anonyme (`anon`).
-2. **Phase B — Déploiement des endpoints signés (Cloud Functions)** :
-   - Déployer `deleteSupabaseMedia` (déjà prêt dans `functions/src/index.ts`).
-   - Ajouter deux endpoints authentifiés côté Cloud Functions : `createSignedUploadUrl` (vérifie le JWT Firebase + rôle actif) et `createSignedReadUrl` (vérifie le rôle ou le jeton client HMAC valide, TTL 15 min).
-3. **Phase C — Double écriture / bascule des nouveaux uploads** :
-   - Router `orders/`, `worker-reports/`, `team-lead-reports/` et `musala_project_media` (`internal`) vers `musala-private`.
-   - Enregistrer `{ storageBucket, storagePath }` en plus de `url` sur chaque document Firestore.
+2. **Phase B — Déploiement des endpoints signés (Cloud Functions — prêts dans `functions/src/index.ts`)** :
+   - Déployer `deleteSupabaseMedia`, `deleteOwnAvatar`, `createSignedUploadUrl` et `createSignedReadUrl` puis renseigner `VITE_CLIENT_PORTAL_API_URL`.
+3. **Phase C — Bascule des nouveaux uploads sensibles** :
+   - Router `orders/`, `worker-reports/`, `team-lead-reports/` et `musala_project_media` (`internal`) vers `musala-private` une fois le backend déployé.
+   - Enregistrer `{ storageBucket, storagePath }` en plus de `url` (vide pour le privé) sur chaque document Firestore.
 4. **Phase D — Rétro-migration des fichiers existants** :
    - Exécuter un script ponctuel côté serveur copiant les objets sensibles de `icdd-storage` vers `musala-private`, puis mettant à jour les documents Firestore avec `{ storageBucket, storagePath }`.
 5. **Phase E — Verrouillage final** :

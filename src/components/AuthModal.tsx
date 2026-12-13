@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getFirebaseAuthErrorMessage } from '../lib/firebase';
-import { ICDD_PROJECTS } from '../data/projects';
+import { mergeFavoriteProjects } from '../data/projects';
+import { useRealisations } from '../utils/useAppData';
 import { Project } from '../types';
 
 interface AuthModalProps {
@@ -60,6 +61,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const { realisations: liveRealisations } = useRealisations();
+  const favoriteProjects = React.useMemo(
+    () => mergeFavoriteProjects(favorites, liveRealisations),
+    [favorites, liveRealisations]
+  );
 
   if (!isOpen) return null;
 
@@ -160,8 +166,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       console.error('Sign Out Error:', err);
     }
   };
-
-  const favoriteProjects = ICDD_PROJECTS.filter((p) => favorites.includes(p.id));
 
   return (
     <div 

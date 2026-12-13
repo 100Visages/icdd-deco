@@ -1452,11 +1452,12 @@ const PHOTO_METADATA_BY_SRC = new Map<string, { id: string; title: string }>([
   [staffPlafond14, { id: 'staff_plafond_14', title: 'Plafond Staff Géométrique LED Chaudes' }],
 ]);
 
-export function getUniqueRealisationPhotos(): RealisationPhotoItem[] {
+export function buildRealisationPhotosFromProjects(projects: Project[]): RealisationPhotoItem[] {
   const photos: RealisationPhotoItem[] = [];
   const seenImages = new Set<string>();
 
-  for (const project of ICDD_PROJECTS) {
+  for (const project of projects) {
+    if (project.published === false || project.archived) continue;
     const candidateImages = [project.coverImage, ...(project.galleryImages || [])];
     candidateImages.forEach((img, idx) => {
       if (img && !seenImages.has(img)) {
@@ -1482,5 +1483,28 @@ export function getUniqueRealisationPhotos(): RealisationPhotoItem[] {
   return photos;
 }
 
-export const ICDD_REALISATION_PHOTOS: RealisationPhotoItem[] = getUniqueRealisationPhotos();
+export function mergeFavoriteProjects(
+  favorites: string[],
+  liveProjects: Project[],
+  staticFallback: Project[] = ICDD_PROJECTS
+): Project[] {
+  if (!favorites || favorites.length === 0) return [];
+  const byId = new Map<string, Project>();
+  for (const p of staticFallback) {
+    byId.set(p.id, p);
+  }
+  for (const p of liveProjects) {
+    if (p.published !== false && !p.archived) {
+      byId.set(p.id, p);
+    }
+  }
+  return favorites
+    .map((id) => byId.get(id))
+    .filter((p): p is Project => Boolean(p));
+}
 
+export function getUniqueRealisationPhotos(): RealisationPhotoItem[] {
+  return buildRealisationPhotosFromProjects(ICDD_PROJECTS);
+}
+
+export const ICDD_REALISATION_PHOTOS: RealisationPhotoItem[] = getUniqueRealisationPhotos();

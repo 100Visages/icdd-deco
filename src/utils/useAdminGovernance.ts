@@ -239,20 +239,27 @@ export function useMusalaMedia(enabled = true) {
     projectId: string;
     title: string;
     url: string;
+    storageBucket?: string;
+    storagePath?: string;
     visibility: MusalaProjectMedia['visibility'];
   }) => {
     if (!auth.currentUser) throw new Error('Authentification requise.');
     const id = `med_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    await setDoc(doc(db, 'musala_project_media', id), {
-      id,
-      projectId: params.projectId || 'general',
-      title: params.title.trim().slice(0, 160),
-      url: params.url.trim(),
-      visibility: params.visibility,
-      category: params.visibility === 'client_approved' ? 'client_approved' : 'internal',
-      uploadedBy: auth.currentUser.uid,
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'musala_project_media', id),
+      omitUndefined({
+        id,
+        projectId: params.projectId || 'general',
+        title: params.title.trim().slice(0, 160),
+        url: params.url.trim(),
+        storageBucket: params.storageBucket,
+        storagePath: params.storagePath,
+        visibility: params.visibility,
+        category: params.visibility === 'client_approved' ? 'client_approved' : 'internal',
+        uploadedBy: auth.currentUser.uid,
+        createdAt: serverTimestamp(),
+      })
+    );
     await logMusalaActivity({
       action: 'media.create',
       resourceType: 'musala_project_media',
@@ -265,11 +272,13 @@ export function useMusalaMedia(enabled = true) {
 
   const deleteMediaRecord = async (mediaId: string) => {
     const target = media.find((m) => m.id === mediaId);
-    if (auth.currentUser && target?.url) {
+    if (auth.currentUser && (target?.url || (target?.storageBucket && target?.storagePath))) {
       const idToken = await auth.currentUser.getIdToken();
       const res = await requestPhysicalMediaDeletion({
         mediaId,
-        url: target.url,
+        url: target?.url,
+        bucket: target?.storageBucket,
+        objectPath: target?.storagePath,
         idToken,
       });
       if (res.deletedPhysically) {

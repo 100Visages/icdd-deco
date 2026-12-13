@@ -51,6 +51,15 @@ h1, h2, h3, .font-display {
   scrollbar-color: rgba(0, 94, 166, 0.3) transparent;
 }
 
+/* Hide scrollbars cleanly on mobile horizontal swipe tracks */
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 /* Cinematic Ken Burns Smooth Zoom Animation */
 @keyframes kenburns-zoom {
   0% {

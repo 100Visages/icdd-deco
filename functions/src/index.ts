@@ -1,15 +1,18 @@
 /**
- * ICDD.company / Musala — Trusted Backend Cloud Functions (Scaffold)
+ * ICDD.company / Musala — Trusted Backend Cloud Functions
  *
- * STATUS: LOCAL SCAFFOLD ONLY — NOT YET DEPLOYED.
+ * STATUS: READY FOR DEPLOYMENT — NOT YET DEPLOYED.
  * Deploy via Firebase CLI (requires Blaze plan & secrets configured — see docs/BACKEND_SETUP.md).
  *
  * Endpoints:
- *  1. POST /clientPortalLookup   — HMAC-SHA256 token verification, Firestore-backed rate limiting,
- *                                  server expiration, strict public-safe projection.
- *  2. POST /submitClientReview   — Server-side AFTER_MISSION verification + atomic duplicate guard.
- *  3. POST /deleteSupabaseMedia  — Admin-only Firebase ID token verification + physical Supabase
- *                                  Storage object removal + Firestore metadata cleanup.
+ *  1. POST /clientPortalLookup    — HMAC-SHA256 token verification, Firestore-backed rate limiting,
+ *                                   server expiration, strict public-safe projection.
+ *  2. POST /submitClientReview    — Server-side AFTER_MISSION verification + atomic duplicate guard.
+ *  3. POST /deleteSupabaseMedia   — Admin-only Firebase ID token verification + physical Supabase
+ *                                   Storage object removal + Firestore metadata cleanup.
+ *  4. POST /deleteOwnAvatar       — Authenticated user physical deletion scoped strictly to avatars/{uid}/.
+ *  5. POST /createSignedUploadUrl — Staff (Owner/Admin/DG/PM/CM) signed upload token for musala-private.
+ *  6. POST /createSignedReadUrl   — Role & visibility-checked short-lived signed read URL (15 min).
  */
 
 import * as crypto from 'node:crypto';
@@ -21,13 +24,21 @@ import {
   hashToken,
   isExpired,
   isMissionEligibleForReview,
+  isSafeStorageObjectPath,
+  isValidDocId,
   isValidSecretTokenFormat,
+  ALLOWED_BUCKETS,
+  PRIVATE_BUCKET,
   validateMediaDeleteParams,
   validateOwnAvatarDeleteParams,
   validateReviewRatings,
+  validateSignedReadParams,
+  validateSignedUploadParams,
 } from './security';
 
-admin.initializeApp();
+if (!admin.apps.length) {
+  admin.initializeApp();
+}
 
 const FIRESTORE_DATABASE_ID =
   process.env.FIRESTORE_DATABASE_ID || 'ai-studio-1c0cc689-9396-4fba-8f1b-137c2ffa04f7';
@@ -42,17 +53,35 @@ function getClientIpHash(req: { ip?: string; headers: Record<string, string | st
   return crypto.createHash('sha256').update(rawIp).digest('hex').slice(0, 24);
 }
 
+function encodeStoragePath(objectPath: string): string {
+  return objectPath.split('/').map(encodeURIComponent).join('/');
+}
+
+function normalizeSupabaseStoragePath(supabaseUrl: string, rawPath: string): string {
+  const base = supabaseUrl.replace(/\/$/, '');
+  if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) {
+    return rawPath;
+  }
+  if (rawPath.startsWith('/storage/v1')) {
+    return `${base}${rawPath}`;
+  }
+  return `${base}/storage/v1${rawPath.startsWith('/') ? '' : '/'}${rawPath}`;
+}
+
 /**
- * Firestore-backed sliding-window rate limiter (10 attempts / 15 min per key).
+ * Firestore-backed sliding-window rate limiter (default: 10 attempts / 15 min per key).
  */
-async function checkRateLimit(bucketKey: string): Promise<{ allowed: boolean; retryAfterSec?: number }> {
+async function checkRateLimit(
+  bucketKey: string,
+  maxAttempts: number = 10
+): Promise<{ allowed: boolean; retryAfterSec?: number }> {
   const ref = db.collection('_server_rate_limits').doc(bucketKey);
   const now = Date.now();
 
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const data = snap.exists ? (snap.data() as { windowStart?: number; count?: number }) : null;
-    const decision = evaluateRateLimitWindow(data, now);
+    const decision = evaluateRateLimitWindow(data, now, 15 * 60 * 1000, maxAttempts);
 
     if (!decision.allowed) {
       return { allowed: false, retryAfterSec: decision.retryAfterSec };
@@ -203,11 +232,9 @@ export const submitClientReview = onRequest({ region: 'europe-west1' }, async (r
 
   const { secretToken, missionId, workerId, ratings, comment } = req.body || {};
   if (
-    typeof secretToken !== 'string' ||
-    secretToken.trim().length < 12 ||
-    secretToken.trim().length > 200 ||
-    typeof missionId !== 'string' ||
-    typeof workerId !== 'string' ||
+    !isValidSecretTokenFormat(secretToken) ||
+    !isValidDocId(missionId) ||
+    !isValidDocId(workerId) ||
     !ratings ||
     typeof ratings !== 'object'
   ) {
@@ -251,7 +278,7 @@ export const submitClientReview = onRequest({ region: 'europe-west1' }, async (r
 
   try {
     await db.runTransaction(async (tx) => {
-      const existing = await tx.get(reviewRef);
+      const [existing, viewSnap] = await Promise.all([tx.get(reviewRef), tx.get(viewRef)]);
       if (existing.exists) {
         throw new Error('ALREADY_EXISTS');
       }
@@ -281,10 +308,12 @@ export const submitClientReview = onRequest({ region: 'europe-west1' }, async (r
         moderationStatus: 'visible',
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
-      tx.update(viewRef, {
-        submittedReviewKeys: admin.firestore.FieldValue.arrayUnion(reviewId),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+      if (viewSnap.exists) {
+        tx.update(viewRef, {
+          submittedReviewKeys: admin.firestore.FieldValue.arrayUnion(reviewId),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
     });
     res.status(201).json({ ok: true, reviewId });
   } catch (err) {
@@ -481,4 +510,238 @@ export const deleteOwnAvatar = onRequest({ region: 'europe-west1' }, async (req,
   });
 
   res.status(200).json({ ok: true });
+});
+
+// ============================================================================
+// 5. POST /createSignedUploadUrl (Owner/Admin/DG/PM/CM upload to musala-private)
+// ============================================================================
+export const createSignedUploadUrl = onRequest({ region: 'europe-west1' }, async (req, res) => {
+  if (!applyCors(req, res)) {
+    res.status(403).json({ error: 'Origin not allowed' });
+    return;
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).send('');
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+  const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!idToken) {
+    res.status(401).json({ error: 'Missing Bearer token' });
+    return;
+  }
+
+  let uid = '';
+  try {
+    const decoded = await admin.auth().verifyIdToken(idToken);
+    uid = decoded.uid;
+  } catch {
+    res.status(401).json({ error: 'Invalid Firebase ID token' });
+    return;
+  }
+
+  const [adminSnap, userSnap] = await Promise.all([
+    db.collection('admins').doc(uid).get(),
+    db.collection('users').doc(uid).get(),
+  ]);
+  const isOwner = uid === PRIMARY_OWNER_UID;
+  const userActive = userSnap.exists && userSnap.data()?.status === 'active';
+  const adminActive = adminSnap.exists && adminSnap.data()?.active === true;
+  const userRole = String(userSnap.data()?.role || '');
+  const allowedRole =
+    isOwner ||
+    (adminActive && (!userSnap.exists || userActive)) ||
+    (userActive && ['admin', 'dg', 'project_manager', 'customer_manager'].includes(userRole));
+
+  if (!allowedRole) {
+    res.status(403).json({ error: 'Privilèges insuffisants pour l’upload privé.' });
+    return;
+  }
+
+  const rl = await checkRateLimit(`signed_upload_${uid}`, 40);
+  if (!rl.allowed) {
+    res.status(429).json({
+      error: `Trop de requêtes d’upload. Réessayez dans ${rl.retryAfterSec} seconde(s).`,
+    });
+    return;
+  }
+
+  const parsed = validateSignedUploadParams(req.body);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !supabaseServiceKey) {
+    res.status(503).json({ error: 'Configuration serveur Supabase manquante.' });
+    return;
+  }
+
+  const signEndpoint = `${supabaseUrl.replace(/\/$/, '')}/storage/v1/object/upload/sign/${encodeURIComponent(parsed.bucket)}/${encodeStoragePath(parsed.objectPath)}`;
+  const resp = await fetch(signEndpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${supabaseServiceKey}`,
+      apikey: supabaseServiceKey,
+      'Content-Type': 'application/json',
+      'x-upsert': 'false',
+    },
+    body: JSON.stringify({}),
+  });
+
+  const data = (await resp.json().catch(() => ({}))) as { url?: string; token?: string; message?: string };
+  if (!resp.ok || !data?.url) {
+    res.status(502).json({ error: data?.message || `Création d’URL d’upload signée échouée (${resp.status}).` });
+    return;
+  }
+
+  const signedUrl = normalizeSupabaseStoragePath(supabaseUrl, data.url);
+  const tokenFromUrl = new URL(signedUrl).searchParams.get('token') || data.token || '';
+  if (!tokenFromUrl) {
+    res.status(502).json({ error: 'Jeton de téléversement signé absent de la réponse Supabase.' });
+    return;
+  }
+
+  const logId = `srv_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  await db.collection('musala_activity_logs').doc(logId).set({
+    id: logId,
+    actorId: uid,
+    actorName: String(userSnap.data()?.displayName || 'Staff ICDD').slice(0, 120),
+    actorRole: isOwner ? 'owner' : userRole || 'admin',
+    action: 'media.signed_upload_issued',
+    resourceType: 'musala_project_media',
+    resourceId: parsed.projectId,
+    details: `URL d’upload signée délivrée (${parsed.bucket}/${parsed.objectPath})`,
+    result: 'success',
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  res.status(200).json({
+    ok: true,
+    bucket: parsed.bucket,
+    objectPath: parsed.objectPath,
+    signedUrl,
+    token: tokenFromUrl,
+  });
+});
+
+// ============================================================================
+// 6. POST /createSignedReadUrl (Authorized short-lived 15-min read URL)
+// ============================================================================
+export const createSignedReadUrl = onRequest({ region: 'europe-west1' }, async (req, res) => {
+  if (!applyCors(req, res)) {
+    res.status(403).json({ error: 'Origin not allowed' });
+    return;
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).send('');
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+  const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!idToken) {
+    res.status(401).json({ error: 'Missing Bearer token' });
+    return;
+  }
+
+  let uid = '';
+  try {
+    const decoded = await admin.auth().verifyIdToken(idToken);
+    uid = decoded.uid;
+  } catch {
+    res.status(401).json({ error: 'Invalid Firebase ID token' });
+    return;
+  }
+
+  const [adminSnap, userSnap] = await Promise.all([
+    db.collection('admins').doc(uid).get(),
+    db.collection('users').doc(uid).get(),
+  ]);
+  const isOwner = uid === PRIMARY_OWNER_UID;
+  const userActive = userSnap.exists && userSnap.data()?.status === 'active';
+  const adminActive = adminSnap.exists && adminSnap.data()?.active === true;
+  const userRole = String(userSnap.data()?.role || '');
+
+  const isPrivileged =
+    isOwner ||
+    (adminActive && (!userSnap.exists || userActive)) ||
+    (userActive && ['admin', 'dg', 'project_manager', 'customer_manager'].includes(userRole));
+  const isActiveStaff =
+    isPrivileged || (userActive && ['worker', 'team_lead'].includes(userRole));
+
+  if (!isActiveStaff) {
+    res.status(403).json({ error: 'Accès réservé au personnel actif ICDD.' });
+    return;
+  }
+
+  const parsed = validateSignedReadParams(req.body);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+
+  const mediaSnap = await db.collection('musala_project_media').doc(parsed.mediaId).get();
+  if (!mediaSnap.exists) {
+    res.status(404).json({ error: 'Document média introuvable.' });
+    return;
+  }
+  const media = mediaSnap.data()!;
+  const visibility = String(media.visibility || 'internal');
+  if ((visibility === 'private' || visibility === 'internal') && !isPrivileged) {
+    res.status(403).json({ error: 'Document confidentiel : accès refusé pour votre rôle.' });
+    return;
+  }
+
+  const bucket = typeof media.storageBucket === 'string' && ALLOWED_BUCKETS.has(media.storageBucket)
+    ? media.storageBucket
+    : PRIVATE_BUCKET;
+  const objectPath = typeof media.storagePath === 'string' ? media.storagePath : '';
+  if (!isSafeStorageObjectPath(objectPath)) {
+    res.status(400).json({ error: 'Référence de fichier privé invalide ou manquante.' });
+    return;
+  }
+
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !supabaseServiceKey) {
+    res.status(503).json({ error: 'Configuration serveur Supabase manquante.' });
+    return;
+  }
+
+  const expiresIn = 900;
+  const signEndpoint = `${supabaseUrl.replace(/\/$/, '')}/storage/v1/object/sign/${encodeURIComponent(bucket)}/${encodeStoragePath(objectPath)}`;
+  const resp = await fetch(signEndpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${supabaseServiceKey}`,
+      apikey: supabaseServiceKey,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ expiresIn }),
+  });
+
+  const data = (await resp.json().catch(() => ({}))) as { signedURL?: string; signedUrl?: string; message?: string };
+  const rawSigned = data?.signedURL || data?.signedUrl;
+  if (!resp.ok || !rawSigned) {
+    res.status(502).json({ error: data?.message || `Génération d’URL signée échouée (${resp.status}).` });
+    return;
+  }
+
+  res.status(200).json({
+    ok: true,
+    signedUrl: normalizeSupabaseStoragePath(supabaseUrl, rawSigned),
+    expiresIn,
+  });
 });

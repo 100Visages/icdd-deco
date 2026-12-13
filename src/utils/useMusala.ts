@@ -53,13 +53,20 @@ import {
   WorkerMatchingEvaluation,
   WorkerSkillStatus,
 } from '../types/musala';
-import { generateSecretAccessToken, ORDER_STATUS_LABELS, sha256Hex } from './musalaHelpers';
+import {
+  generateSecretAccessToken,
+  generateWorkerCode,
+  ORDER_STATUS_LABELS,
+  sha256Hex,
+} from './musalaHelpers';
 import { omitUndefined } from './firestoreClean';
 import {
   buildAtomicOrderToProjectConversion,
   buildConstatProposalPayload,
   buildConstatTechnicianAssignmentPatch,
+  buildDeterministicWorkerId,
   buildDgTradeApprovalPatch,
+  buildProvisionedWorkerFromUser,
   buildSkillValidationTransition,
   buildTradeStatusChangePatch,
   buildWorkerSkillDeclarationUpdate,
@@ -69,6 +76,7 @@ import {
   computeTeamMembersBidirectionalSync,
   computeUserWorkerBidirectionalLinkPlan,
   computeWorkerPermanentTeamSync,
+  isTestUserAccount,
   recomputeProjectAssignedUids,
   validateAndBuildTradePayload,
   validateCmOrderFinancialUpdate,
@@ -1654,6 +1662,289 @@ export function useMusalaWorkers(enabled = true) {
       actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
     });
     return docId;
+  };
+
+  /**
+   * Atomically creates (or idempotently links) a `musala_workers` operational record
+   * from an existing active `role === 'worker'` user account, linking `users/{uid}.workerId`
+   * and `musala_staff_directory/{uid}.workerId` without altering `role` or `status`.
+   */
+  const provisionWorkerFromUser = async (params: {
+    uid: string;
+    displayName?: string | null;
+    firstName?: string | null;
+    lastName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    photoUrl?: string | null;
+    primaryTradeId?: string;
+    primaryTradeCode?: string;
+    primaryTradeName?: string;
+    functionTitle?: string;
+    specialty?: string;
+    secondarySpecialties?: string[];
+    skills?: string[];
+    availability?: WorkerAvailability;
+    teamId?: string;
+    knownTeams?: MusalaTeam[];
+  }): Promise<MusalaWorker> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+
+    const cleanUid = (params.uid || '').trim();
+    if (!cleanUid) throw new Error('UID utilisateur requis pour activer le travailleur.');
+
+    if (isTestUserAccount({ displayName: params.displayName, email: params.email })) {
+      throw new Error(
+        'Activation refusée : les comptes de test ne peuvent pas être enregistrés comme travailleurs officiels.'
+      );
+    }
+
+    const canReadUsersDoc = isAdmin || isPrimaryOwner || isDG;
+    const staffDirRef = doc(db, 'musala_staff_directory', cleanUid);
+    const staffSnap = await getDoc(staffDirRef).catch(() => null);
+    const staffData = staffSnap?.exists()
+      ? (staffSnap.data() as MusalaStaffDirectoryEntry)
+      : null;
+
+    let userDocData: UserProfile | null = null;
+    if (canReadUsersDoc) {
+      const userSnap = await getDoc(doc(db, 'users', cleanUid)).catch(() => null);
+      if (userSnap?.exists()) {
+        userDocData = userSnap.data() as UserProfile;
+      }
+    }
+
+    const resolvedRole = userDocData?.role || staffData?.role || 'worker';
+    const resolvedStatus = userDocData?.status || staffData?.status || 'active';
+    if (resolvedRole !== 'worker') {
+      throw new Error(
+        `Activation refusée : le compte sélectionné a le rôle "${resolvedRole}" (seul le rôle "worker" est éligible).`
+      );
+    }
+    if (resolvedStatus !== 'active') {
+      throw new Error(
+        `Activation refusée : le compte utilisateur est au statut "${resolvedStatus}".`
+      );
+    }
+
+    const detId = buildDeterministicWorkerId(cleanUid);
+    const memMatch =
+      workers.find((w) => w.userId === cleanUid) ||
+      (userDocData?.workerId ? workers.find((w) => w.id === userDocData.workerId) : undefined) ||
+      (staffData?.workerId ? workers.find((w) => w.id === staffData.workerId) : undefined) ||
+      workers.find((w) => w.id === detId);
+
+    const candidateWorkerIds = Array.from(
+      new Set([memMatch?.id, userDocData?.workerId, staffData?.workerId, detId].filter(Boolean) as string[])
+    );
+
+    let liveExistingWorker: MusalaWorker | null = null;
+    for (const cid of candidateWorkerIds) {
+      const snap = await getDoc(doc(db, 'musala_workers', cid)).catch(() => null);
+      if (snap?.exists()) {
+        liveExistingWorker = { id: snap.id, ...(snap.data() as Omit<MusalaWorker, 'id'>) };
+        break;
+      }
+    }
+
+    const todayIso = new Date().toISOString().split('T')[0];
+
+    if (liveExistingWorker) {
+      if (liveExistingWorker.userId && liveExistingWorker.userId !== cleanUid) {
+        throw new Error(
+          `Conflit d’intégrité : la fiche ${liveExistingWorker.professionalId || liveExistingWorker.id} est déjà liée à un autre compte.`
+        );
+      }
+
+      let teamMemberPatches: Record<string, string[]> = {};
+      let existingWorkerUpdates: Partial<MusalaWorker> = {};
+      if (params.teamId && !liveExistingWorker.teamId && liveExistingWorker.status === 'active') {
+        const syncPlan = computeWorkerPermanentTeamSync({
+          workerId: liveExistingWorker.id,
+          workerStatus: liveExistingWorker.status,
+          previousTeamId: null,
+          existingHistory: liveExistingWorker.teamHistory || [],
+          nextTeamId: params.teamId,
+          allTeams: params.knownTeams || [],
+          todayIso,
+        });
+        teamMemberPatches = syncPlan.teamMemberPatches;
+        existingWorkerUpdates = {
+          teamId: syncPlan.workerTeamFields.teamId ?? undefined,
+          primaryTeamName: syncPlan.workerTeamFields.primaryTeamName ?? undefined,
+          primaryTeamLeadName: syncPlan.workerTeamFields.primaryTeamLeadName ?? undefined,
+          teamHistory: syncPlan.workerTeamFields.teamHistory,
+        };
+      }
+
+      const batch = writeBatch(db);
+      if (!liveExistingWorker.userId || Object.keys(existingWorkerUpdates).length > 0) {
+        batch.update(
+          doc(db, 'musala_workers', liveExistingWorker.id),
+          omitUndefined({
+            userId: cleanUid,
+            ...existingWorkerUpdates,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+      if (userDocData?.workerId !== liveExistingWorker.id) {
+        batch.update(doc(db, 'users', cleanUid), {
+          workerId: liveExistingWorker.id,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (staffSnap?.exists()) {
+        if (staffData?.workerId !== liveExistingWorker.id) {
+          batch.update(staffDirRef, {
+            workerId: liveExistingWorker.id,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else if (canReadUsersDoc) {
+        batch.set(staffDirRef, {
+          uid: cleanUid,
+          displayName: (
+            liveExistingWorker.fullName ||
+            params.displayName ||
+            userDocData?.displayName ||
+            'Travailleur ICDD'
+          ).slice(0, 120),
+          role: 'worker',
+          status: 'active',
+          workerId: liveExistingWorker.id,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      for (const [tid, nextMemberIds] of Object.entries(teamMemberPatches)) {
+        batch.update(doc(db, 'musala_teams', tid), {
+          memberIds: nextMemberIds,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+
+      const linkedResult: MusalaWorker = {
+        ...liveExistingWorker,
+        ...existingWorkerUpdates,
+        userId: cleanUid,
+      };
+      await logMusalaActivity({
+        action: 'worker.provision_from_user',
+        resourceType: 'musala_workers',
+        resourceId: liveExistingWorker.id,
+        details: `Liaison idempotente fiche ${linkedResult.professionalId} (${linkedResult.fullName}) au compte ${cleanUid}`,
+        actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
+      });
+      return linkedResult;
+    }
+
+    const existingCodes = new Set(workers.map((w) => (w.professionalId || '').trim().toUpperCase()));
+    let seq = workers.length;
+    let professionalId = generateWorkerCode(seq);
+    while (existingCodes.has(professionalId.toUpperCase())) {
+      seq += 1;
+      professionalId = generateWorkerCode(seq);
+    }
+
+    const builtWorker = buildProvisionedWorkerFromUser({
+      uid: cleanUid,
+      workerId: detId,
+      professionalId,
+      displayName: params.displayName ?? userDocData?.displayName ?? staffData?.displayName,
+      firstName: params.firstName ?? userDocData?.firstName,
+      lastName: params.lastName ?? userDocData?.lastName,
+      email: params.email ?? userDocData?.email,
+      phone: params.phone ?? userDocData?.phone,
+      photoUrl: params.photoUrl ?? userDocData?.photoUrl,
+      primaryTradeId: params.primaryTradeId,
+      primaryTradeCode: params.primaryTradeCode,
+      primaryTradeName: params.primaryTradeName,
+      functionTitle: params.functionTitle,
+      specialty: params.specialty,
+      secondarySpecialties: params.secondarySpecialties,
+      skills: params.skills,
+      availability: params.availability,
+      teamId: params.teamId,
+      hireDate: todayIso,
+    });
+
+    let teamMemberPatches: Record<string, string[]> = {};
+    let finalWorker: MusalaWorker = builtWorker;
+    if (params.teamId) {
+      const syncPlan = computeWorkerPermanentTeamSync({
+        workerId: detId,
+        workerStatus: builtWorker.status,
+        previousTeamId: null,
+        existingHistory: [],
+        nextTeamId: params.teamId,
+        allTeams: params.knownTeams || [],
+        todayIso,
+      });
+      teamMemberPatches = syncPlan.teamMemberPatches;
+      finalWorker = {
+        ...builtWorker,
+        teamId: syncPlan.workerTeamFields.teamId ?? undefined,
+        primaryTeamName: syncPlan.workerTeamFields.primaryTeamName ?? undefined,
+        primaryTeamLeadName: syncPlan.workerTeamFields.primaryTeamLeadName ?? undefined,
+        teamHistory: syncPlan.workerTeamFields.teamHistory,
+      };
+    }
+
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'musala_workers', detId),
+      omitUndefined({
+        ...finalWorker,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    batch.update(doc(db, 'users', cleanUid), {
+      workerId: detId,
+      updatedAt: serverTimestamp(),
+    });
+    if (staffSnap?.exists()) {
+      batch.update(staffDirRef, {
+        workerId: detId,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (canReadUsersDoc) {
+      batch.set(staffDirRef, {
+        uid: cleanUid,
+        displayName: finalWorker.fullName.slice(0, 120),
+        role: 'worker',
+        status: 'active',
+        workerId: detId,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    for (const [tid, nextMemberIds] of Object.entries(teamMemberPatches)) {
+      batch.update(doc(db, 'musala_teams', tid), {
+        memberIds: nextMemberIds,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+
+    await logMusalaActivity({
+      action: 'worker.provision_from_user',
+      resourceType: 'musala_workers',
+      resourceId: detId,
+      details: `Activation fiche travailleur ${finalWorker.professionalId} (${finalWorker.fullName}) liée au compte ${cleanUid}`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
+    });
+
+    await sendMusalaNotification({
+      userId: cleanUid,
+      title: `Profil travailleur activé (${finalWorker.professionalId})`,
+      message: `Votre fiche opérationnelle Musala (${finalWorker.functionTitle}) est maintenant active et prête pour les équipes.`,
+      type: 'general',
+    });
+
+    return finalWorker;
   };
 
   const deleteWorker = async (workerId: string) => {

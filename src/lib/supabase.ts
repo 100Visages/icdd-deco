@@ -1,8 +1,21 @@
 import { createClient } from '@supabase/supabase-js';
 
-// Configuration Supabase officielle fournie par l'administrateur
-export const SUPABASE_URL = 'https://pjlwrlgldidpjpoffbuk.supabase.co';
-export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_LIgGGNCovv5qH_cYaVnM1A_RQpygbAR';
+// Configuration Supabase publique (URL et clé publishable uniquement — jamais de clé service_role côté client)
+const envSupabaseUrl =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? import.meta.env.VITE_SUPABASE_URL
+    : undefined;
+const envSupabasePublishableKey =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+    : undefined;
+
+export const SUPABASE_URL = (
+  envSupabaseUrl || 'https://pjlwrlgldidpjpoffbuk.supabase.co'
+).trim();
+export const SUPABASE_PUBLISHABLE_KEY = (
+  envSupabasePublishableKey || 'sb_publishable_LIgGGNCovv5qH_cYaVnM1A_RQpygbAR'
+).trim();
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
@@ -13,36 +26,60 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
 });
 
 /**
+ * Upload a file directly to a Supabase private bucket using a server-issued signed upload token.
+ * Never falls back to Base64 or public URLs.
+ */
+export async function uploadSignedFileToSupabase(params: {
+  bucket: string;
+  objectPath: string;
+  token: string;
+  file: File;
+}): Promise<{ bucket: string; objectPath: string }> {
+  const { data, error } = await supabase.storage
+    .from(params.bucket)
+    .uploadToSignedUrl(params.objectPath, params.token, params.file, {
+      contentType: params.file.type || 'application/octet-stream',
+    });
+
+  if (error || !data?.path) {
+    throw new Error(error?.message || 'Échec du téléversement signé vers le stockage privé.');
+  }
+  return { bucket: params.bucket, objectPath: data.path };
+}
+
+/**
  * Upload a file directly to Supabase Storage.
  * Attempts to upload to the standard buckets (e.g. 'icdd-storage', 'shop', 'images', 'public').
  * If a bucket does not yet exist or has restrictive RLS, it provides a safe fallback base64
- * so that existing admin operations remain compatible.
- * NOTE (Musala): Never use the Base64 fallback for future private Musala files.
+ * unless `options.disallowBase64Fallback` is true.
+ * NOTE (Musala): Never use the Base64 fallback or public buckets for confidential private Musala files.
  */
 export async function uploadFileToSupabase(
-  file: File, 
+  file: File,
   preferredBucket: string = 'icdd-storage',
   folder: string = 'media',
-  allowedBuckets?: string[]
+  allowedBuckets?: string[],
+  options?: { disallowBase64Fallback?: boolean }
 ): Promise<{ url: string; source: 'supabase' | 'fallback'; bucket?: string; objectPath?: string }> {
   const MAX_FALLBACK_BYTES = 300 * 1024;
   const fileExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
   const cleanName = file.name.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 30);
   const fileName = `${folder}/${Date.now()}_${cleanName}.${fileExt}`;
 
-  // List of potential buckets to try
+  // List of potential buckets to try (never includes musala-private)
   const candidateBuckets = allowedBuckets && allowedBuckets.length > 0
     ? allowedBuckets
     : [
         preferredBucket,
         'icdd-storage',
+        'icdd-public',
         'images',
         'shop',
         'avatars',
         'public',
         'media'
       ];
-  const uniqueBuckets = Array.from(new Set(candidateBuckets));
+  const uniqueBuckets = Array.from(new Set(candidateBuckets)).filter((b) => b !== 'musala-private');
 
   for (const bucketName of uniqueBuckets) {
     try {
@@ -71,6 +108,12 @@ export async function uploadFileToSupabase(
     } catch {
       // Continue to next bucket
     }
+  }
+
+  if (options?.disallowBase64Fallback) {
+    throw new Error(
+      'Aucun bucket Supabase public disponible pour enregistrer ce fichier sans repli local.'
+    );
   }
 
   if (file.size > MAX_FALLBACK_BYTES) {

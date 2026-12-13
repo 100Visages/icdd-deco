@@ -6,12 +6,24 @@ import {
   ExternalLink,
   FileText,
   Loader2,
+  Lock,
   RefreshCw,
   ShieldAlert,
   Trash2,
   Upload,
 } from 'lucide-react';
-import { checkSupabaseStorageConnection, SUPABASE_URL, uploadFileToSupabase } from '../../lib/supabase';
+import { auth } from '../../lib/firebase';
+import {
+  checkSupabaseStorageConnection,
+  SUPABASE_URL,
+  uploadFileToSupabase,
+  uploadSignedFileToSupabase,
+} from '../../lib/supabase';
+import {
+  isTrustedPortalBackendConfigured,
+  requestSignedMediaReadUrl,
+  requestSignedPrivateUploadUrl,
+} from '../../utils/clientPortalService';
 import { MusalaProject, MusalaProjectMedia } from '../../types/musala';
 import { ConfirmModal } from '../shared/ConfirmModal';
 
@@ -23,6 +35,8 @@ interface AdminDocumentsTabProps {
     projectId: string;
     title: string;
     url: string;
+    storageBucket?: string;
+    storagePath?: string;
     visibility: MusalaProjectMedia['visibility'];
   }) => Promise<string>;
   onDeleteMedia: (id: string) => Promise<void>;
@@ -33,7 +47,7 @@ const VISIBILITY_LABELS: Record<MusalaProjectMedia['visibility'], { label: strin
   client_approved: { label: 'Approuvé client', color: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
   worker_authorized: { label: 'Équipe / Travailleurs', color: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
   internal: { label: 'Interne ICDD', color: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-  private: { label: 'Privé (backend requis)', color: 'bg-rose-500/15 text-rose-300 border-rose-500/30' },
+  private: { label: 'Privé (bucket musala-private)', color: 'bg-rose-500/15 text-rose-300 border-rose-500/30' },
 };
 
 export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
@@ -51,8 +65,11 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
   const [projectId, setProjectId] = useState('general');
   const [visibility, setVisibility] = useState<MusalaProjectMedia['visibility']>('internal');
   const [uploading, setUploading] = useState(false);
+  const [openingId, setOpeningId] = useState<string | null>(null);
   const [filterVis, setFilterVis] = useState<'all' | MusalaProjectMedia['visibility']>('all');
   const [toDelete, setToDelete] = useState<MusalaProjectMedia | null>(null);
+
+  const privateBlocked = visibility === 'private' && !isTrustedPortalBackendConfigured;
 
   const runCheck = async () => {
     setChecking(true);
@@ -69,13 +86,49 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     if (visibility === 'private') {
-      onNotify(
-        'Upload privé bloqué : aucun backend / Edge Function n’est configuré pour générer des URLs signées sécurisées.',
-        'error'
-      );
-      e.target.value = '';
+      if (!isTrustedPortalBackendConfigured || !auth.currentUser) {
+        onNotify(
+          'Upload privé bloqué : aucun backend Cloud Functions n’est configuré pour générer des URLs signées sécurisées.',
+          'error'
+        );
+        e.target.value = '';
+        return;
+      }
+      setUploading(true);
+      try {
+        const idToken = await auth.currentUser.getIdToken();
+        const signed = await requestSignedPrivateUploadUrl({
+          projectId,
+          fileName: file.name,
+          contentType: file.type || 'application/octet-stream',
+          visibility,
+          idToken,
+        });
+        const uploaded = await uploadSignedFileToSupabase({
+          bucket: signed.bucket,
+          objectPath: signed.objectPath,
+          token: signed.token,
+          file,
+        });
+        await onAddMedia({
+          projectId,
+          title: title.trim() || file.name,
+          url: '',
+          storageBucket: uploaded.bucket,
+          storagePath: uploaded.objectPath,
+          visibility: 'private',
+        });
+        setTitle('');
+        onNotify('Document privé stocké de façon sécurisée (musala-private).', 'success');
+      } catch (err: unknown) {
+        onNotify(err instanceof Error ? err.message : 'Erreur lors du téléversement privé.', 'error');
+      } finally {
+        setUploading(false);
+        e.target.value = '';
+      }
       return;
     }
+
     setUploading(true);
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', `musala/${projectId}`);
@@ -89,6 +142,8 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
         projectId,
         title: title.trim() || file.name,
         url: res.url,
+        storageBucket: res.bucket,
+        storagePath: res.objectPath,
         visibility,
       });
       setTitle('');
@@ -101,6 +156,26 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
     }
   };
 
+  const handleOpenPrivateMedia = async (item: MusalaProjectMedia) => {
+    if (!auth.currentUser || !isTrustedPortalBackendConfigured) {
+      onNotify(
+        'Lecture privée indisponible : déployez et configurez VITE_CLIENT_PORTAL_API_URL pour générer une URL signée temporaire.',
+        'error'
+      );
+      return;
+    }
+    setOpeningId(item.id);
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const { signedUrl } = await requestSignedMediaReadUrl({ mediaId: item.id, idToken });
+      window.open(signedUrl, '_blank', 'noopener,noreferrer');
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : 'Impossible d’ouvrir le fichier privé.', 'error');
+    } finally {
+      setOpeningId(null);
+    }
+  };
+
   const visibleList = filterVis === 'all' ? media : media.filter((m) => m.visibility === filterVis);
 
   return (
@@ -109,9 +184,21 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
       <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-4 flex items-start gap-3 text-xs text-amber-100">
         <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
         <div className="space-y-1">
-          <p className="font-bold text-amber-300">Limitation de sécurité transparente — Médias privés Supabase</p>
+          <p className="font-bold text-amber-300">
+            {isTrustedPortalBackendConfigured
+              ? 'Stockage privé actif via Cloud Functions (URLs signées 15 min)'
+              : 'Limitation de sécurité transparente — Médias privés Supabase'}
+          </p>
           <p className="leading-relaxed text-amber-100/90">
-            L’application actuelle est une SPA sans backend serveur ni Edge Function (seule la clé publique Supabase <code>publishable</code> est présente). Les fichiers envoyés vers Supabase Storage utilisent des <strong>URLs publiques</strong>. Ne téléversez pas de pièces confidentielles RH, pièces d’identité ou contrats sensibles tant qu’une Edge Function vérifiant le JWT Firebase et délivrant des <strong>URLs signées temporaires</strong> n’est pas déployée.
+            {isTrustedPortalBackendConfigured ? (
+              <>
+                Les fichiers marqués <strong>Privé</strong> sont chiffrés en transit et déposés dans <code>musala-private</code> sans aucune URL publique. L’ouverture génère une URL signée valable 15 minutes après vérification de votre rôle.
+              </>
+            ) : (
+              <>
+                Aucun backend Cloud Functions n’est actuellement configuré (<code>VITE_CLIENT_PORTAL_API_URL</code> absent). Les fichiers publics envoyés vers Supabase Storage utilisent des <strong>URLs publiques</strong>. L’upload en visibilité <strong>Privé</strong> reste bloqué afin qu’aucun document confidentiel ne soit exposé publiquement par erreur.
+              </>
+            )}
           </p>
         </div>
       </div>
@@ -150,7 +237,7 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
 
       {/* Upload Box */}
       <div className="rounded-2xl bg-slate-900/80 border border-white/10 p-5 space-y-4">
-        <h3 className="text-sm font-bold text-white">Ajouter un média / document publiable</h3>
+        <h3 className="text-sm font-bold text-white">Ajouter un média / document</h3>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs text-slate-300 mb-1">Titre du document</label>
@@ -187,14 +274,18 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
               <option value="internal">Interne ICDD</option>
               <option value="worker_authorized">Équipe / Travailleurs</option>
               <option value="client_approved">Approuvé client</option>
-              <option value="private">Privé (bloqué sans backend)</option>
+              <option value="private">
+                {isTrustedPortalBackendConfigured
+                  ? 'Privé (URL signée musala-private)'
+                  : 'Privé (bloqué sans backend)'}
+              </option>
             </select>
           </div>
         </div>
         <div className="flex items-center justify-between flex-wrap gap-3">
           <label
             className={`px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition ${
-              visibility === 'private'
+              privateBlocked
                 ? 'bg-slate-800 text-slate-500 border border-white/10 cursor-not-allowed'
                 : 'bg-[#005EA6] hover:bg-[#0074cc] text-white cursor-pointer'
             }`}
@@ -204,7 +295,7 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
             <input
               type="file"
               accept="image/*,.pdf,.doc,.docx"
-              disabled={uploading || visibility === 'private'}
+              disabled={uploading || privateBlocked}
               onChange={handleUpload}
               className="hidden"
             />
@@ -235,12 +326,20 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {visibleList.map((m) => {
             const vis = VISIBILITY_LABELS[m.visibility] || VISIBILITY_LABELS.internal;
-            const isImg = m.url.startsWith('data:image') || /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(m.url);
+            const isPrivate = m.visibility === 'private' || !m.url;
+            const isImg =
+              !isPrivate &&
+              (m.url.startsWith('data:image') || /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(m.url));
             return (
               <div key={m.id} className="rounded-2xl bg-slate-900/80 border border-white/10 overflow-hidden flex flex-col">
                 <div className="h-36 bg-slate-800 flex items-center justify-center relative">
                   {isImg ? (
                     <img src={m.url} alt={m.title} className="w-full h-full object-cover" />
+                  ) : isPrivate ? (
+                    <div className="flex flex-col items-center gap-1.5 text-rose-300/90">
+                      <Lock className="w-8 h-8" />
+                      <span className="text-[10px] font-semibold">Stockage privé chiffré</span>
+                    </div>
                   ) : (
                     <FileText className="w-10 h-10 text-slate-500" />
                   )}
@@ -254,15 +353,31 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
                     <p className="text-[10px] text-slate-400 truncate">Projet : {m.projectId}</p>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
-                    <a
-                      href={m.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200"
-                      title="Ouvrir"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+                    {isPrivate ? (
+                      <button
+                        type="button"
+                        disabled={openingId === m.id}
+                        onClick={() => handleOpenPrivateMedia(m)}
+                        className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 disabled:opacity-50"
+                        title="Ouvrir via URL signée (15 min)"
+                      >
+                        {openingId === m.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    ) : (
+                      <a
+                        href={m.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200"
+                        title="Ouvrir"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={() => setToDelete(m)}
@@ -283,7 +398,11 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
         isOpen={Boolean(toDelete)}
         title="Supprimer la référence média"
         itemName={toDelete?.title}
-        message="Supprime l’entrée Firestore dans musala_project_media. Note : la suppression physique du fichier dans un bucket privé Supabase nécessite un backend autorisé."
+        message={
+          isTrustedPortalBackendConfigured
+            ? 'Supprime physiquement le fichier sur Supabase Storage et l’entrée Firestore dans musala_project_media.'
+            : 'Supprime l’entrée Firestore dans musala_project_media. Note : la suppression physique du fichier Supabase nécessite le backend Cloud Functions déployé.'
+        }
         severity="danger"
         confirmLabel="Supprimer"
         onConfirm={async () => {

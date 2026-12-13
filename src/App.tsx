@@ -136,8 +136,8 @@ export default function App() {
 
   const isDetailModalVisible = Boolean(selectedProject) || isRealisationModalOpen;
 
-  const { realisations: liveProjects } = useRealisations();
-  const displayProjects = liveProjects.length > 0 ? liveProjects : ICDD_PROJECTS;
+  const { realisations: liveProjects, isUsingStaticFallback: realisationsFallback } = useRealisations();
+  const displayProjects = realisationsFallback && liveProjects.length === 0 ? ICDD_PROJECTS : liveProjects;
   const featuredProject = displayProjects[0] || ICDD_PROJECTS[0];
 
   const handleOpenProject = (project: Project) => {

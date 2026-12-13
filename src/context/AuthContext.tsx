@@ -100,7 +100,7 @@ interface AuthContextType {
   clearLegacySessionNotice: () => void;
   signIn: () => Promise<void>;
   signInWithGoogle: () => Promise<void>;
-  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signInWithEmail: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
   signUpWithEmail: (email: string, password: string, displayName?: string) => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -428,8 +428,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signIn = signInWithGoogle;
 
-  const signInWithEmail = async (email: string, password: string) => {
-    await loginWithEmail(email, password);
+  const signInWithEmail = async (email: string, password: string, rememberMe: boolean = true) => {
+    await loginWithEmail(email, password, rememberMe);
   };
 
   const signUpWithEmail = async (email: string, password: string, displayName?: string) => {

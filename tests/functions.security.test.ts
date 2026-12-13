@@ -9,14 +9,21 @@
 
 import assert from 'node:assert/strict';
 import {
+  ALLOWED_BUCKETS,
+  AVATAR_ALLOWED_BUCKETS,
+  PRIVATE_BUCKET,
   applyCors,
   evaluateRateLimitWindow,
   hashToken,
   isExpired,
   isMissionEligibleForReview,
+  isValidDocId,
   isValidSecretTokenFormat,
   validateMediaDeleteParams,
+  validateOwnAvatarDeleteParams,
   validateReviewRatings,
+  validateSignedReadParams,
+  validateSignedUploadParams,
 } from '../functions/src/security.ts';
 
 function parseSupabasePublicUrl(rawUrl: string): { bucket: string; objectPath: string } | null {
@@ -248,5 +255,82 @@ test('11. parseSupabasePublicUrl — extrait bucket/objectPath uniquement pour U
   );
 });
 
+test('12. isValidDocId — rejette traversées de chemin, chaînes vides et caractères spéciaux sur missionId/workerId', () => {
+  assert.equal(isValidDocId('mission_123'), true);
+  assert.equal(isValidDocId('w-abc_01'), true);
+  assert.equal(isValidDocId(''), false);
+  assert.equal(isValidDocId('../other'), false);
+  assert.equal(isValidDocId('a/b'), false);
+  assert.equal(isValidDocId('x'.repeat(129)), false);
+});
+
+test('13. validateOwnAvatarDeleteParams — interdit musala-private et tout chemin hors avatars/{uid}/', () => {
+  assert.equal(AVATAR_ALLOWED_BUCKETS.has(PRIVATE_BUCKET), false);
+  assert.equal(ALLOWED_BUCKETS.has(PRIVATE_BUCKET), true);
+  assert.equal(ALLOWED_BUCKETS.has('shop'), true);
+
+  assert.equal(
+    validateOwnAvatarDeleteParams('user_1', { bucket: 'avatars', objectPath: 'avatars/user_1/photo.jpg' }).ok,
+    true
+  );
+  assert.equal(
+    validateOwnAvatarDeleteParams('user_1', { bucket: 'musala-private', objectPath: 'avatars/user_1/photo.jpg' }).ok,
+    false
+  );
+  assert.equal(
+    validateOwnAvatarDeleteParams('user_1', { bucket: 'avatars', objectPath: 'avatars/user_2/photo.jpg' }).ok,
+    false
+  );
+});
+
+test('14. validateSignedUploadParams — force musala-private, assainit le nom et rejette types/extensions interdits', () => {
+  const ok = validateSignedUploadParams(
+    {
+      projectId: 'proj_101',
+      fileName: '../../Contrat Chantier (v2).pdf',
+      contentType: 'application/pdf',
+      visibility: 'private',
+    },
+    1700000000000
+  );
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal(ok.bucket, 'musala-private');
+    assert.equal(ok.objectPath, 'musala/proj_101/1700000000000_______Contrat_Chantier__v2_.pdf');
+  }
+
+  assert.equal(
+    validateSignedUploadParams({
+      projectId: '../bad',
+      fileName: 'doc.pdf',
+      contentType: 'application/pdf',
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateSignedUploadParams({
+      projectId: 'proj_101',
+      fileName: 'payload.exe',
+      contentType: 'application/x-msdownload',
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateSignedUploadParams({
+      projectId: 'proj_101',
+      fileName: 'script.html',
+      contentType: 'application/pdf',
+    }).ok,
+    false
+  );
+});
+
+test('15. validateSignedReadParams — vérifie mediaId strict', () => {
+  assert.equal(validateSignedReadParams({ mediaId: 'med_1700_abcd' }).ok, true);
+  assert.equal(validateSignedReadParams({ mediaId: 'med/1' }).ok, false);
+  assert.equal(validateSignedReadParams({}).ok, false);
+});
+
 console.log(`\n=== SUMMARY: ${passed} passed, ${failed} failed ===`);
 if (failed > 0) process.exit(1);
+

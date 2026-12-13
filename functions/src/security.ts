@@ -5,7 +5,40 @@
 
 import * as crypto from 'node:crypto';
 
-export const ALLOWED_BUCKETS = new Set(['icdd-storage', 'avatars', 'products', 'realisations']);
+export const ALLOWED_BUCKETS = new Set([
+  'icdd-storage',
+  'avatars',
+  'products',
+  'realisations',
+  'shop',
+  'images',
+  'public',
+  'media',
+  'icdd-public',
+  'musala-private',
+]);
+
+export const AVATAR_ALLOWED_BUCKETS = new Set([
+  'avatars',
+  'icdd-storage',
+  'icdd-public',
+]);
+
+export const PRIVATE_BUCKET = 'musala-private';
+
+export const ALLOWED_PRIVATE_CONTENT_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+]);
+
+export function isValidDocId(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw);
+}
 
 export const RATING_KEYS = [
   'overall',
@@ -135,6 +168,18 @@ export function isMissionEligibleForReview(
   return { ok: true };
 }
 
+export function isSafeStorageObjectPath(raw: unknown): raw is string {
+  return (
+    typeof raw === 'string' &&
+    raw.length > 0 &&
+    raw.length <= 512 &&
+    !raw.includes('..') &&
+    !raw.includes('\\') &&
+    !raw.includes('\0') &&
+    !raw.startsWith('/')
+  );
+}
+
 export function validateMediaDeleteParams(body: unknown): {
   ok: true;
   mediaId: string;
@@ -143,17 +188,10 @@ export function validateMediaDeleteParams(body: unknown): {
 } | { ok: false; error: string } {
   const { mediaId, bucket, objectPath } = (body || {}) as Record<string, unknown>;
   if (
-    typeof mediaId !== 'string' ||
-    !/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId) ||
+    !isValidDocId(mediaId) ||
     typeof bucket !== 'string' ||
     !ALLOWED_BUCKETS.has(bucket) ||
-    typeof objectPath !== 'string' ||
-    objectPath.length === 0 ||
-    objectPath.length > 512 ||
-    objectPath.includes('..') ||
-    objectPath.includes('\\') ||
-    objectPath.includes('\0') ||
-    objectPath.startsWith('/')
+    !isSafeStorageObjectPath(objectPath)
   ) {
     return { ok: false, error: 'Paramètres de média invalides.' };
   }
@@ -162,30 +200,86 @@ export function validateMediaDeleteParams(body: unknown): {
 
 /**
  * Validates that an authenticated user is strictly deleting an avatar object under
- * `avatars/{uid}/...` inside an allowed bucket, rejecting path traversal or other users' paths.
+ * `avatars/{uid}/...` inside an allowed public/avatar bucket, rejecting path traversal or other users' paths.
  */
 export function validateOwnAvatarDeleteParams(
   uid: string,
   body: unknown
 ): { ok: true; bucket: string; objectPath: string } | { ok: false; error: string } {
-  if (!uid || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+  if (!isValidDocId(uid)) {
     return { ok: false, error: 'Identifiant utilisateur invalide.' };
   }
   const { bucket, objectPath } = (body || {}) as Record<string, unknown>;
   if (
     typeof bucket !== 'string' ||
-    !ALLOWED_BUCKETS.has(bucket) ||
-    typeof objectPath !== 'string' ||
-    objectPath.length === 0 ||
-    objectPath.length > 512 ||
-    objectPath.includes('..') ||
-    objectPath.includes('\\') ||
-    objectPath.includes('\0') ||
-    objectPath.startsWith('/') ||
+    !AVATAR_ALLOWED_BUCKETS.has(bucket) ||
+    !isSafeStorageObjectPath(objectPath) ||
     !objectPath.startsWith(`avatars/${uid}/`) ||
     objectPath.length <= `avatars/${uid}/`.length
   ) {
     return { ok: false, error: 'Chemin de photo de profil non autorisé.' };
   }
   return { ok: true, bucket, objectPath };
+}
+
+/**
+ * Validates parameters to issue a short-lived Supabase signed upload URL for private
+ * project documents (`musala-private`). Never allows caller-chosen arbitrary paths.
+ */
+export function validateSignedUploadParams(
+  body: unknown,
+  nowMs: number = Date.now()
+): {
+  ok: true;
+  projectId: string;
+  bucket: string;
+  objectPath: string;
+  contentType: string;
+} | { ok: false; error: string } {
+  const { projectId, fileName, contentType, visibility } = (body || {}) as Record<string, unknown>;
+  if (!isValidDocId(projectId)) {
+    return { ok: false, error: 'Identifiant projet invalide.' };
+  }
+  if (typeof fileName !== 'string' || fileName.trim().length === 0 || fileName.length > 160) {
+    return { ok: false, error: 'Nom de fichier invalide.' };
+  }
+  if (typeof contentType !== 'string' || !ALLOWED_PRIVATE_CONTENT_TYPES.has(contentType)) {
+    return { ok: false, error: 'Type de fichier non autorisé pour le stockage privé.' };
+  }
+  if (
+    visibility !== undefined &&
+    !['private', 'internal', 'worker_authorized', 'client_approved'].includes(String(visibility))
+  ) {
+    return { ok: false, error: 'Classification de visibilité invalide.' };
+  }
+
+  const extMatch = fileName.trim().toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+  const ext = extMatch ? extMatch[1] : 'bin';
+  if (!['jpg', 'jpeg', 'png', 'webp', 'gif', 'pdf', 'doc', 'docx'].includes(ext)) {
+    return { ok: false, error: 'Extension de fichier non autorisée.' };
+  }
+  const baseName = fileName
+    .replace(/\.[^.]+$/, '')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 48) || 'document';
+
+  const objectPath = `musala/${projectId}/${nowMs}_${baseName}.${ext}`;
+  return {
+    ok: true,
+    projectId,
+    bucket: PRIVATE_BUCKET,
+    objectPath,
+    contentType,
+  };
+}
+
+export function validateSignedReadParams(body: unknown): {
+  ok: true;
+  mediaId: string;
+} | { ok: false; error: string } {
+  const { mediaId } = (body || {}) as Record<string, unknown>;
+  if (!isValidDocId(mediaId)) {
+    return { ok: false, error: 'Identifiant média invalide.' };
+  }
+  return { ok: true, mediaId };
 }

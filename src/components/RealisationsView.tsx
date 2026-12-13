@@ -12,7 +12,7 @@ import {
   FileText,
   Heart
 } from 'lucide-react';
-import { ICDD_REALISATION_PHOTOS, RealisationPhotoItem } from '../data/projects';
+import { buildRealisationPhotosFromProjects, ICDD_PROJECTS, RealisationPhotoItem } from '../data/projects';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
 import { ProjectDetailModal } from './ProjectDetailModal';
 import { useLikes } from '../utils/useLikes';
@@ -28,6 +28,7 @@ interface RealisationsViewProps {
 }
 
 export const RealisationsView: React.FC<RealisationsViewProps> = ({
+  projects = ICDD_PROJECTS,
   openQuoteModal,
   selectedCategory: controlledCategory,
   onSelectCategory: controlledOnSelectCategory,
@@ -57,8 +58,11 @@ export const RealisationsView: React.FC<RealisationsViewProps> = ({
     };
   }, [activePhotoIndex, onModalOpenChange]);
 
-  // All unique photos
-  const allPhotos: RealisationPhotoItem[] = ICDD_REALISATION_PHOTOS;
+  // All unique photos built dynamically from live Firestore realisations (or static fallback when unseeded)
+  const allPhotos: RealisationPhotoItem[] = useMemo(
+    () => buildRealisationPhotosFromProjects(projects),
+    [projects]
+  );
 
   // Categories with exact photo counts
   const categories: { id: RealisationCategory; label: string; count: number }[] = useMemo(() => [
@@ -90,7 +94,10 @@ export const RealisationsView: React.FC<RealisationsViewProps> = ({
     });
   }, [allPhotos, selectedCategory, searchQuery]);
 
-  const activePhoto = activePhotoIndex !== null ? filteredPhotos[activePhotoIndex] : null;
+  const activePhoto =
+    activePhotoIndex !== null && activePhotoIndex < filteredPhotos.length
+      ? filteredPhotos[activePhotoIndex]
+      : null;
 
   return (
     <div id="realisations-view-container" className="w-full h-full min-h-0 overflow-y-auto pt-20 sm:pt-24 md:pt-28 px-3 sm:px-6 md:px-8 lg:px-10 pb-6 custom-scrollbar">

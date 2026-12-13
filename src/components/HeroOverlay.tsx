@@ -31,6 +31,7 @@ import {
   Sofa
 } from 'lucide-react';
 import { ICDD_PROJECTS, ICDD_ASSETS } from '../data/projects';
+import { MobileHomeContent } from './MobileHomeContent';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
 
 interface HeroOverlayProps {
@@ -43,6 +44,7 @@ interface HeroOverlayProps {
 }
 
 export const HeroOverlay: React.FC<HeroOverlayProps> = ({
+  featuredProject,
   projects = ICDD_PROJECTS,
   onOpenProject,
   openQuoteModal,
@@ -793,7 +795,22 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
         </section>
 
         {/* Contenu de la suite du site avec marges adaptées */}
-        <div id="suite-du-site-content" className="px-3 sm:px-6 md:px-8 lg:px-10 space-y-12 sm:space-y-16 md:space-y-20 lg:space-y-24">
+        <div id="suite-du-site-content" className="px-3.5 sm:px-6 md:px-8 lg:px-10">
+
+        {/* MOBILE EXPERIENCE (dédiée < md, après la Hero Section jusqu'au footer) */}
+        <MobileHomeContent
+          featuredProject={featuredProject}
+          projects={projects}
+          homeCategoryFilter={homeCategoryFilter}
+          setHomeCategoryFilter={setHomeCategoryFilter}
+          onOpenProject={onOpenProject}
+          openQuoteModal={openQuoteModal}
+          setActiveTab={setActiveTab}
+          onExploreCategory={handleExploreCategory}
+        />
+
+        {/* DESKTOP EXPERIENCE (rendu PC préservé) */}
+        <div className="hidden md:block space-y-20 lg:space-y-24">
 
         {/* ========================================================================= */}
         {/* 2. NOS RÉALISATIONS EMBLÉMATIQUES (Design & Composition Haute Facture)   */}
@@ -1837,6 +1854,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
           </div>
         </section>
 
+        </div>
         </div>
 
       </div>

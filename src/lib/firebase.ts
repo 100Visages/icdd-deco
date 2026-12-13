@@ -1,13 +1,16 @@
 import { initializeApp } from 'firebase/app';
 import { 
-  getAuth, 
-  GoogleAuthProvider, 
-  signInWithPopup, 
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
   signOut,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updateProfile,
-  sendPasswordResetEmail
+  sendPasswordResetEmail,
+  setPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
 } from 'firebase/auth';
 import {
   getFirestore,
@@ -57,7 +60,12 @@ export const loginWithGoogle = async () => {
   return await signInWithPopup(auth, googleProvider);
 };
 
-export const loginWithEmail = async (email: string, password: string) => {
+export const loginWithEmail = async (
+  email: string,
+  password: string,
+  rememberMe: boolean = true
+) => {
+  await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
   return await signInWithEmailAndPassword(auth, email.trim(), password);
 };
 

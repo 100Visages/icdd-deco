@@ -117,19 +117,23 @@ export function parseSupabasePublicUrl(
 
 /**
  * Invokes the trusted `deleteSupabaseMedia` Cloud Function when `VITE_CLIENT_PORTAL_API_URL`
- * is configured, deleting both the physical Supabase object and the Firestore metadata record.
+ * is configured, deleting both the physical Supabase object (public or private) and the Firestore metadata record.
  * Returns `{ deletedPhysically: false }` when running in interim mode without backend.
  */
 export async function requestPhysicalMediaDeletion(params: {
   mediaId: string;
   url?: string;
+  bucket?: string;
+  objectPath?: string;
   idToken: string;
 }): Promise<{ deletedPhysically: boolean }> {
-  if (!PORTAL_API_BASE || !params.url) {
+  if (!PORTAL_API_BASE) {
     return { deletedPhysically: false };
   }
-  const parsed = parseSupabasePublicUrl(params.url);
-  if (!parsed) {
+  const parsedFromUrl = params.url ? parseSupabasePublicUrl(params.url) : null;
+  const bucket = params.bucket || parsedFromUrl?.bucket;
+  const objectPath = params.objectPath || parsedFromUrl?.objectPath;
+  if (!bucket || !objectPath) {
     return { deletedPhysically: false };
   }
   const resp = await fetch(`${PORTAL_API_BASE}/deleteSupabaseMedia`, {
@@ -140,8 +144,8 @@ export async function requestPhysicalMediaDeletion(params: {
     },
     body: JSON.stringify({
       mediaId: params.mediaId,
-      bucket: parsed.bucket,
-      objectPath: parsed.objectPath,
+      bucket,
+      objectPath,
     }),
   });
   const data = await resp.json().catch(() => ({}));
@@ -149,6 +153,77 @@ export async function requestPhysicalMediaDeletion(params: {
     throw new Error(data?.error || `Suppression physique Supabase échouée (${resp.status}).`);
   }
   return { deletedPhysically: true };
+}
+
+/**
+ * Requests a short-lived signed upload URL for the private Supabase bucket (`musala-private`).
+ * Throws explicitly if `VITE_CLIENT_PORTAL_API_URL` is not configured (fail-closed for private files).
+ */
+export async function requestSignedPrivateUploadUrl(params: {
+  projectId: string;
+  fileName: string;
+  contentType: string;
+  visibility: string;
+  idToken: string;
+}): Promise<{ bucket: string; objectPath: string; signedUrl: string; token: string }> {
+  if (!PORTAL_API_BASE) {
+    throw new Error(
+      'PRIVATE_STORAGE_BACKEND_REQUIRED: Aucun backend Cloud Functions configuré pour le stockage privé.'
+    );
+  }
+  const resp = await fetch(`${PORTAL_API_BASE}/createSignedUploadUrl`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${params.idToken}`,
+    },
+    body: JSON.stringify({
+      projectId: params.projectId,
+      fileName: params.fileName,
+      contentType: params.contentType,
+      visibility: params.visibility,
+    }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data?.token || !data?.objectPath) {
+    throw new Error(data?.error || `Impossible d’obtenir une URL d’upload privée (${resp.status}).`);
+  }
+  return {
+    bucket: String(data.bucket),
+    objectPath: String(data.objectPath),
+    signedUrl: String(data.signedUrl),
+    token: String(data.token),
+  };
+}
+
+/**
+ * Requests a short-lived signed read URL (15 min) for a private media document in `musala-private`.
+ */
+export async function requestSignedMediaReadUrl(params: {
+  mediaId: string;
+  idToken: string;
+}): Promise<{ signedUrl: string; expiresIn: number }> {
+  if (!PORTAL_API_BASE) {
+    throw new Error(
+      'PRIVATE_STORAGE_BACKEND_REQUIRED: Aucun backend Cloud Functions configuré pour lire un fichier privé.'
+    );
+  }
+  const resp = await fetch(`${PORTAL_API_BASE}/createSignedReadUrl`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${params.idToken}`,
+    },
+    body: JSON.stringify({ mediaId: params.mediaId }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data?.signedUrl) {
+    throw new Error(data?.error || `Impossible d’obtenir une URL signée de lecture (${resp.status}).`);
+  }
+  return {
+    signedUrl: String(data.signedUrl),
+    expiresIn: Number(data.expiresIn || 900),
+  };
 }
 
 /**

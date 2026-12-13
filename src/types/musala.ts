@@ -945,6 +945,8 @@ export interface MusalaProjectMedia {
   id: string;
   projectId: string;
   url: string;
+  storageBucket?: string;
+  storagePath?: string;
   title: string;
   visibility: 'internal' | 'worker_authorized' | 'client_approved' | 'private';
   category: 'internal' | 'client_approved';

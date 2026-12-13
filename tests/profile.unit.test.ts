@@ -25,12 +25,13 @@ import { validateOwnAvatarDeleteParams } from '../functions/src/security';
 import {
   buildDeterministicWorkerId,
   buildProvisionedWorkerFromUser,
+  computeWorkerPermanentTeamSync,
   isTestUserAccount,
   isTestWorkerRecord,
   resolveTeamWorkerCandidates,
   resolveWorkerWorkspaceProfile,
 } from '../src/utils/musalaCoreLogic';
-import type { MusalaStaffDirectoryEntry, MusalaWorker } from '../src/types/musala';
+import type { MusalaStaffDirectoryEntry, MusalaTeam, MusalaWorker } from '../src/types/musala';
 
 let passed = 0;
 let failed = 0;
@@ -662,6 +663,101 @@ test('WP-10: buildProvisionedWorkerFromUser builds real worker profile without f
   assert.equal(worker.photoUrl, '');
   assert.equal(worker.status, 'active');
   assert.equal(worker.availability, 'available');
+});
+
+test('WP-11: computeWorkerPermanentTeamSync syncs newly provisioned worker into active permanent team without double assignment', () => {
+  const permTeamA: MusalaTeam = {
+    id: 'team_a',
+    teamCode: 'ICDD-EQ-01',
+    name: 'Équipe Staff A',
+    trade: 'staff',
+    type: 'permanent',
+    leadUid: 'w_lead_1',
+    leadName: 'Lead 1',
+    memberIds: ['w_other'],
+    status: 'active',
+  };
+  const tempTeam: MusalaTeam = {
+    id: 'team_temp',
+    teamCode: 'ICDD-EQ-02',
+    name: 'Mission Chantier B',
+    trade: 'decoration',
+    type: 'temporary',
+    leadUid: 'w_lead_2',
+    leadName: 'Lead 2',
+    memberIds: [],
+    status: 'active',
+  };
+
+  const sync = computeWorkerPermanentTeamSync({
+    workerId: 'w_uid_serge_123',
+    workerStatus: 'active',
+    previousTeamId: null,
+    existingHistory: [],
+    nextTeamId: 'team_a',
+    allTeams: [permTeamA, tempTeam],
+    todayIso: '2026-06-15',
+  });
+
+  assert.equal(sync.workerTeamFields.teamId, 'team_a');
+  assert.equal(sync.workerTeamFields.primaryTeamName, 'Équipe Staff A');
+  assert.deepEqual(sync.teamMemberPatches['team_a'], ['w_other', 'w_uid_serge_123']);
+  assert.equal(sync.workerTeamFields.teamHistory.length, 1);
+
+  assert.throws(() =>
+    computeWorkerPermanentTeamSync({
+      workerId: 'w_uid_serge_123',
+      workerStatus: 'active',
+      previousTeamId: null,
+      existingHistory: [],
+      nextTeamId: 'team_temp',
+      allTeams: [permTeamA, tempTeam],
+      todayIso: '2026-06-15',
+    })
+  );
+});
+
+test('WP-12: resolveTeamWorkerCandidates merges users fallback map when directory lacks display name and preserves already attached memberIds', () => {
+  const attachedWorker: MusalaWorker = {
+    id: 'w_attached',
+    userId: 'uid_attached',
+    professionalId: 'ICDD-W-050',
+    fullName: 'Alain Kiala',
+    functionTitle: 'Peintre',
+    specialty: 'Enduit',
+    skills: [],
+    phone: '+243811112233',
+    status: 'active',
+    hireDate: '2026-01-15',
+  };
+
+  const candidates = resolveTeamWorkerCandidates({
+    workers: [attachedWorker],
+    staffDirectory: [
+      { uid: 'uid_unlinked_worker', displayName: '', role: 'worker', status: 'active', workerId: null },
+      { uid: 'uid_attached', displayName: 'Alain Kiala', role: 'worker', status: 'active', workerId: 'w_attached' },
+    ],
+    users: [
+      {
+        uid: 'uid_unlinked_worker',
+        email: 'marc.nzuzi@icdd.company',
+        displayName: 'Marc Nzuzi',
+        role: 'worker',
+        status: 'active',
+        phone: '+243899001122',
+      },
+    ],
+    currentMemberIds: ['w_attached'],
+  });
+
+  assert.equal(candidates.length, 2);
+  const attachedCandidate = candidates.find((c) => c.workerId === 'w_attached');
+  const unlinkedCandidate = candidates.find((c) => c.uid === 'uid_unlinked_worker');
+  assert.ok(attachedCandidate);
+  assert.equal(attachedCandidate?.needsProvisioning, false);
+  assert.ok(unlinkedCandidate);
+  assert.equal(unlinkedCandidate?.displayName, 'Marc Nzuzi');
+  assert.equal(unlinkedCandidate?.needsProvisioning, true);
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);

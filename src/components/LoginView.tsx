@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getFirebaseAuthErrorMessage } from '../lib/firebase';
-import { ICDD_PROJECTS } from '../data/projects';
 import { Project, NavTab } from '../types';
 import { MusalaInternalSpace } from '../utils/profileAccess';
 import { UniversalProfileView } from './profile/UniversalProfileView';
@@ -93,7 +92,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
     setIsSubmitting(true);
     try {
-      await signInWithEmail(email, password);
+      await signInWithEmail(email, password, rememberMe);
       setSuccessMessage('Connexion réussie ! Bienvenue sur votre espace ICDD.');
     } catch (err) {
       console.error('Email login failed:', err);
@@ -185,8 +184,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
       console.error('Sign out error:', err);
     }
   };
-
-  const favoriteProjects = ICDD_PROJECTS.filter((p) => favorites.includes(p.id));
 
   return (
     <div 

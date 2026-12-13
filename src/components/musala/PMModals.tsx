@@ -10,6 +10,7 @@ import {
   MusalaProgressReport,
   MusalaProject,
   MusalaStage,
+  MusalaStaffDirectoryEntry,
   MusalaTask,
   MusalaTeam,
   MusalaTrade,
@@ -36,8 +37,10 @@ import {
   computeOrderPaymentSummary,
   getEffectiveSkillStatus,
   rankWorkersForOperation,
+  resolveTeamWorkerCandidates,
   resolveWorkerTradeSelection,
   TeamLeadCandidate,
+  TeamWorkerCandidate,
   validateTeamLeadCandidate,
 } from '../../utils/musalaCoreLogic';
 import { ModalShell, StatusBadge } from '../shared/ui';
@@ -762,9 +765,34 @@ export const EditTeamModal: React.FC<{
   assignments: MusalaAssignment[];
   projects: MusalaProject[];
   leadCandidates: TeamLeadCandidate[];
-  onSave: (updated: MusalaTeam, previousMemberIds: string[]) => Promise<void>;
+  staffDirectory?: MusalaStaffDirectoryEntry[];
+  users?: Array<{
+    uid: string;
+    displayName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    photoUrl?: string | null;
+    role: string;
+    status: string;
+    workerId?: string | null;
+  }>;
+  onSave: (
+    updated: MusalaTeam,
+    previousMemberIds: string[],
+    pendingUserAdditions?: TeamWorkerCandidate[]
+  ) => Promise<void>;
   onClose: () => void;
-}> = ({ team, workers, assignments, projects, leadCandidates, onSave, onClose }) => {
+}> = ({
+  team,
+  workers,
+  assignments,
+  projects,
+  leadCandidates,
+  staffDirectory = [],
+  users = [],
+  onSave,
+  onClose,
+}) => {
   const [name, setName] = useState(team.name);
   const [type, setType] = useState<TeamType>(team.type);
   const [department, setDepartment] = useState(team.department);
@@ -772,6 +800,7 @@ export const EditTeamModal: React.FC<{
   const [status, setStatus] = useState<MusalaTeam['status']>(team.status);
   const [projectId, setProjectId] = useState(team.projectId || '');
   const [memberIds, setMemberIds] = useState<string[]>(team.memberIds || []);
+  const [selectedUserUids, setSelectedUserUids] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -781,8 +810,27 @@ export const EditTeamModal: React.FC<{
       .map((a) => a.workerId)
   );
 
-  const toggleMember = (id: string) => {
-    setMemberIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const unifiedCandidates = useMemo(
+    () =>
+      resolveTeamWorkerCandidates({
+        workers,
+        staffDirectory,
+        users,
+        currentMemberIds: team.memberIds || [],
+      }),
+    [workers, staffDirectory, users, team.memberIds]
+  );
+
+  const toggleCandidate = (cand: TeamWorkerCandidate) => {
+    if (cand.kind === 'worker_doc' && cand.workerId) {
+      const wid = cand.workerId;
+      setMemberIds((prev) => (prev.includes(wid) ? prev.filter((x) => x !== wid) : [...prev, wid]));
+    } else if (cand.uid) {
+      const uid = cand.uid;
+      setSelectedUserUids((prev) =>
+        prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid]
+      );
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -796,6 +844,10 @@ export const EditTeamModal: React.FC<{
       setError('error' in check ? check.error : 'Chef d’équipe invalide.');
       return;
     }
+
+    const pendingUserAdditions = unifiedCandidates.filter(
+      (c) => c.kind === 'worker_user' && c.uid && selectedUserUids.includes(c.uid)
+    );
 
     setSaving(true);
     try {
@@ -813,7 +865,8 @@ export const EditTeamModal: React.FC<{
           memberIds,
           ...(type === 'temporary' && projectId ? { projectId } : {}),
         },
-        team.memberIds || []
+        team.memberIds || [],
+        pendingUserAdditions
       );
       onClose();
     } catch (err) {
@@ -822,6 +875,8 @@ export const EditTeamModal: React.FC<{
       setSaving(false);
     }
   };
+
+  const totalSelectedCount = memberIds.length + selectedUserUids.length;
 
   return (
     <ModalShell
@@ -889,29 +944,51 @@ export const EditTeamModal: React.FC<{
         </div>
 
         <div className="space-y-2">
-          <label className="block text-slate-300 font-medium">Membres ({memberIds.length} sélectionné(s))</label>
-          <div className="max-h-48 overflow-y-auto custom-scrollbar space-y-1.5 p-2 rounded-xl bg-slate-950/70 border border-white/10">
-            {workers.length === 0 ? (
-              <p className="text-slate-400 p-2">Aucun travailleur enregistré.</p>
+          <label className="block text-slate-300 font-medium">
+            Membres ({totalSelectedCount} sélectionné(s))
+          </label>
+          <div className="max-h-56 overflow-y-auto custom-scrollbar space-y-1.5 p-2 rounded-xl bg-slate-950/70 border border-white/10">
+            {unifiedCandidates.length === 0 ? (
+              <p className="text-slate-400 p-2">Aucun travailleur ou compte éligible disponible.</p>
             ) : (
-              workers.map((w) => {
-                const checked = memberIds.includes(w.id);
-                const busy = activeWorkerIds.has(w.id);
+              unifiedCandidates.map((cand) => {
+                const isWorkerDoc = cand.kind === 'worker_doc' && Boolean(cand.workerId);
+                const checked = isWorkerDoc
+                  ? memberIds.includes(cand.workerId!)
+                  : Boolean(cand.uid && selectedUserUids.includes(cand.uid));
+                const busy = isWorkerDoc && activeWorkerIds.has(cand.workerId!);
                 const otherPermanent =
-                  type === 'permanent' && w.teamId && w.teamId !== team.id
-                    ? w.primaryTeamName || w.teamId
+                  isWorkerDoc && type === 'permanent' && cand.teamId && cand.teamId !== team.id
+                    ? cand.primaryTeamName || cand.teamId
                     : null;
                 return (
-                  <label key={w.id} className="flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-white/5 cursor-pointer">
+                  <label
+                    key={cand.selectionKey}
+                    className="flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-white/5 cursor-pointer"
+                  >
                     <span className="flex items-center gap-2 min-w-0">
-                      <input type="checkbox" checked={checked} onChange={() => toggleMember(w.id)} />
-                      <span className="font-mono text-sky-300 text-[10px]">{w.professionalId}</span>
-                      <span className="text-white truncate">{w.fullName}</span>
-                      {w.status !== 'active' && (
-                        <StatusBadge tone="danger">{w.status}</StatusBadge>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleCandidate(cand)}
+                      />
+                      {cand.professionalId ? (
+                        <span className="font-mono text-sky-300 text-[10px]">{cand.professionalId}</span>
+                      ) : (
+                        <span className="font-mono text-emerald-300 text-[10px]">COMPTE USER</span>
+                      )}
+                      <span className="text-white truncate">{cand.displayName}</span>
+                      <span className="text-[10px] text-slate-400 truncate hidden sm:inline">
+                        · {cand.functionTitle}
+                      </span>
+                      {cand.status !== 'active' && (
+                        <StatusBadge tone="danger">{cand.status}</StatusBadge>
                       )}
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
+                      {cand.needsProvisioning && (
+                        <StatusBadge tone="success">À activer & lier</StatusBadge>
+                      )}
                       {otherPermanent && (
                         <StatusBadge tone="info">Actuel : {otherPermanent}</StatusBadge>
                       )}

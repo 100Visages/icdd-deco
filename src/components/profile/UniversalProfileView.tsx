@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { ICDD_PROJECTS } from '../../data/projects';
+import { mergeFavoriteProjects } from '../../data/projects';
 import { uploadUserAvatar } from '../../lib/supabase';
 import { NavTab, Project } from '../../types';
 import {
@@ -36,6 +36,7 @@ import {
   resolveAuthorizedMusalaSpaces,
   validateAvatarFile,
 } from '../../utils/profileAccess';
+import { useRealisations } from '../../utils/useAppData';
 import { useMusalaPositionRequests, useMusalaWorkers } from '../../utils/useMusala';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import {
@@ -140,9 +141,10 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
   const [savingSettings, setSavingSettings] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
 
+  const { realisations: liveRealisations } = useRealisations();
   const favoriteProjects = useMemo(
-    () => ICDD_PROJECTS.filter((p) => favorites.includes(p.id)),
-    [favorites]
+    () => mergeFavoriteProjects(favorites, liveRealisations),
+    [favorites, liveRealisations]
   );
 
   if (!user) {

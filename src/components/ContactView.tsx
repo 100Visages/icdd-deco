@@ -22,7 +22,7 @@ export const ContactView: React.FC<ContactViewProps> = ({ openQuoteModal }) => {
     name: user?.displayName || '',
     email: user?.email || '',
     phone: '',
-    subject: 'Architecture intérieure & Décoration',
+    subject: "Aménagement d'appartement complet",
     message: ''
   });
 
