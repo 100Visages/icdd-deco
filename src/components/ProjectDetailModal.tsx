@@ -477,11 +477,11 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
         {/* ================================================================= */}
         {isOrderSheetOpen && (
           <div
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-150"
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150"
             onClick={handleCloseOrderSheet}
           >
             <div
-              className="w-full max-w-md bg-slate-950/92 backdrop-blur-2xl border border-white/15 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 text-white"
+              className="w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto custom-scrollbar bg-slate-950/92 backdrop-blur-2xl border border-white/15 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 text-white"
               onClick={(e) => e.stopPropagation()}
             >
               {/* En-tête fiche commande */}

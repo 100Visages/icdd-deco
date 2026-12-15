@@ -11,15 +11,30 @@
 }
 
 /* Custom Sleek Scrollbar for ICDD interface */
-html, body {
+html, body, #root {
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
   height: 100%;
   background-color: #020617;
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior: none;
   overflow: hidden;
+  touch-action: manipulation;
+}
+
+/* Empêche le zoom automatique iOS / mobile lors du focus sur un champ texte ou sélecteur */
+@media (hover: none), (pointer: coarse), (max-width: 1024px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
 }
 
 h1, h2, h3, .font-display {

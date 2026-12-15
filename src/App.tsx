@@ -110,9 +110,20 @@ export default function App() {
     let scrollTimeout: NodeJS.Timeout;
     const handleScroll = (e: Event) => {
       const target = e.target as HTMLElement;
-      const scrollTop = target && typeof target.scrollTop === 'number'
-        ? target.scrollTop
-        : (document.documentElement.scrollTop || document.body.scrollTop || window.scrollY || 0);
+      // Ignore les scrolls de la racine provoqués par l'ouverture du clavier virtuel
+      if (
+        !target ||
+        target === (document as unknown as HTMLElement) ||
+        target === document.documentElement ||
+        target === document.body
+      ) {
+        if (window.scrollX !== 0 || window.scrollY !== 0) {
+          window.scrollTo(0, 0);
+        }
+        return;
+      }
+
+      const scrollTop = typeof target.scrollTop === 'number' ? target.scrollTop : 0;
 
       setIsScrolledDown(scrollTop > 60);
       setIsActivelyScrolling(true);
@@ -123,9 +134,21 @@ export default function App() {
       }, 250); // Reappear immediately 250ms after scroll stops
     };
 
+    const resetRootViewportScroll = () => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+      if (document.documentElement.scrollTop !== 0) document.documentElement.scrollTop = 0;
+      if (document.body.scrollTop !== 0) document.body.scrollTop = 0;
+    };
+
     window.addEventListener('scroll', handleScroll, true);
+    window.addEventListener('focusout', resetRootViewportScroll);
+    window.visualViewport?.addEventListener('resize', resetRootViewportScroll);
     return () => {
       window.removeEventListener('scroll', handleScroll, true);
+      window.removeEventListener('focusout', resetRootViewportScroll);
+      window.visualViewport?.removeEventListener('resize', resetRootViewportScroll);
       clearTimeout(scrollTimeout);
     };
   }, []);
@@ -190,7 +213,7 @@ export default function App() {
   };
 
   return (
-    <div id="icdd-main-wrapper" className="h-[100dvh] w-full min-h-[100dvh] overflow-hidden bg-slate-950 text-slate-800 flex flex-col p-0 m-0 font-sans selection:bg-[#00D7FF] selection:text-[#005EA6]">
+    <div id="icdd-main-wrapper" className="fixed inset-0 w-full h-full overflow-hidden bg-slate-950 text-slate-800 flex flex-col p-0 m-0 font-sans selection:bg-[#00D7FF] selection:text-[#005EA6]">
       
       {/* Full-bleed Application Container without borders or outer gaps */}
       <main 
