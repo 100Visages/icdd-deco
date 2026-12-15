@@ -55,10 +55,15 @@ import {
   AlertBanner,
   BadgeTone,
   EmptyState,
+  ICDD_INPUT_CLASS,
+  ICDD_LABEL_CLASS,
+  ICDD_SELECT_CLASS,
+  ICDD_TEXTAREA_CLASS,
   ModalShell,
   SectionCard,
   StatCard,
   StatusBadge,
+  StepFormWizard,
 } from '../shared/ui';
 
 interface WorkerProfilePanelProps {
@@ -87,10 +92,22 @@ const WORKER_STATUS_LABEL: Record<string, { label: string; tone: BadgeTone }> = 
 };
 
 const REQ_STATUS_META: Record<PositionRequestStatus, { label: string; tone: BadgeTone }> = {
-  pending: { label: 'En attente de validation', tone: 'warning' },
+  pending: { label: 'En attente', tone: 'warning' },
   approved: { label: 'Approuvée', tone: 'success' },
   rejected: { label: 'Refusée', tone: 'danger' },
 };
+
+const EDIT_WORKER_STEPS = [
+  { id: 'identity', label: 'Identité' },
+  { id: 'specialty', label: 'Spécialité & Bio' },
+  { id: 'skills', label: 'Compétences' },
+];
+
+const POSITION_REQ_STEPS = [
+  { id: 'role', label: 'Poste souhaité' },
+  { id: 'reason', label: 'Justification' },
+  { id: 'confirm', label: 'Confirmation' },
+];
 
 function splitFullName(fullName?: string): { first: string; last: string } {
   const clean = (fullName || '').trim();
@@ -116,10 +133,11 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [editStep, setEditStep] = useState(0);
   const [isRequestOpen, setIsRequestOpen] = useState(false);
+  const [reqStep, setReqStep] = useState(0);
   const [isDeletePhotoOpen, setIsDeletePhotoOpen] = useState(false);
 
-  // Feedback
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'danger' | 'info'; text: string } | null>(null);
 
   // Edit profile form states
@@ -189,7 +207,7 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
       <EmptyState
         icon={<UserIcon className="w-5 h-5" />}
         title="Aucune fiche travailleur liée à ce compte"
-        description="Votre compte Firebase Auth n’est pas encore associé à une fiche dans musala_workers. Contactez un administrateur ICDD afin de lier votre UID sans créer de doublon."
+        description="Votre compte n’est pas encore associé à une fiche travailleur. Contactez un administrateur ICDD."
       />
     );
   }
@@ -227,6 +245,7 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
     setSkills(Array.isArray(worker.skills) ? [...worker.skills] : []);
     setNewSkill('');
     setEditError(null);
+    setEditStep(0);
     setIsEditOpen(true);
   };
 
@@ -254,14 +273,14 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
     setSkills((prev) => prev.filter((s) => s !== skill));
   };
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveProfile = async () => {
     if (savingProfile || !isOwnWorkerDoc) return;
     setEditError(null);
 
     const combinedName = `${firstName.trim()} ${lastName.trim()}`.trim();
     if (combinedName.length < 2) {
       setEditError('Indiquez au moins un prénom ou un nom valide (2 caractères minimum).');
+      setEditStep(0);
       return;
     }
 
@@ -277,7 +296,6 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
         bio: bio.trim(),
         skills,
       };
-      // Atomic writeBatch across users/{uid} + musala_workers/{workerId} (zero partial divergence)
       if (userProfile) {
         await syncOwnProfileAtomic({
           userPatch: {
@@ -336,7 +354,6 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
     try {
       uploaded = await uploadUserAvatar(file, user.uid);
 
-      // Step 1: Commit new avatar atomically to Firestore BEFORE touching the old Supabase object
       if (userProfile) {
         await syncOwnProfileAtomic({
           userPatch: {
@@ -363,7 +380,6 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
         });
       }
 
-      // Step 2: ONLY after Firestore commit succeeded, clean up previous Supabase object
       if (previousUrl && previousUrl !== uploaded.url && isTrustedPortalBackendConfigured) {
         try {
           const idToken = await user.getIdToken();
@@ -373,18 +389,17 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
             idToken,
           });
         } catch {
-          // Non-blocking cleanup of superseded avatar
+          // Non-blocking cleanup
         }
       }
 
       const msg =
         uploaded.source === 'supabase'
-          ? 'Photo de profil enregistrée dans Supabase Storage.'
-          : 'Photo de profil enregistrée (mode aperçu encodé — taille réduite).';
+          ? 'Photo de profil enregistrée.'
+          : 'Photo de profil enregistrée.';
       setFeedback({ tone: 'success', text: msg });
       onNotify(msg);
     } catch (err) {
-      // Rollback newly uploaded Supabase object if Firestore commit failed (prevents orphan)
       if (uploaded?.source === 'supabase' && isTrustedPortalBackendConfigured) {
         try {
           const idToken = await user.getIdToken();
@@ -401,12 +416,9 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
       const rawMsg = err instanceof Error ? err.message : 'Échec du téléversement de la photo.';
       const friendlyMsg =
         rawMsg.includes('permission-denied') || rawMsg.includes('Missing or insufficient permissions')
-          ? 'Erreur de permission lors de l’enregistrement de la photo sur votre fiche. Vérifiez que votre compte est actif et que les règles Firestore sont à jour.'
+          ? 'Erreur de permission lors de l’enregistrement de la photo.'
           : rawMsg;
-      setFeedback({
-        tone: 'danger',
-        text: friendlyMsg,
-      });
+      setFeedback({ tone: 'danger', text: friendlyMsg });
     } finally {
       setUploadingPhoto(false);
       URL.revokeObjectURL(localPreview);
@@ -419,7 +431,6 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
     const prevUrl = worker.photoUrl;
     const prevPath = worker.photoStoragePath;
 
-    // Step 1: Clear Firestore references atomically FIRST (never leave a dangling 404 image URL)
     if (userProfile) {
       await syncOwnProfileAtomic({
         userPatch: { photoUrl: '', photoStoragePath: '' },
@@ -438,7 +449,6 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
     }
     setAvatarLoadError(false);
 
-    // Step 2: Best-effort physical deletion in Supabase Storage when backend is configured
     let deletedPhysically = false;
     let physicalDeleteError: string | null = null;
     if (prevUrl && isTrustedPortalBackendConfigured) {
@@ -456,10 +466,10 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
     }
 
     const msg = deletedPhysically
-      ? 'Photo de profil supprimée physiquement de Supabase Storage et de votre fiche.'
+      ? 'Photo de profil supprimée.'
       : physicalDeleteError
-      ? `Photo retirée de votre profil, mais la purge physique distante a échoué (${physicalDeleteError}).`
-      : 'Photo retirée de votre profil (mode intérimaire sans backend Cloud Functions : le fichier distant n’a pas été purgé physiquement).';
+        ? `Photo retirée de votre profil (${physicalDeleteError}).`
+        : 'Photo retirée de votre profil.';
     setFeedback({ tone: 'info', text: msg });
     onNotify(msg);
   };
@@ -470,17 +480,18 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
     setReqSpecialty(worker.declaredSpecialty || '');
     setReqReason('');
     setReqError(null);
+    setReqStep(0);
     setIsRequestOpen(true);
   };
 
-  const handleSubmitRequest = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const chosenReqTitle = reqTitle === '__other__' ? reqCustomTitle.trim() : reqTitle.trim();
+
+  const handleSubmitRequest = async () => {
     if (submittingReq || !isOwnWorkerDoc) return;
-    const chosenTitle = reqTitle === '__other__' ? reqCustomTitle.trim() : reqTitle.trim();
 
     const check = validatePositionRequestInput({
       currentFunctionTitle: worker.functionTitle || '',
-      requestedFunctionTitle: chosenTitle,
+      requestedFunctionTitle: chosenReqTitle,
       requestedSpecialty: reqSpecialty,
       reason: reqReason,
     });
@@ -499,7 +510,7 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
         reason: check.reason,
       });
       setIsRequestOpen(false);
-      const msg = 'Demande de changement de poste envoyée à l’administration pour validation.';
+      const msg = 'Demande de changement de poste envoyée à l’administration.';
       setFeedback({ tone: 'success', text: msg });
       onNotify(msg);
     } catch (err) {
@@ -509,11 +520,21 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
     }
   };
 
+  const editStepValid =
+    editStep === 0 ? `${firstName.trim()} ${lastName.trim()}`.trim().length >= 2 : true;
+
+  const reqStepValid =
+    reqStep === 0
+      ? Boolean(chosenReqTitle)
+      : reqStep === 1
+        ? reqReason.trim().length >= 10
+        : Boolean(chosenReqTitle && reqReason.trim().length >= 10);
+
   return (
-    <div className="space-y-5 min-w-0">
+    <div className="space-y-6 min-w-0">
       {!isOwnWorkerDoc && (
         <AlertBanner tone="warning" title="Mode aperçu supervision">
-          Vous consultez la fiche de <strong>{worker.fullName}</strong>. Les actions d’auto-édition sont réservées au titulaire du compte Firebase Auth lié.
+          Vous consultez la fiche de <strong>{worker.fullName}</strong>. Les actions d’auto-édition sont réservées au titulaire.
         </AlertBanner>
       )}
 
@@ -535,8 +556,8 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
         </AlertBanner>
       )}
 
-      {/* Header card with avatar controls — Passeport Professionnel Terrain (Émeraude) */}
-      <SectionCard accent="emerald" className="bg-gradient-to-br from-slate-950/95 via-slate-900/90 to-emerald-950/25 border-emerald-400/25" bodyClassName="p-5 sm:p-6">
+      {/* Header card with avatar controls */}
+      <SectionCard accent="emerald">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
           <div className="flex items-center gap-4 min-w-0">
             <div className="relative shrink-0">
@@ -544,12 +565,12 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                 <img
                   src={currentAvatar}
                   alt={worker.fullName}
-                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border-2 border-emerald-400/55 bg-slate-800 shadow-lg shadow-emerald-950/40"
+                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-white/20 bg-slate-900 shadow-xl"
                   referrerPolicy="no-referrer"
                   onError={() => setAvatarLoadError(true)}
                 />
               ) : (
-                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-400 text-slate-950 flex items-center justify-center text-2xl font-black border-2 border-emerald-400/45 shadow-lg">
+                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-400 text-slate-950 flex items-center justify-center font-display text-2xl font-extrabold border border-white/15 shadow-xl">
                   {(worker.fullName || 'T').charAt(0).toUpperCase()}
                 </div>
               )}
@@ -559,21 +580,21 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                   onClick={() => fileInputRef.current?.click()}
                   title="Changer la photo"
                   aria-label="Changer la photo"
-                  className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-slate-900 hover:bg-slate-800 border border-white/25 text-emerald-300 flex items-center justify-center shadow-lg cursor-pointer transition-transform hover:scale-105"
+                  className="absolute -bottom-1.5 -right-1.5 w-8 h-8 rounded-full bg-slate-900 hover:bg-[#005EA6] border border-white/25 text-white flex items-center justify-center shadow-lg cursor-pointer transition-colors"
                 >
                   <Camera className="w-3.5 h-3.5" />
                 </button>
               )}
               {uploadingPhoto && (
                 <div className="absolute inset-0 rounded-2xl bg-slate-950/75 flex items-center justify-center">
-                  <Loader2 className="w-6 h-6 text-emerald-300 animate-spin" />
+                  <Loader2 className="w-6 h-6 text-[#00D7FF] animate-spin" />
                 </div>
               )}
             </div>
 
             <div className="min-w-0 space-y-1.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg sm:text-xl font-extrabold text-white truncate">
+                <h2 className="font-display text-lg sm:text-xl font-extrabold text-white truncate">
                   {worker.fullName}
                 </h2>
                 <StatusBadge tone={statusMeta.tone}>{statusMeta.label}</StatusBadge>
@@ -582,7 +603,7 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-300">
                 {worker.professionalId && (
                   <>
-                    <span className="font-mono font-bold text-emerald-300">{worker.professionalId}</span>
+                    <span className="font-mono font-bold text-[#00D7FF]">{worker.professionalId}</span>
                     <span className="text-slate-600" aria-hidden="true">·</span>
                   </>
                 )}
@@ -602,12 +623,11 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
               )}
               {worker.declaredSpecialty && (
                 <p className="text-xs text-slate-400">
-                  Spécialité déclarée :{' '}
-                  <span className="text-emerald-200 font-semibold">{worker.declaredSpecialty}</span>
+                  Spécialité : <span className="text-emerald-300 font-semibold">{worker.declaredSpecialty}</span>
                 </p>
               )}
               <p className="text-[11px] text-slate-500">
-                Formats photo autorisés : JPG, PNG, WEBP (2 Mo max).
+                JPG, PNG ou WEBP · 2 Mo max.
               </p>
             </div>
           </div>
@@ -625,106 +645,106 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                 type="button"
                 disabled={uploadingPhoto}
                 onClick={() => fileInputRef.current?.click()}
-                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
-                <Camera className="w-3.5 h-3.5 text-emerald-300" />
-                <span>{worker.photoUrl ? 'Remplacer la photo' : 'Ajouter une photo'}</span>
+                <Camera className="w-3.5 h-3.5 text-[#00D7FF]" />
+                <span>{worker.photoUrl ? 'Remplacer photo' : 'Ajouter photo'}</span>
               </button>
               {hasRemovablePhoto && (
                 <button
                   type="button"
                   disabled={uploadingPhoto}
                   onClick={() => setIsDeletePhotoOpen(true)}
-                  className="px-3 py-2 rounded-xl bg-rose-950/50 hover:bg-rose-900/60 border border-rose-500/35 text-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  aria-label="Supprimer la photo"
+                  className="min-h-[42px] px-3 py-2 rounded-2xl bg-rose-950/50 hover:bg-rose-900/60 border border-rose-500/35 text-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>Supprimer</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={openEditModal}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/45 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[42px] px-4 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] border border-[#00D7FF]/40 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-[0_8px_20px_rgba(0,94,166,0.3)]"
               >
                 <Edit3 className="w-3.5 h-3.5" />
-                <span>Modifier mon profil</span>
+                <span>Modifier</span>
               </button>
             </div>
           )}
         </div>
       </SectionCard>
 
-      {/* Real KPIs (never invented) */}
+      {/* Real KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
           accent="emerald"
-          label="Missions effectuées"
+          label="Missions"
           value={assignments.length}
           sub="Total affectations"
-          icon={<Compass className="w-4 h-4 text-emerald-400" />}
+          icon={<Compass className="w-4 h-4" />}
         />
         <StatCard
           accent="emerald"
-          label="Missions terminées"
+          label="Terminées"
           value={completedMissionsCount}
           sub="Validées ou clôturées"
           tone="success"
-          icon={<CheckCircle2 className="w-4 h-4 text-emerald-400" />}
+          icon={<CheckCircle2 className="w-4 h-4" />}
         />
         <StatCard
           accent="emerald"
-          label="Moyenne AFTER_MISSION"
+          label="Moyenne avis"
           value={avgScore === '—' ? '—' : `${avgScore} / 5`}
           sub={`${visibleReviews.length} avis visible(s)`}
           tone={avgScore !== '—' ? 'info' : 'default'}
-          icon={<Star className="w-4 h-4 text-amber-400" />}
+          icon={<Star className="w-4 h-4" />}
         />
         <StatCard
           accent="emerald"
-          label="Équipes temporaires"
+          label="Équipes temp."
           value={temporaryTeams.length}
           sub="Chantiers actifs"
-          icon={<Users className="w-4 h-4 text-teal-300" />}
+          icon={<Users className="w-4 h-4" />}
         />
       </div>
 
       {/* Personal + Professional Info Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <SectionCard
           accent="emerald"
+          kicker="01 · Coordonnées"
           title="Informations personnelles"
-          subtitle="Coordonnées liées à votre compte authentifié ICDD"
         >
-          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div>
-              <dt className="text-slate-400 text-[11px]">Prénom</dt>
-              <dd className="text-white font-semibold mt-0.5 break-words">{displayFirstName}</dd>
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Prénom</dt>
+              <dd className="text-white font-semibold mt-1 break-words">{displayFirstName}</dd>
             </div>
             <div>
-              <dt className="text-slate-400 text-[11px]">Nom</dt>
-              <dd className="text-white font-semibold mt-0.5 break-words">{displayLastName}</dd>
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Nom</dt>
+              <dd className="text-white font-semibold mt-1 break-words">{displayLastName}</dd>
             </div>
             <div>
-              <dt className="text-slate-400 text-[11px] flex items-center gap-1">
-                <Phone className="w-3 h-3 text-sky-400" /> Téléphone
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400 inline-flex items-center gap-1">
+                <Phone className="w-3 h-3 text-[#00D7FF]" /> Téléphone
               </dt>
-              <dd className="text-white font-semibold mt-0.5 break-words">
+              <dd className="text-white font-semibold mt-1 break-words">
                 {worker.phone || 'Non renseigné'}
               </dd>
             </div>
             <div>
-              <dt className="text-slate-400 text-[11px] flex items-center gap-1">
-                <Mail className="w-3 h-3 text-sky-400" /> Adresse e-mail (lecture seule)
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400 inline-flex items-center gap-1">
+                <Mail className="w-3 h-3 text-[#00D7FF]" /> E-mail (protégé)
               </dt>
-              <dd className="text-slate-200 mt-0.5 break-all">
+              <dd className="text-slate-200 mt-1 break-all">
                 {worker.email || user?.email || 'Non renseignée'}
               </dd>
             </div>
-            <div className="sm:col-span-2">
-              <dt className="text-slate-400 text-[11px] flex items-center gap-1">
-                <MapPin className="w-3 h-3 text-sky-400" /> Adresse / Commune
+            <div className="sm:col-span-2 pt-3 border-t border-white/10">
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400 inline-flex items-center gap-1">
+                <MapPin className="w-3 h-3 text-[#00D7FF]" /> Adresse / Commune
               </dt>
-              <dd className="text-slate-200 mt-0.5 break-words">
+              <dd className="text-slate-200 mt-1 break-words">
                 {worker.address || 'Non renseignée'}
               </dd>
             </div>
@@ -732,34 +752,35 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
         </SectionCard>
 
         <SectionCard
+          accent="emerald"
+          kicker="02 · Statut officiel"
           title="Informations professionnelles"
-          subtitle="Champs officiels gérés par la direction ICDD"
         >
-          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div>
-              <dt className="text-slate-400 text-[11px]">Identifiant travailleur</dt>
-              <dd className="text-sky-300 font-mono font-bold mt-0.5">
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Matricule</dt>
+              <dd className="text-[#00D7FF] font-mono font-bold mt-1">
                 {worker.professionalId || 'Non attribué'}
               </dd>
             </div>
             <div>
-              <dt className="text-slate-400 text-[11px]">Statut professionnel</dt>
-              <dd className="mt-0.5">
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Statut</dt>
+              <dd className="mt-1">
                 <StatusBadge tone={statusMeta.tone}>{statusMeta.label}</StatusBadge>
               </dd>
             </div>
             <div>
-              <dt className="text-slate-400 text-[11px] flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3 text-emerald-400" /> Métier / Poste officiel ICDD
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400 inline-flex items-center gap-1">
+                <ShieldCheck className="w-3 h-3 text-emerald-400" /> Métier officiel
               </dt>
-              <dd className="text-white font-bold mt-0.5">
+              <dd className="text-white font-bold mt-1">
                 {worker.primaryTradeCode ? `[${worker.primaryTradeCode}] ` : ''}
                 {worker.primaryTradeName || worker.functionTitle || 'Non attribué'}
               </dd>
             </div>
             <div>
-              <dt className="text-slate-400 text-[11px]">Disponibilité terrain</dt>
-              <dd className="mt-0.5 flex flex-wrap items-center gap-1.5">
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Disponibilité</dt>
+              <dd className="mt-1 flex flex-wrap items-center gap-1.5">
                 <StatusBadge tone={availabilityTone}>{availabilityLabel}</StatusBadge>
                 {worker.unavailableUntil && (
                   <span className="text-[10px] text-amber-300">jusqu’au {worker.unavailableUntil}</span>
@@ -767,62 +788,35 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
               </dd>
             </div>
             <div>
-              <dt className="text-slate-400 text-[11px]">Spécialité déclarée</dt>
-              <dd className="text-sky-200 font-semibold mt-0.5">
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Spécialité</dt>
+              <dd className="text-emerald-200 font-semibold mt-1">
                 {worker.declaredSpecialty || worker.specialty || 'Non renseignée'}
               </dd>
             </div>
             <div>
-              <dt className="text-slate-400 text-[11px] flex items-center gap-1">
-                <Users className="w-3 h-3 text-sky-400" /> Équipe habituelle
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400 inline-flex items-center gap-1">
+                <Users className="w-3 h-3 text-[#00D7FF]" /> Équipe habituelle
               </dt>
-              <dd className="text-white font-semibold mt-0.5">
+              <dd className="text-white font-semibold mt-1">
                 {primaryTeam?.name || worker.primaryTeamName || 'Non rattachée'}
               </dd>
             </div>
-            <div>
-              <dt className="text-slate-400 text-[11px] flex items-center gap-1">
-                <Calendar className="w-3 h-3 text-sky-400" /> Date d’intégration
+            <div className="sm:col-span-2 pt-3 border-t border-white/10">
+              <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400 inline-flex items-center gap-1">
+                <Calendar className="w-3 h-3 text-[#00D7FF]" /> Date d’intégration
               </dt>
-              <dd className="text-slate-200 mt-0.5">
-                {worker.hireDate || 'Non renseignée'}
-              </dd>
+              <dd className="text-slate-200 font-mono mt-1">{worker.hireDate || 'Non renseignée'}</dd>
             </div>
-            {(temporaryTeams.length > 0 || tempHistory.length > 0) && (
-              <div className="sm:col-span-2">
-                <dt className="text-slate-400 text-[11px] mb-1">Équipes temporaires (actives & historique)</dt>
-                <dd className="space-y-1.5">
-                  {temporaryTeams.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {temporaryTeams.map((t) => (
-                        <StatusBadge key={t.id} tone="info">
-                          {t.name} ({t.teamCode}) · Active
-                        </StatusBadge>
-                      ))}
-                    </div>
-                  )}
-                  {tempHistory.length > 0 && (
-                    <div className="space-y-1">
-                      {tempHistory.slice(0, 4).map((h, idx) => (
-                        <div key={`${h.teamId}-${idx}`} className="text-[11px] text-slate-300">
-                          <span className="font-mono text-sky-300">{h.teamCode}</span> {h.teamName}
-                          {h.missionCode ? ` · ${h.missionCode}` : ''} ({h.startDate} → {h.endDate || 'En cours'})
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </dd>
-              </div>
-            )}
           </dl>
         </SectionCard>
       </div>
 
       {/* Bio & Skills */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <SectionCard
+          accent="emerald"
+          kicker="03 · Parcours"
           title="Présentation professionnelle"
-          subtitle="Visible par les chefs d’équipe et l’administration"
         >
           {worker.bio ? (
             <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-line break-words">
@@ -830,18 +824,19 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
             </p>
           ) : (
             <p className="text-xs text-slate-400 italic">
-              Aucune présentation renseignée pour le moment. Utilisez « Modifier mon profil » pour décrire votre expérience.
+              Aucune présentation renseignée. Utilisez « Modifier » pour décrire votre expérience.
             </p>
           )}
         </SectionCard>
 
         <SectionCard
+          accent="emerald"
+          kicker="04 · Savoir-faire"
           title="Compétences"
-          subtitle="Statuts structurés (déclarée, documentée, vérifiée, validée, refusée, expirée)"
         >
           <div className="space-y-3">
             {(worker.skillRecords || []).length > 0 ? (
-              <div className="space-y-2">
+              <div className="divide-y divide-white/10">
                 {worker.skillRecords!.map((rec) => {
                   const eff = getEffectiveSkillStatus(rec, todayIso);
                   const tone: BadgeTone =
@@ -855,10 +850,7 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                             ? 'danger'
                             : 'neutral';
                   return (
-                    <div
-                      key={rec.skillId || rec.skillName}
-                      className="p-2.5 rounded-xl bg-slate-950/75 border border-white/10 space-y-1"
-                    >
+                    <div key={rec.skillId || rec.skillName} className="py-2.5 first:pt-0 last:pb-0 space-y-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-semibold text-white">{rec.skillName}</span>
                         <StatusBadge tone={tone}>
@@ -869,40 +861,28 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                         <div className="text-[10px] text-slate-400">Expiration : {rec.expiresAt}</div>
                       )}
                       {rec.rejectionReason && eff === 'rejected' && (
-                        <div className="text-[10px] text-rose-300">Motif du refus : {rec.rejectionReason}</div>
-                      )}
-                      {rec.validatedByName && (
-                        <div className="text-[10px] text-slate-500">
-                          Dernière action : {rec.validatedByName}
-                        </div>
+                        <div className="text-[10px] text-rose-300">Motif : {rec.rejectionReason}</div>
                       )}
                     </div>
                   );
                 })}
               </div>
-            ) : (
-              <div>
-                <div className="text-[11px] font-semibold text-slate-400 mb-1.5">
-                  Compétences déclarées ({worker.skills?.length || 0})
-                </div>
-                {worker.skills && worker.skills.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {worker.skills.map((s) => (
-                      <StatusBadge key={s} tone="neutral">
-                        {s}
-                      </StatusBadge>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500">Aucune compétence déclarée.</p>
-                )}
+            ) : worker.skills && worker.skills.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {worker.skills.map((s) => (
+                  <span key={s} className="px-3 py-1 rounded-xl bg-white/[0.04] border border-white/10 text-slate-200 text-xs">
+                    {s}
+                  </span>
+                ))}
               </div>
+            ) : (
+              <p className="text-xs text-slate-500">Aucune compétence déclarée.</p>
             )}
 
             {worker.verifiedSkills && worker.verifiedSkills.length > 0 && (
-              <div className="pt-2 border-t border-white/10">
-                <div className="text-[11px] font-semibold text-emerald-300 mb-1.5 flex items-center gap-1">
-                  <Award className="w-3.5 h-3.5" /> Compétences validées ICDD (lecture seule)
+              <div className="pt-3 border-t border-white/10">
+                <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-emerald-300 mb-2 flex items-center gap-1">
+                  <Award className="w-3.5 h-3.5" /> Validées ICDD
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {worker.verifiedSkills.map((s) => (
@@ -919,19 +899,21 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
 
       {/* Official Position Change Request section */}
       <SectionCard
-        title="Poste officiel & demandes de changement"
-        subtitle="Le poste officiel ne peut être modifié que par un administrateur autorisé après validation."
+        accent="emerald"
+        kicker="05 · Évolution"
+        title="Poste officiel & demandes"
+        subtitle="Le poste officiel est validé par la direction ICDD."
         action={
           isOwnWorkerDoc && (
             <button
               type="button"
               disabled={hasPendingRequest}
               onClick={openPositionRequestModal}
-              className="px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              className="min-h-[42px] px-4 py-2 rounded-2xl bg-[#005EA6]/25 hover:bg-[#005EA6]/40 border border-[#00D7FF]/35 text-[#00D7FF] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <Send className="w-3.5 h-3.5" />
               <span>
-                {hasPendingRequest ? 'Demande en attente' : 'Demander un changement de poste'}
+                {hasPendingRequest ? 'Demande en attente' : 'Demander un changement'}
               </span>
             </button>
           )
@@ -939,27 +921,21 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
       >
         {myRequests.length === 0 ? (
           <p className="text-xs text-slate-400">
-            Aucune demande de changement de poste ou de spécialité enregistrée.
+            Aucune demande de changement de poste enregistrée.
           </p>
         ) : (
-          <div className="space-y-2.5">
+          <div className="divide-y divide-white/10">
             {myRequests.map((req) => {
               const meta = REQ_STATUS_META[req.status] || { label: req.status, tone: 'neutral' as BadgeTone };
               return (
-                <div
-                  key={req.id}
-                  className="p-3.5 rounded-xl bg-slate-950/70 border border-white/10 space-y-1.5"
-                >
+                <div key={req.id} className="py-3.5 first:pt-0 last:pb-0 space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-bold text-white">
                       {req.currentFunctionTitle || 'Non défini'}{' '}
                       <span className="text-slate-500">→</span>{' '}
                       <span className="text-[#00D7FF]">{req.requestedFunctionTitle}</span>
                       {req.requestedSpecialty && (
-                        <span className="text-slate-400 font-normal">
-                          {' '}
-                          ({req.requestedSpecialty})
-                        </span>
+                        <span className="text-slate-400 font-normal"> ({req.requestedSpecialty})</span>
                       )}
                     </div>
                     <StatusBadge tone={meta.tone}>
@@ -970,12 +946,10 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
                     <span>Soumise le : {formatFirestoreDate(req.createdAt) || '—'}</span>
                     {req.reviewedByName && (
-                      <span>
-                        Traitée par : <strong className="text-slate-300">{req.reviewedByName}</strong>
-                      </span>
+                      <span>Traitée par : <strong className="text-slate-300">{req.reviewedByName}</strong></span>
                     )}
                     {req.reviewNote && (
-                      <span className="text-slate-300">Note admin : {req.reviewNote}</span>
+                      <span className="text-slate-300">Note : {req.reviewNote}</span>
                     )}
                   </div>
                 </div>
@@ -985,263 +959,317 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
         )}
       </SectionCard>
 
-      {/* Edit Profile Modal */}
+      {/* 3-Step Edit Profile Modal */}
       {isEditOpen && (
         <ModalShell
-          title="Modifier mon profil professionnel"
-          subtitle="Seuls les champs autorisés sont modifiables. Le poste officiel, le rôle et le statut restent protégés."
+          kicker="Profil professionnel"
+          title="Modifier mon profil"
+          subtitle="3 étapes rapides · Votre poste officiel reste protégé."
           onClose={() => !savingProfile && setIsEditOpen(false)}
-          maxWidth="2xl"
+          maxWidth="lg"
         >
-          <form onSubmit={handleSaveProfile} className="space-y-4 text-xs">
-            {editError && <AlertBanner tone="danger">{editError}</AlertBanner>}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Prénom</label>
-                <input
-                  type="text"
-                  value={firstName}
-                  onChange={(e) => setFirstName(e.target.value)}
-                  maxLength={80}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
-                  placeholder="Ex. Jean"
-                />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSaveProfile();
+            }}
+          >
+            {editError && (
+              <div className="mb-4">
+                <AlertBanner tone="danger">{editError}</AlertBanner>
               </div>
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Nom</label>
-                <input
-                  type="text"
-                  value={lastName}
-                  onChange={(e) => setLastName(e.target.value)}
-                  maxLength={80}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
-                  placeholder="Ex. Mukendi"
-                />
-              </div>
-            </div>
+            )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Téléphone</label>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  maxLength={40}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
-                  placeholder="+243 ..."
-                />
-              </div>
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Adresse / Commune</label>
-                <input
-                  type="text"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  maxLength={200}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
-                  placeholder="Ex. Gombe, Kinshasa"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-slate-300 font-semibold mb-1">
-                Spécialité déclarée{' '}
-                <span className="text-slate-500 font-normal">(distincte du poste officiel)</span>
-              </label>
-              <input
-                type="text"
-                value={declaredSpecialty}
-                onChange={(e) => setDeclaredSpecialty(e.target.value)}
-                maxLength={120}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
-                placeholder="Ex. Éclairage LED encastré, climatisation split, staff décoratif..."
-              />
-            </div>
-
-            <div>
-              <label className="block text-slate-300 font-semibold mb-1">
-                Présentation / Bio professionnelle ({bio.length}/1200)
-              </label>
-              <textarea
-                rows={4}
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                maxLength={1200}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400 resize-y"
-                placeholder="Décrivez votre parcours, vos domaines de maîtrise et votre expérience terrain..."
-              />
-            </div>
-
-            <div>
-              <label className="block text-slate-300 font-semibold mb-1">
-                Compétences déclarées ({skills.length}/30)
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={newSkill}
-                  onChange={(e) => setNewSkill(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddSkill();
-                    }
-                  }}
-                  maxLength={60}
-                  className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
-                  placeholder="Ajouter une compétence puis Entrée..."
-                />
-                <button
-                  type="button"
-                  onClick={handleAddSkill}
-                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-white font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Ajouter
-                </button>
-              </div>
-              {skills.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 mt-2.5">
-                  {skills.map((s) => (
-                    <span
-                      key={s}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 border border-white/15 text-slate-200 text-[11px]"
-                    >
-                      <span>{s}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveSkill(s)}
-                        className="text-slate-400 hover:text-rose-300 cursor-pointer"
-                        aria-label={`Retirer ${s}`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  ))}
+            <StepFormWizard
+              steps={EDIT_WORKER_STEPS}
+              currentStep={editStep}
+              onStepChange={(idx) => {
+                setEditError(null);
+                setEditStep(idx);
+              }}
+              canProceed={editStepValid}
+              validationMessage={
+                !editStepValid ? 'Indiquez votre prénom et votre nom (2 caractères min.).' : null
+              }
+              submitting={savingProfile}
+              submitLabel="Enregistrer"
+              onSubmit={handleSaveProfile}
+              onCancel={() => setIsEditOpen(false)}
+            >
+              {editStep === 0 && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Prénom *</label>
+                      <input
+                        type="text"
+                        value={firstName}
+                        onChange={(e) => setFirstName(e.target.value)}
+                        maxLength={80}
+                        className={ICDD_INPUT_CLASS}
+                        placeholder="Ex. Jean"
+                      />
+                    </div>
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Nom</label>
+                      <input
+                        type="text"
+                        value={lastName}
+                        onChange={(e) => setLastName(e.target.value)}
+                        maxLength={80}
+                        className={ICDD_INPUT_CLASS}
+                        placeholder="Ex. Mukendi"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Téléphone</label>
+                      <input
+                        type="tel"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        maxLength={40}
+                        className={ICDD_INPUT_CLASS}
+                        placeholder="+243 ..."
+                      />
+                    </div>
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Adresse / Commune</label>
+                      <input
+                        type="text"
+                        value={address}
+                        onChange={(e) => setAddress(e.target.value)}
+                        maxLength={200}
+                        className={ICDD_INPUT_CLASS}
+                        placeholder="Ex. Gombe, Kinshasa"
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
-            </div>
 
-            <div className="pt-3 border-t border-white/10 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                disabled={savingProfile}
-                onClick={() => setIsEditOpen(false)}
-                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 font-semibold cursor-pointer disabled:opacity-40"
-              >
-                Annuler
-              </button>
-              <button
-                type="submit"
-                disabled={savingProfile}
-                className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] border border-sky-400/50 text-white font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                {savingProfile && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Enregistrer</span>
-              </button>
-            </div>
+              {editStep === 1 && (
+                <div className="space-y-4">
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Spécialité déclarée</label>
+                    <input
+                      type="text"
+                      value={declaredSpecialty}
+                      onChange={(e) => setDeclaredSpecialty(e.target.value)}
+                      maxLength={120}
+                      className={ICDD_INPUT_CLASS}
+                      placeholder="Ex. Éclairage LED encastré, staff décoratif..."
+                    />
+                  </div>
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>
+                      Présentation professionnelle ({bio.length}/1200)
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={bio}
+                      onChange={(e) => setBio(e.target.value)}
+                      maxLength={1200}
+                      className={ICDD_TEXTAREA_CLASS}
+                      placeholder="Décrivez votre parcours et votre expérience terrain..."
+                    />
+                  </div>
+                </div>
+              )}
+
+              {editStep === 2 && (
+                <div className="space-y-4">
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>
+                      Compétences déclarées ({skills.length}/30)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newSkill}
+                        onChange={(e) => setNewSkill(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddSkill();
+                          }
+                        }}
+                        maxLength={60}
+                        className={ICDD_INPUT_CLASS}
+                        placeholder="Ajouter une compétence puis Entrée..."
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddSkill}
+                        className="min-h-[44px] px-4 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-white font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-4 h-4" /> Ajouter
+                      </button>
+                    </div>
+                    {skills.length > 0 && (
+                      <div className="flex flex-wrap gap-2 mt-3">
+                        {skills.map((s) => (
+                          <span
+                            key={s}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/12 text-slate-200 text-xs"
+                          >
+                            <span>{s}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSkill(s)}
+                              className="text-slate-400 hover:text-rose-300 cursor-pointer"
+                              aria-label={`Retirer ${s}`}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </StepFormWizard>
           </form>
         </ModalShell>
       )}
 
-      {/* Position Change Request Modal */}
+      {/* 3-Step Position Change Request Modal */}
       {isRequestOpen && (
         <ModalShell
-          title="Demander un changement de poste officiel"
+          kicker="Évolution de poste"
+          title="Demander un changement de poste"
           subtitle={`Poste actuel : ${worker.functionTitle || 'Non attribué'}`}
           onClose={() => !submittingReq && setIsRequestOpen(false)}
           maxWidth="lg"
         >
-          <form onSubmit={handleSubmitRequest} className="space-y-4 text-xs">
-            {reqError && <AlertBanner tone="danger">{reqError}</AlertBanner>}
-
-            <AlertBanner tone="info">
-              Cette demande sera transmise à l’administration ICDD. Votre poste officiel ne sera modifié qu’après approbation explicite.
-            </AlertBanner>
-
-            <div>
-              <label className="block text-slate-300 font-semibold mb-1">Poste officiel souhaité *</label>
-              <select
-                value={reqTitle}
-                onChange={(e) => setReqTitle(e.target.value)}
-                required
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
-              >
-                <option value="">— Choisir un métier / poste —</option>
-                {positionChoices.map((pos) => (
-                  <option key={pos} value={pos}>
-                    {pos}
-                  </option>
-                ))}
-                <option value="__other__">Autre poste (préciser)…</option>
-              </select>
-            </div>
-
-            {reqTitle === '__other__' && (
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Intitulé du poste *</label>
-                <input
-                  type="text"
-                  required
-                  maxLength={120}
-                  value={reqCustomTitle}
-                  onChange={(e) => setReqCustomTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
-                  placeholder="Ex. Poseur aluminium / vitrier"
-                />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSubmitRequest();
+            }}
+          >
+            {reqError && (
+              <div className="mb-4">
+                <AlertBanner tone="danger">{reqError}</AlertBanner>
               </div>
             )}
 
-            <div>
-              <label className="block text-slate-300 font-semibold mb-1">
-                Spécialité associée (optionnel)
-              </label>
-              <input
-                type="text"
-                maxLength={120}
-                value={reqSpecialty}
-                onChange={(e) => setReqSpecialty(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
-                placeholder="Ex. Haute tension résidentielle, froid commercial..."
-              />
-            </div>
+            <StepFormWizard
+              steps={POSITION_REQ_STEPS}
+              currentStep={reqStep}
+              onStepChange={(idx) => {
+                setReqError(null);
+                setReqStep(idx);
+              }}
+              canProceed={reqStepValid}
+              validationMessage={
+                !reqStepValid
+                  ? reqStep === 0
+                    ? 'Choisissez le poste souhaité.'
+                    : 'Saisissez une justification d’au moins 10 caractères.'
+                  : null
+              }
+              submitting={submittingReq}
+              submitLabel="Envoyer la demande"
+              onSubmit={handleSubmitRequest}
+              onCancel={() => setIsRequestOpen(false)}
+            >
+              {reqStep === 0 && (
+                <div className="space-y-4">
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Poste officiel souhaité *</label>
+                    <select
+                      value={reqTitle}
+                      onChange={(e) => setReqTitle(e.target.value)}
+                      required
+                      className={ICDD_SELECT_CLASS}
+                    >
+                      <option value="">— Choisir un métier / poste —</option>
+                      {positionChoices.map((pos) => (
+                        <option key={pos} value={pos}>
+                          {pos}
+                        </option>
+                      ))}
+                      <option value="__other__">Autre poste (préciser)…</option>
+                    </select>
+                  </div>
 
-            <div>
-              <label className="block text-slate-300 font-semibold mb-1">
-                Justification / expérience ({reqReason.length}/1000) *
-              </label>
-              <textarea
-                rows={4}
-                required
-                minLength={10}
-                maxLength={1000}
-                value={reqReason}
-                onChange={(e) => setReqReason(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400 resize-y"
-                placeholder="Expliquez vos qualifications, chantiers récents ou formation justifiant ce changement (min. 10 caractères)..."
-              />
-            </div>
+                  {reqTitle === '__other__' && (
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Intitulé du poste *</label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={120}
+                        value={reqCustomTitle}
+                        onChange={(e) => setReqCustomTitle(e.target.value)}
+                        className={ICDD_INPUT_CLASS}
+                        placeholder="Ex. Poseur aluminium / vitrier"
+                      />
+                    </div>
+                  )}
 
-            <div className="pt-3 border-t border-white/10 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                disabled={submittingReq}
-                onClick={() => setIsRequestOpen(false)}
-                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 font-semibold cursor-pointer"
-              >
-                Annuler
-              </button>
-              <button
-                type="submit"
-                disabled={submittingReq}
-                className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] border border-sky-400/50 text-white font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                {submittingReq && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Envoyer la demande</span>
-              </button>
-            </div>
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Spécialité associée (optionnel)</label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={reqSpecialty}
+                      onChange={(e) => setReqSpecialty(e.target.value)}
+                      className={ICDD_INPUT_CLASS}
+                      placeholder="Ex. Haute tension résidentielle, froid commercial..."
+                    />
+                  </div>
+                </div>
+              )}
+
+              {reqStep === 1 && (
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>
+                    Justification / expérience ({reqReason.length}/1000) *
+                  </label>
+                  <textarea
+                    rows={4}
+                    required
+                    minLength={10}
+                    maxLength={1000}
+                    value={reqReason}
+                    onChange={(e) => setReqReason(e.target.value)}
+                    className={ICDD_TEXTAREA_CLASS}
+                    placeholder="Expliquez vos qualifications ou chantiers récents (min. 10 caractères)..."
+                  />
+                </div>
+              )}
+
+              {reqStep === 2 && (
+                <div className="space-y-3">
+                  <AlertBanner tone="info">
+                    Votre poste officiel sera mis à jour uniquement après approbation de la direction ICDD.
+                  </AlertBanner>
+                  <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2 text-xs">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">Poste actuel :</span>
+                      <span className="font-semibold text-white">{worker.functionTitle || 'Non attribué'}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">Poste demandé :</span>
+                      <span className="font-bold text-[#00D7FF]">{chosenReqTitle}</span>
+                    </div>
+                    {reqSpecialty.trim() && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-400">Spécialité :</span>
+                        <span className="text-slate-200">{reqSpecialty}</span>
+                      </div>
+                    )}
+                    <div className="pt-2 border-t border-white/10 text-slate-300">
+                      {reqReason}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </StepFormWizard>
           </form>
         </ModalShell>
       )}
@@ -1254,9 +1282,9 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
         message={
           isTrustedPortalBackendConfigured
             ? 'Votre photo actuelle sera retirée de votre profil et supprimée physiquement de Supabase Storage.'
-            : 'Votre photo actuelle sera retirée de votre profil Firestore. Note : sans backend Cloud Functions configuré, le fichier stocké côté Supabase ne peut pas être purgé physiquement depuis le navigateur.'
+            : 'Votre photo actuelle sera retirée de votre profil Firestore.'
         }
-        confirmLabel="Supprimer la photo"
+        confirmLabel="Supprimer"
         severity="danger"
         onConfirm={handleConfirmDeletePhoto}
         onCancel={() => setIsDeletePhotoOpen(false)}

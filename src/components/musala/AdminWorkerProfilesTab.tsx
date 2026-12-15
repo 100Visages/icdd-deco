@@ -36,6 +36,10 @@ import {
   AlertBanner,
   BadgeTone,
   EmptyState,
+  ICDD_INPUT_CLASS,
+  ICDD_LABEL_CLASS,
+  ICDD_SELECT_CLASS,
+  ICDD_TEXTAREA_CLASS,
   ModalShell,
   SearchFilterBar,
   SectionCard,
@@ -357,8 +361,10 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
     <div className="space-y-6 text-xs">
       {/* 1. Position Change Requests Queue */}
       <SectionCard
+        kicker="Validation RH"
+        accent="violet"
         title={`Demandes de changement de poste (${pendingCount} en attente)`}
-        subtitle="Validez ou refusez les demandes soumises par les travailleurs. Toute décision est journalisée dans musala_activity_logs."
+        subtitle="Toute décision est journalisée dans musala_activity_logs"
         action={
           <div className="flex items-center gap-1.5 flex-wrap">
             {(
@@ -373,10 +379,10 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setReqFilter(id)}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer border transition ${
+                className={`min-h-[38px] px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer border transition whitespace-nowrap ${
                   reqFilter === id
-                    ? 'bg-[#005EA6] text-white border-sky-400/50'
-                    : 'bg-slate-950/70 text-slate-300 border-white/10 hover:bg-slate-800'
+                    ? 'bg-[#005EA6] text-white border-[#00D7FF]/45'
+                    : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.08]'
                 }`}
               >
                 {label}
@@ -392,13 +398,13 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
             description="Les travailleurs peuvent soumettre une demande de changement de poste depuis leur onglet « Mon profil »."
           />
         ) : (
-          <div className="space-y-3">
+          <div className="divide-y divide-white/[0.08]">
             {filteredRequests.map((req) => {
               const meta = REQ_META[req.status] || { label: req.status, tone: 'neutral' as BadgeTone };
               return (
                 <div
                   key={req.id}
-                  className="p-4 rounded-2xl bg-slate-950/75 border border-white/10 flex flex-col md:flex-row md:items-start justify-between gap-4"
+                  className="py-4 first:pt-0 last:pb-0 flex flex-col md:flex-row md:items-start justify-between gap-4"
                 >
                   <div className="space-y-1.5 min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -449,9 +455,9 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                             setReviewNote('');
                             setReviewError(null);
                           }}
-                          className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <CheckCircle2 className="w-4 h-4" />
                           <span>Approuver</span>
                         </button>
                         <button
@@ -461,9 +467,9 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                             setReviewNote('');
                             setReviewError(null);
                           }}
-                          className="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                         >
-                          <XCircle className="w-3.5 h-3.5" />
+                          <XCircle className="w-4 h-4" />
                           <span>Refuser</span>
                         </button>
                       </div>
@@ -478,8 +484,10 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
 
       {/* 2. Worker Profiles Directory */}
       <SectionCard
+        kicker="Annuaire & Certifications"
+        accent="violet"
         title={`Profils professionnels des travailleurs (${filteredWorkers.length})`}
-        subtitle="Consultez les métiers officiels, disponibilités, compétences déclarées/validées et ajustez les postes ICDD."
+        subtitle="Métiers officiels, disponibilités, compétences déclarées/validées et postes ICDD"
       >
         <div className="space-y-4">
           <SearchFilterBar
@@ -502,7 +510,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                 return (
                   <div
                     key={w.id}
-                    className="p-4 rounded-2xl bg-slate-950/75 border border-white/10 space-y-3"
+                    className="p-4 sm:p-5 rounded-[22px] bg-white/[0.03] border border-white/10 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
@@ -510,14 +518,14 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                           <img
                             src={w.photoUrl}
                             alt={w.fullName}
-                            className="w-12 h-12 rounded-xl object-cover border border-white/15 shrink-0"
+                            className="w-12 h-12 rounded-2xl object-cover border border-white/15 shrink-0"
                             referrerPolicy="no-referrer"
                             onError={() =>
                               setBrokenAvatarIds((prev) => ({ ...prev, [w.id]: true }))
                             }
                           />
                         ) : (
-                          <div className="w-12 h-12 rounded-xl bg-slate-800 text-sky-300 flex items-center justify-center font-extrabold shrink-0 border border-white/10">
+                          <div className="w-12 h-12 rounded-2xl bg-white/[0.06] text-[#00D7FF] flex items-center justify-center font-extrabold shrink-0 border border-white/12">
                             {(w.fullName || 'T').charAt(0).toUpperCase()}
                           </div>
                         )}
@@ -559,22 +567,22 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                         <button
                           type="button"
                           onClick={() => openSkillModal(w)}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-500/35 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-500/35 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                         >
-                          <ShieldCheck className="w-3 h-3" />
+                          <ShieldCheck className="w-3.5 h-3.5" />
                           <span>Compétences ({skillList.length})</span>
                         </button>
                         {canManage && (
                           <button
                             type="button"
                             onClick={() => openEditWorkerPosition(w)}
-                            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                           >
-                            <Edit3 className="w-3 h-3 text-sky-300" />
+                            <Edit3 className="w-3.5 h-3.5 text-[#00D7FF]" />
                             <span>Poste</span>
                           </button>
                         )}
@@ -584,9 +592,9 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                             onClick={() => setDeleteTarget(w)}
                             title="Supprimer cette fiche travailleur"
                             aria-label={`Supprimer ${w.fullName}`}
-                            className="px-2 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/80 border border-rose-500/35 text-rose-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            className="min-h-[38px] min-w-[38px] px-2.5 py-1.5 rounded-xl bg-rose-950/60 hover:bg-rose-900/80 border border-rose-500/35 text-rose-200 text-[11px] font-semibold inline-flex items-center justify-center cursor-pointer"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
@@ -601,7 +609,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
                       {w.phone && (
                         <span className="inline-flex items-center gap-1">
-                          <Phone className="w-3 h-3 text-sky-400" /> {w.phone}
+                          <Phone className="w-3 h-3 text-[#00D7FF]" /> {w.phone}
                         </span>
                       )}
                       <span>
@@ -613,7 +621,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                     </div>
 
                     {skillList.length > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-1 border-t border-white/5">
+                      <div className="flex flex-wrap gap-1 pt-2 border-t border-white/[0.07]">
                         {skillList.slice(0, 6).map((rec) => {
                           const eff = getEffectiveSkillStatus(rec);
                           return (
@@ -629,8 +637,8 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                     )}
 
                     {w.verifiedSkills && w.verifiedSkills.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1 text-[10px] text-emerald-300">
-                        <Award className="w-3 h-3" />
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-emerald-300">
+                        <Award className="w-3.5 h-3.5 shrink-0" />
                         <span>Validées actives : {w.verifiedSkills.join(', ')}</span>
                       </div>
                     )}
@@ -645,6 +653,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
       {/* Review Request Modal */}
       {reviewTarget && (
         <ModalShell
+          kicker="Décision RH"
           title={
             reviewTarget.decision === 'approved'
               ? 'Approuver la demande de poste'
@@ -664,7 +673,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
             </AlertBanner>
 
             <div>
-              <label className="block text-slate-300 font-semibold mb-1">
+              <label className={ICDD_LABEL_CLASS}>
                 Commentaire / motif (visible par le travailleur)
               </label>
               <textarea
@@ -677,7 +686,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                     ? 'Ex. Validé suite aux derniers chantiers...'
                     : 'Ex. Justification insuffisante pour le moment...'
                 }
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
+                className={ICDD_TEXTAREA_CLASS}
               />
             </div>
 
@@ -686,14 +695,14 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                 type="button"
                 disabled={reviewSaving}
                 onClick={() => setReviewTarget(null)}
-                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 font-semibold cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-slate-300 font-semibold cursor-pointer"
               >
                 Annuler
               </button>
               <button
                 type="submit"
                 disabled={reviewSaving}
-                className={`px-4 py-2 rounded-xl text-white font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 ${
+                className={`min-h-[44px] px-5 py-2 rounded-2xl text-white font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 ${
                   reviewTarget.decision === 'approved'
                     ? 'bg-emerald-600 hover:bg-emerald-500'
                     : 'bg-rose-600 hover:bg-rose-500'
@@ -712,6 +721,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
       {/* Direct Official Position Edit Modal */}
       {editWorker && (
         <ModalShell
+          kicker="Fiche Travailleur"
           title="Modifier le poste officiel & métier ICDD"
           subtitle={`${editWorker.fullName} (${editWorker.professionalId || editWorker.id})`}
           onClose={() => !editSaving && setEditWorker(null)}
@@ -721,7 +731,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
             {editError && <AlertBanner tone="danger">{editError}</AlertBanner>}
 
             <div>
-              <label className="block text-slate-300 font-semibold mb-1">
+              <label className={ICDD_LABEL_CLASS}>
                 Métier du référentiel / Poste officiel *
               </label>
               <select
@@ -732,7 +742,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                   const found = activeTrades.find((t) => t.name === val);
                   setEditTradeId(found?.id || '');
                 }}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
+                className={ICDD_SELECT_CLASS}
               >
                 {activeTrades.map((t) => (
                   <option key={t.id} value={t.name}>
@@ -752,38 +762,38 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
 
             {editTitleSelect === '__other__' && (
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Intitulé personnalisé *</label>
+                <label className={ICDD_LABEL_CLASS}>Intitulé personnalisé *</label>
                 <input
                   type="text"
                   required
                   maxLength={120}
                   value={editTitleCustom}
                   onChange={(e) => setEditTitleCustom(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
+                  className={ICDD_INPUT_CLASS}
                 />
               </div>
             )}
 
             <div>
-              <label className="block text-slate-300 font-semibold mb-1">Spécialité officielle</label>
+              <label className={ICDD_LABEL_CLASS}>Spécialité officielle</label>
               <input
                 type="text"
                 maxLength={120}
                 value={editSpecialty}
                 onChange={(e) => setEditSpecialty(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
+                className={ICDD_INPUT_CLASS}
               />
             </div>
 
             <div>
-              <label className="block text-slate-300 font-semibold mb-1">Note d’audit (optionnel)</label>
+              <label className={ICDD_LABEL_CLASS}>Note d’audit (optionnel)</label>
               <input
                 type="text"
                 maxLength={200}
                 value={editNote}
                 onChange={(e) => setEditNote(e.target.value)}
                 placeholder="Ex. Promotion terrain Q4..."
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white focus:border-sky-400"
+                className={ICDD_INPUT_CLASS}
               />
             </div>
 
@@ -792,14 +802,14 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                 type="button"
                 disabled={editSaving}
                 onClick={() => setEditWorker(null)}
-                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 font-semibold cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-slate-300 font-semibold cursor-pointer"
               >
                 Annuler
               </button>
               <button
                 type="submit"
                 disabled={editSaving}
-                className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                className="min-h-[44px] px-5 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 {editSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>Enregistrer le poste</span>
@@ -812,7 +822,8 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
       {/* Skills Lifecycle & Validation Modal (M9-03 / M9-05) */}
       {skillModalWorker && (
         <ModalShell
-          title={`Compétences & validation — ${skillModalWorker.fullName}`}
+          kicker="Certifications"
+          title={`Compétences — ${skillModalWorker.fullName}`}
           subtitle={`${skillModalWorker.professionalId || skillModalWorker.id} · ${skillModalWorker.primaryTradeName || skillModalWorker.functionTitle}`}
           onClose={() => !skillSaving && setSkillModalWorkerId(null)}
           maxWidth="lg"
@@ -827,7 +838,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
               </AlertBanner>
             )}
 
-            <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+            <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1 custom-scrollbar">
               {mergedSkillEntries(skillModalWorker).length === 0 ? (
                 <EmptyState
                   title="Aucune compétence enregistrée"
@@ -840,7 +851,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                   return (
                     <div
                       key={rec.skillName}
-                      className="p-3 rounded-xl bg-slate-950/80 border border-white/10 space-y-2"
+                      className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 flex-wrap">
@@ -866,7 +877,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                               setSkillLevel(rec.level || 'intermediaire');
                               setSkillError(null);
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-200 font-bold cursor-pointer"
+                            className="min-h-[38px] px-3 py-1 rounded-xl bg-[#005EA6]/25 hover:bg-[#005EA6]/40 border border-[#00D7FF]/35 text-sky-200 font-bold cursor-pointer"
                           >
                             {isEditingThis ? 'Fermer' : 'Décider'}
                           </button>
@@ -881,7 +892,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                               href={rec.evidenceUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-sky-300 hover:underline"
+                              className="inline-flex items-center gap-1 text-[#00D7FF] hover:underline"
                             >
                               <ExternalLink className="w-3 h-3" /> Pièce jointe
                             </a>
@@ -893,7 +904,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                       )}
 
                       {rec.validationHistory && rec.validationHistory.length > 0 && (
-                        <div className="text-[10px] text-slate-400 pt-1 border-t border-white/5 space-y-0.5">
+                        <div className="text-[10px] text-slate-400 pt-1.5 border-t border-white/[0.06] space-y-0.5">
                           {rec.validationHistory.slice(-3).map((h, i) => (
                             <div key={i}>
                               [{h.date.slice(0, 10)}] {h.authorName} ({h.authorRole}) :{' '}
@@ -907,10 +918,10 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                       {isEditingThis && canValidateSkills && (
                         <form
                           onSubmit={handleApplySkillDecision}
-                          className="pt-2 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-2"
+                          className="pt-2.5 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-2.5"
                         >
                           <div>
-                            <label className="block text-[11px] text-slate-300 mb-1">Décision</label>
+                            <label className={ICDD_LABEL_CLASS}>Décision</label>
                             <select
                               value={skillNextStatus}
                               onChange={(e) =>
@@ -921,7 +932,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                                   >
                                 )
                               }
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white"
+                              className={ICDD_SELECT_CLASS}
                             >
                               <option value="verified">Vérifiée (sur pièces/terrain)</option>
                               <option value="validated">Validée (active pour matching)</option>
@@ -930,11 +941,11 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                             </select>
                           </div>
                           <div>
-                            <label className="block text-[11px] text-slate-300 mb-1">Niveau</label>
+                            <label className={ICDD_LABEL_CLASS}>Niveau</label>
                             <select
                               value={skillLevel}
                               onChange={(e) => setSkillLevel(e.target.value as SkillLevel)}
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white"
+                              className={ICDD_SELECT_CLASS}
                             >
                               <option value="debutant">Débutant</option>
                               <option value="intermediaire">Intermédiaire</option>
@@ -943,18 +954,16 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                             </select>
                           </div>
                           <div>
-                            <label className="block text-[11px] text-slate-300 mb-1">
-                              Expiration (optionnel)
-                            </label>
+                            <label className={ICDD_LABEL_CLASS}>Expiration (optionnel)</label>
                             <input
                               type="date"
                               value={skillExpiresAt}
                               onChange={(e) => setSkillExpiresAt(e.target.value)}
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white"
+                              className={ICDD_INPUT_CLASS}
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] text-slate-300 mb-1">
+                            <label className={ICDD_LABEL_CLASS}>
                               Motif / commentaire {skillNextStatus === 'rejected' ? '*' : ''}
                             </label>
                             <input
@@ -967,16 +976,16 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                                   ? 'Motif obligatoire (min. 5 caractères)...'
                                   : 'Observation terrain...'
                               }
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white"
+                              className={ICDD_INPUT_CLASS}
                             />
                           </div>
                           <div className="sm:col-span-2 flex justify-end gap-2">
                             <button
                               type="submit"
                               disabled={skillSaving}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                              className="min-h-[42px] px-4 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                             >
-                              {skillSaving && <Loader2 className="w-3 h-3 animate-spin" />}
+                              {skillSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                               <span>Enregistrer la décision</span>
                             </button>
                           </div>
@@ -991,12 +1000,12 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
             {canValidateSkills && onValidateWorkerSkill && (
               <form
                 onSubmit={handleAddValidatedSkill}
-                className="p-3 rounded-xl bg-slate-900/70 border border-white/15 space-y-2.5"
+                className="p-4 rounded-2xl bg-white/[0.03] border border-white/12 space-y-3"
               >
-                <div className="font-bold text-sky-300 text-[11px] uppercase tracking-wider">
+                <div className="font-mono font-bold text-[#00D7FF] text-[10px] uppercase tracking-[0.14em]">
                   Ajouter / certifier une compétence directement
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div className="sm:col-span-2">
                     <input
                       type="text"
@@ -1004,7 +1013,7 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                       value={newSkillName}
                       onChange={(e) => setNewSkillName(e.target.value)}
                       placeholder="Nom de compétence (ex. Pose de carrelage grand format)"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-white"
+                      className={ICDD_INPUT_CLASS}
                     />
                     <datalist id="musala-catalog-skills">
                       {allCatalogSkillSuggestions.map((s) => (
@@ -1015,35 +1024,35 @@ export const AdminWorkerProfilesTab: React.FC<AdminWorkerProfilesTabProps> = ({
                   <select
                     value={newSkillStatus}
                     onChange={(e) => setNewSkillStatus(e.target.value as 'verified' | 'validated')}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-white"
+                    className={ICDD_SELECT_CLASS}
                   >
                     <option value="validated">Validée</option>
                     <option value="verified">Vérifiée</option>
                   </select>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <input
                     type="date"
                     value={newSkillExpiresAt}
                     onChange={(e) => setNewSkillExpiresAt(e.target.value)}
                     title="Date d’expiration optionnelle"
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-white"
+                    className={ICDD_INPUT_CLASS}
                   />
                   <input
                     type="text"
                     value={newSkillNote}
                     onChange={(e) => setNewSkillNote(e.target.value)}
                     placeholder="Commentaire de validation (optionnel)"
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-white"
+                    className={ICDD_INPUT_CLASS}
                   />
                 </div>
                 <div className="flex justify-end">
                   <button
                     type="submit"
                     disabled={skillSaving}
-                    className="px-3.5 py-1.5 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    className="min-h-[42px] px-4 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
-                    {skillSaving && <Loader2 className="w-3 h-3 animate-spin" />}
+                    {skillSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                     <span>Certifier cette compétence</span>
                   </button>
                 </div>

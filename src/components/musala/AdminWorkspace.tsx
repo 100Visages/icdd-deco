@@ -8,7 +8,6 @@ import {
   BarChart3,
   Briefcase,
   ClipboardList,
-  Search,
   CheckCircle2,
   Ban,
   EyeOff,
@@ -47,7 +46,22 @@ import {
 } from '../../utils/musalaHelpers';
 import { canValidateWorkerSkills, isTestUserAccount } from '../../utils/musalaCoreLogic';
 import { formatFirestoreDate } from '../../utils/csvExport';
-import { AlertBanner, EmptyState, PaginationBar, SearchFilterBar, SectionCard, StatusBadge, TabStrip } from '../shared/ui';
+import {
+  AlertBanner,
+  EmptyState,
+  ICDD_INPUT_CLASS,
+  ICDD_LABEL_CLASS,
+  ICDD_SELECT_CLASS,
+  ICDD_TEXTAREA_CLASS,
+  ModalShell,
+  PaginationBar,
+  SearchFilterBar,
+  SectionCard,
+  StatCard,
+  StatusBadge,
+  StepFormWizard,
+  TabStrip,
+} from '../shared/ui';
 
 interface AdminWorkspaceProps {
   onNotify: (msg: string) => void;
@@ -92,6 +106,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
       lastDirSyncRef.current = '';
     });
   }, [users, usersLoading, staffDirectory]);
+
   const { orders } = useMusalaOrders(true);
   const { projects } = useMusalaProjects(true);
   const { workers, updateWorkerOfficialPosition, validateWorkerSkill, deleteWorker } = useMusalaWorkers(true);
@@ -129,9 +144,10 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
   const [selectedUserUid, setSelectedUserUid] = useState<string>('');
   const [savingUid, setSavingUid] = useState<string | null>(null);
 
-  // Trades governance state (M9-01)
+  // Trades governance wizard modal state (M9-01)
   const [tradeSearch, setTradeSearch] = useState('');
   const [showTradeForm, setShowTradeForm] = useState(false);
+  const [tradeStep, setTradeStep] = useState(0);
   const [editingTrade, setEditingTrade] = useState<MusalaTrade | null>(null);
   const [tradeCode, setTradeCode] = useState('');
   const [tradeName, setTradeName] = useState('');
@@ -298,7 +314,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
         status,
         workerId: workerId || null,
       });
-      onNotify(`Compte ${u.email} mis à jour (${ROLE_LABELS[role]} • ${status}).`);
+      onNotify(`Compte ${u.email} mis à jour (${ROLE_LABELS[role]} · ${status}).`);
     } catch (err) {
       console.error(err);
       const msg = err instanceof Error ? err.message : '';
@@ -325,6 +341,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
     setTradeCriteria('');
     setTradeDefaultLevel('intermediaire');
     setTradeError(null);
+    setTradeStep(0);
     setShowTradeForm(true);
   };
 
@@ -339,11 +356,11 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
     setTradeCriteria(t.validationCriteria || '');
     setTradeDefaultLevel(t.defaultSkillLevel || 'intermediaire');
     setTradeError(null);
+    setTradeStep(0);
     setShowTradeForm(true);
   };
 
-  const handleSaveTrade = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveTrade = async () => {
     if (!isPrimaryOwner || tradeSaving) return;
     setTradeSaving(true);
     setTradeError(null);
@@ -387,6 +404,9 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
     return Object.entries(groups);
   }, []);
 
+  const canProceedTradeStep =
+    tradeStep === 0 ? Boolean(tradeCode.trim() && tradeName.trim()) : true;
+
   return (
     <div className="space-y-6">
       {/* Sub-navigation */}
@@ -413,42 +433,83 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
 
       {/* OVERVIEW & KPIs */}
       {tab === 'overview' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {[
-              { label: 'Commandes totales', value: metrics.totalOrders, sub: 'Flux commercial', icon: ClipboardList },
-              { label: 'Projets actifs', value: metrics.activeProjects, sub: `${metrics.completedProjects} terminés • ${metrics.delayedProjects} en retard`, icon: Briefcase },
-              { label: 'Progression moyenne', value: `${metrics.avgProgress}%`, sub: `Sur ${metrics.totalProjects} projets`, icon: BarChart3 },
-              { label: 'Travailleurs actifs', value: metrics.activeWorkers, sub: `${metrics.teamsCount} équipes (BOTH)`, icon: Users },
-              { label: 'Missions en cours', value: metrics.missionsInProgress, sub: `${metrics.missionsValidated} validées`, icon: CheckCircle2 },
-              { label: 'Tâches en retard', value: metrics.overdueTasks, sub: 'Échéance dépassée', icon: AlertTriangle },
-              { label: 'Rapports en attente', value: metrics.pendingReports, sub: `${metrics.validatedReports} validés`, icon: Activity },
-              { label: 'Note moyenne clients', value: metrics.avgRating, sub: `${metrics.reviewsCount} avis AFTER_MISSION`, icon: Star },
-            ].map((kpi) => {
-              const Icon = kpi.icon;
-              return (
-                <div key={kpi.label} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-2">
-                  <div className="flex items-center justify-between text-slate-400">
-                    <span className="text-[11px] font-bold uppercase tracking-wider">{kpi.label}</span>
-                    <Icon className="w-4 h-4 text-sky-300" />
-                  </div>
-                  <div className="text-2xl font-black text-white">{kpi.value}</div>
-                  <div className="text-[11px] text-slate-400">{kpi.sub}</div>
-                </div>
-              );
-            })}
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <StatCard
+              accent="violet"
+              label="Commandes totales"
+              value={metrics.totalOrders}
+              sub="Flux commercial"
+              icon={<ClipboardList className="w-4 h-4" />}
+            />
+            <StatCard
+              accent="violet"
+              label="Projets actifs"
+              value={metrics.activeProjects}
+              sub={`${metrics.completedProjects} terminés · ${metrics.delayedProjects} en retard`}
+              icon={<Briefcase className="w-4 h-4" />}
+            />
+            <StatCard
+              accent="violet"
+              label="Progression moyenne"
+              value={`${metrics.avgProgress}%`}
+              sub={`Sur ${metrics.totalProjects} projets`}
+              tone="accent"
+              icon={<BarChart3 className="w-4 h-4" />}
+            />
+            <StatCard
+              accent="violet"
+              label="Travailleurs actifs"
+              value={metrics.activeWorkers}
+              sub={`${metrics.teamsCount} équipes actives`}
+              icon={<Users className="w-4 h-4" />}
+            />
+            <StatCard
+              accent="violet"
+              label="Missions en cours"
+              value={metrics.missionsInProgress}
+              sub={`${metrics.missionsValidated} validées`}
+              icon={<CheckCircle2 className="w-4 h-4" />}
+            />
+            <StatCard
+              accent="violet"
+              label="Tâches en retard"
+              value={metrics.overdueTasks}
+              sub="Échéance dépassée"
+              tone={metrics.overdueTasks > 0 ? 'warning' : 'default'}
+              icon={<AlertTriangle className="w-4 h-4" />}
+            />
+            <StatCard
+              accent="violet"
+              label="Rapports en attente"
+              value={metrics.pendingReports}
+              sub={`${metrics.validatedReports} validés`}
+              icon={<Activity className="w-4 h-4" />}
+            />
+            <StatCard
+              accent="violet"
+              label="Note moyenne clients"
+              value={metrics.avgRating}
+              sub={`${metrics.reviewsCount} avis AFTER_MISSION`}
+              icon={<Star className="w-4 h-4" />}
+            />
           </div>
 
-          <div className="p-5 rounded-2xl bg-slate-950/75 border border-white/15 space-y-2">
-            <div className="flex items-center gap-2 text-sky-300 text-xs font-bold uppercase tracking-wider">
-              <ShieldCheck className="w-4 h-4" />
-              <span>Gouvernance centrale & séparation technique/métier</span>
+          <SectionCard
+            kicker="Séparation des rôles"
+            accent="violet"
+            title="Gouvernance centrale & contrôle métier"
+          >
+            <div className="flex items-start gap-3 text-xs text-slate-300 leading-relaxed">
+              <ShieldCheck className="w-5 h-5 text-violet-300 shrink-0 mt-0.5" />
+              <p>
+                Tous les indicateurs ci-dessus sont calculés en direct à partir des collections Firestore vérifiées.
+                La création et modification du <strong className="text-white">Référentiel Métiers</strong> est réservée au Propriétaire principal (OWNER),
+                sa validation métier à la <strong className="text-white">Direction Générale (DG)</strong>, et les comptes administrateurs techniques
+                conservent uniquement la gestion des accès et la lecture d’audit.
+              </p>
             </div>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Tous les indicateurs ci-dessus sont calculés en direct à partir des collections Firestore vérifiées.
-              La création/modification du <strong>Référentiel Métiers</strong> est réservée au Propriétaire principal (OWNER), sa validation métier à la <strong>Direction Générale (DG)</strong>, et les comptes administrateurs techniques conservent uniquement la gestion des accès et la lecture d’audit.
-            </p>
-          </div>
+          </SectionCard>
         </div>
       )}
 
@@ -456,8 +517,10 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
       {tab === 'trades' && (
         <div className="space-y-4">
           <SectionCard
+            kicker="Référentiel ICDD"
+            accent="violet"
             title={`Référentiel officiel des métiers (${trades.length})`}
-            subtitle="OWNER crée, modifie et désactive en sécurité (sans suppression). Le DG valide/archive les fiches métier."
+            subtitle="OWNER crée, modifie et désactive en sécurité. Le DG valide ou archive les fiches métier."
             action={
               isPrimaryOwner ? (
                 <div className="flex flex-wrap items-center gap-2">
@@ -476,7 +539,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                           setTradeSaving(false);
                         }
                       }}
-                      className="px-3 py-2 rounded-xl bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="min-h-[44px] px-4 py-2 rounded-2xl bg-emerald-600/85 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>Initialiser les 11 métiers standard</span>
@@ -485,9 +548,9 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                   <button
                     type="button"
                     onClick={openCreateTrade}
-                    className="px-3 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-4 h-4" />
                     <span>Nouveau métier</span>
                   </button>
                 </div>
@@ -501,140 +564,6 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                     ? 'Mode Direction Générale (DG) : vous pouvez approuver ou archiver les métiers créés par le Propriétaire.'
                     : 'Lecture seule : seul le Propriétaire principal (OWNER) peut créer, modifier ou désactiver un métier.'}
                 </AlertBanner>
-              )}
-
-              {showTradeForm && isPrimaryOwner && (
-                <form
-                  onSubmit={handleSaveTrade}
-                  className="p-4 rounded-2xl bg-slate-900/90 border border-sky-400/35 space-y-3 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-bold text-white">
-                      {editingTrade ? `Modifier le métier ${editingTrade.code}` : 'Créer un métier officiel'}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setShowTradeForm(false)}
-                      className="text-slate-400 hover:text-white cursor-pointer"
-                    >
-                      Fermer
-                    </button>
-                  </div>
-                  {tradeError && <AlertBanner tone="danger">{tradeError}</AlertBanner>}
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                    <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Code unique *</label>
-                      <input
-                        type="text"
-                        required
-                        maxLength={24}
-                        disabled={Boolean(editingTrade)}
-                        value={tradeCode}
-                        onChange={(e) => setTradeCode(e.target.value.toUpperCase())}
-                        placeholder="EX: PEINTRE_DECO"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white font-mono disabled:opacity-60"
-                      />
-                    </div>
-                    <div className="md:col-span-2">
-                      <label className="block text-slate-300 font-semibold mb-1">Nom officiel *</label>
-                      <input
-                        type="text"
-                        required
-                        maxLength={100}
-                        value={tradeName}
-                        onChange={(e) => setTradeName(e.target.value)}
-                        placeholder="Ex. Peintre décorateur"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Catégorie</label>
-                      <input
-                        type="text"
-                        value={tradeCategory}
-                        onChange={(e) => setTradeCategory(e.target.value)}
-                        placeholder="Décoration / Technique..."
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Description opérationnelle</label>
-                    <textarea
-                      rows={2}
-                      value={tradeDescription}
-                      onChange={(e) => setTradeDescription(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-slate-300 font-semibold mb-1">
-                        Compétences associées (séparées par virgule)
-                      </label>
-                      <input
-                        type="text"
-                        value={tradeSkillsText}
-                        onChange={(e) => setTradeSkillsText(e.target.value)}
-                        placeholder="Enduit décoratif, Peinture acrylique, Stucco"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-300 font-semibold mb-1">
-                        Qualifications requises (séparées par virgule)
-                      </label>
-                      <input
-                        type="text"
-                        value={tradeQualsText}
-                        onChange={(e) => setTradeQualsText(e.target.value)}
-                        placeholder="Lecture plan, Travail en hauteur"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <div className="md:col-span-2">
-                      <label className="block text-slate-300 font-semibold mb-1">Critères de validation</label>
-                      <input
-                        type="text"
-                        value={tradeCriteria}
-                        onChange={(e) => setTradeCriteria(e.target.value)}
-                        placeholder="Ex. Essai chantier supervisé + respect sécurité"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Niveau par défaut</label>
-                      <select
-                        value={tradeDefaultLevel}
-                        onChange={(e) => setTradeDefaultLevel(e.target.value as SkillLevel)}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white"
-                      >
-                        <option value="debutant">Débutant</option>
-                        <option value="intermediaire">Intermédiaire</option>
-                        <option value="confirme">Confirmé</option>
-                        <option value="expert">Expert</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowTradeForm(false)}
-                      className="px-4 py-2 rounded-xl bg-white/5 text-slate-300 font-semibold cursor-pointer"
-                    >
-                      Annuler
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={tradeSaving}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
-                    >
-                      {tradeSaving ? 'Enregistrement...' : editingTrade ? 'Mettre à jour' : 'Créer le métier'}
-                    </button>
-                  </div>
-                </form>
               )}
 
               <SearchFilterBar
@@ -661,13 +590,13 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                   {filteredTrades.map((t) => (
                     <div
                       key={t.id}
-                      className="p-4 rounded-2xl bg-slate-950/80 border border-white/10 space-y-2.5 text-xs"
+                      className="p-4 sm:p-5 rounded-[22px] bg-white/[0.03] border border-white/10 space-y-2.5 text-xs"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="space-y-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <StatusBadge tone="accent" mono>{t.code}</StatusBadge>
-                            <span className="font-bold text-white text-sm">{t.name}</span>
+                            <span className="font-display font-bold text-white text-sm">{t.name}</span>
                             <StatusBadge tone={t.status === 'active' ? 'success' : 'danger'}>
                               {t.status === 'active' ? 'Actif' : 'Désactivé'}
                             </StatusBadge>
@@ -684,20 +613,19 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                             </StatusBadge>
                           </div>
                           <div className="text-[11px] text-slate-400">
-                            Catégorie : <strong className="text-slate-200">{t.category}</strong> • Niveau :{' '}
-                            <strong className="text-slate-200">{t.defaultSkillLevel || 'intermediaire'}</strong>
+                            {t.category} · Niveau : <strong className="text-slate-200">{t.defaultSkillLevel || 'intermediaire'}</strong>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                           {isPrimaryOwner && (
                             <>
                               <button
                                 type="button"
                                 onClick={() => openEditTrade(t)}
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                               >
-                                <Edit3 className="w-3 h-3 text-sky-300" />
+                                <Edit3 className="w-3.5 h-3.5 text-[#00D7FF]" />
                                 <span>Modifier</span>
                               </button>
                               <button
@@ -715,7 +643,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                                     onNotify(err instanceof Error ? err.message : 'Erreur.');
                                   }
                                 }}
-                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                                className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer ${
                                   t.status === 'active'
                                     ? 'bg-rose-950/60 hover:bg-rose-900 border-rose-500/35 text-rose-200'
                                     : 'bg-emerald-950/60 hover:bg-emerald-900 border-emerald-500/35 text-emerald-200'
@@ -736,7 +664,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                                   onNotify(err instanceof Error ? err.message : 'Erreur validation DG.');
                                 }
                               }}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600/85 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
                             >
                               Valider (DG)
                             </button>
@@ -752,23 +680,21 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                                   onNotify(err instanceof Error ? err.message : 'Erreur archivage DG.');
                                 }
                               }}
-                              className="px-2 py-1.5 rounded-lg bg-amber-950/60 hover:bg-amber-900 border border-amber-500/35 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-950/60 hover:bg-amber-900 border border-amber-500/35 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
-                              <Archive className="w-3 h-3" />
+                              <Archive className="w-3.5 h-3.5" />
                               <span>Archiver</span>
                             </button>
                           )}
                         </div>
                       </div>
 
-                      {t.description && <p className="text-slate-300 text-[11px]">{t.description}</p>}
+                      {t.description && <p className="text-slate-300 text-[11px] leading-relaxed">{t.description}</p>}
 
                       {t.associatedSkills && t.associatedSkills.length > 0 && (
-                        <div className="flex flex-wrap gap-1 pt-1 border-t border-white/5">
-                          {t.associatedSkills.map((sk) => (
-                            <StatusBadge key={sk} tone="info">{sk}</StatusBadge>
-                          ))}
-                        </div>
+                        <p className="text-[11px] text-sky-200/90 pt-1 border-t border-white/[0.07]">
+                          Compétences : {t.associatedSkills.join(' · ')}
+                        </p>
                       )}
 
                       {t.validationCriteria && (
@@ -787,173 +713,166 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
 
       {/* USERS & ROLES */}
       {tab === 'users' && (
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h2 className="text-base font-black text-white">Comptes internes, rôles & statuts</h2>
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await syncStaffDirectoryFromUsers(users);
-                    onNotify(`Annuaire PM synchronisé (${users.length} comptes).`);
-                  } catch (err) {
-                    console.error(err);
-                    onNotify('Erreur lors de la synchronisation de l’annuaire.');
-                  }
-                }}
-                disabled={usersLoading || users.length === 0}
-                className="px-3 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-200 text-xs font-bold cursor-pointer disabled:opacity-50"
-              >
-                Synchroniser annuaire PM
-              </button>
-              <div className="relative flex-1 sm:w-72">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Rechercher nom, email, rôle..."
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
-                />
-              </div>
-            </div>
-          </div>
+        <SectionCard
+          kicker="Contrôle d’accès"
+          accent="violet"
+          title="Comptes internes, rôles & statuts"
+          subtitle="Gestion des affectations métier et liaison avec les fiches travailleurs"
+          action={
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await syncStaffDirectoryFromUsers(users);
+                  onNotify(`Annuaire PM synchronisé (${users.length} comptes).`);
+                } catch (err) {
+                  console.error(err);
+                  onNotify('Erreur lors de la synchronisation de l’annuaire.');
+                }
+              }}
+              disabled={usersLoading || users.length === 0}
+              className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#005EA6]/30 hover:bg-[#005EA6]/45 border border-[#00D7FF]/35 text-sky-100 text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              Synchroniser annuaire PM
+            </button>
+          }
+        >
+          <div className="space-y-4">
+            <SearchFilterBar
+              value={search}
+              onChange={setSearch}
+              placeholder="Rechercher nom, email, rôle..."
+              ariaLabel="Rechercher un utilisateur"
+            />
 
-          {usersLoading ? (
-            <div className="py-10 text-center text-xs text-slate-400">Chargement des utilisateurs...</div>
-          ) : filteredUsers.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-xs text-slate-400">
-              Aucun utilisateur trouvé.
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded-2xl border border-white/15 bg-slate-950/80">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-900/90 text-slate-300 uppercase text-[10px] tracking-wider">
-                  <tr>
-                    <th className="p-3">Utilisateur</th>
-                    <th className="p-3">Rôle</th>
-                    <th className="p-3">Statut</th>
-                    <th className="p-3">Fiche Travailleur liée</th>
-                    <th className="p-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/10">
-                  {filteredUsers.map((u) => {
-                    const isProtectedAdmin =
-                      u.uid === PRIMARY_OWNER_UID ||
-                      u.role === 'admin' ||
-                      (u.role === 'dg' && !isPrimaryOwner);
-                    return (
-                      <tr key={u.uid} className="hover:bg-white/5">
-                        <td className="p-3">
-                          <div className="font-bold text-white">
-                            {u.displayName || 'Sans nom'}
-                            {u.uid === PRIMARY_OWNER_UID && (
-                              <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">
-                                OWNER
-                              </span>
-                            )}
-                            {u.uid !== PRIMARY_OWNER_UID && isTestUserAccount(u) && (
-                              <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/35">
-                                Compte test
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-400">{u.email || u.uid}</div>
-                        </td>
-                        <td className="p-3">
-                          <select
-                            disabled={isProtectedAdmin || savingUid === u.uid}
-                            value={u.role}
-                            onChange={(e) =>
-                              handleUpdateUser(u, e.target.value as UserRole, u.status, u.workerId)
-                            }
-                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs text-white disabled:opacity-50"
-                          >
-                            <option value="client">Client</option>
-                            <option value="worker">Travailleur (Worker)</option>
-                            <option value="team_lead">Chef d’équipe (Team Lead)</option>
-                            <option value="customer_manager">Responsable Client</option>
-                            <option value="project_manager">Project Manager</option>
-                            {(isPrimaryOwner || u.role === 'dg') && (
-                              <option value="dg">Directeur Général (DG)</option>
-                            )}
-                            {u.role === 'admin' && <option value="admin">Administrateur Technique</option>}
-                          </select>
-                        </td>
-                        <td className="p-3">
-                          <select
-                            disabled={isProtectedAdmin || savingUid === u.uid}
-                            value={u.status}
-                            onChange={(e) =>
-                              handleUpdateUser(u, u.role, e.target.value as UserProfileStatus, u.workerId)
-                            }
-                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold disabled:opacity-50 ${
-                              u.status === 'active'
-                                ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
-                                : u.status === 'suspended'
-                                ? 'bg-rose-950/60 border-rose-500/40 text-rose-300'
-                                : 'bg-slate-900 border-white/15 text-slate-300'
-                            }`}
-                          >
-                            <option value="active">Actif</option>
-                            <option value="inactive">Inactif</option>
-                            <option value="suspended">Suspendu</option>
-                          </select>
-                        </td>
-                        <td className="p-3">
-                          <select
-                            disabled={isProtectedAdmin || savingUid === u.uid}
-                            value={u.workerId || ''}
-                            onChange={(e) =>
-                              handleUpdateUser(u, u.role, u.status, e.target.value || null)
-                            }
-                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs text-white disabled:opacity-50"
-                          >
-                            <option value="">— Aucune —</option>
-                            {workers.map((w) => (
-                              <option key={w.id} value={w.id}>
-                                {w.professionalId || w.id} • {w.fullName}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="p-3 text-right">
-                          <button
-                            onClick={() => {
-                              setSelectedUserUid(u.uid);
-                              setTab('permissions');
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-200 text-[11px] font-bold cursor-pointer"
-                          >
-                            Permissions
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+            {usersLoading ? (
+              <div className="py-10 text-center text-xs text-slate-400">Chargement des utilisateurs...</div>
+            ) : filteredUsers.length === 0 ? (
+              <EmptyState icon={<Users className="w-5 h-5" />} title="Aucun utilisateur trouvé." />
+            ) : (
+              <div className="overflow-x-auto rounded-2xl border border-white/12 bg-slate-950/60">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-white/[0.04] text-slate-300 font-mono uppercase text-[10px] tracking-wider">
+                    <tr>
+                      <th className="p-3.5">Utilisateur</th>
+                      <th className="p-3.5">Rôle</th>
+                      <th className="p-3.5">Statut</th>
+                      <th className="p-3.5">Fiche Travailleur liée</th>
+                      <th className="p-3.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.08]">
+                    {filteredUsers.map((u) => {
+                      const isProtectedAdmin =
+                        u.uid === PRIMARY_OWNER_UID ||
+                        u.role === 'admin' ||
+                        (u.role === 'dg' && !isPrimaryOwner);
+                      return (
+                        <tr key={u.uid} className="hover:bg-white/[0.03] transition-colors">
+                          <td className="p-3.5">
+                            <div className="font-bold text-white flex items-center gap-2 flex-wrap">
+                              <span>{u.displayName || 'Sans nom'}</span>
+                              {u.uid === PRIMARY_OWNER_UID && (
+                                <StatusBadge tone="warning">OWNER</StatusBadge>
+                              )}
+                              {u.uid !== PRIMARY_OWNER_UID && isTestUserAccount(u) && (
+                                <StatusBadge tone="warning">Compte test</StatusBadge>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400">{u.email || u.uid}</div>
+                          </td>
+                          <td className="p-3.5">
+                            <select
+                              disabled={isProtectedAdmin || savingUid === u.uid}
+                              value={u.role}
+                              onChange={(e) =>
+                                handleUpdateUser(u, e.target.value as UserRole, u.status, u.workerId)
+                              }
+                              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-950 border border-white/15 text-xs text-white disabled:opacity-50"
+                            >
+                              <option value="client">Client</option>
+                              <option value="worker">Travailleur (Worker)</option>
+                              <option value="team_lead">Chef d’équipe (Team Lead)</option>
+                              <option value="customer_manager">Responsable Client</option>
+                              <option value="project_manager">Project Manager</option>
+                              {(isPrimaryOwner || u.role === 'dg') && (
+                                <option value="dg">Directeur Général (DG)</option>
+                              )}
+                              {u.role === 'admin' && <option value="admin">Administrateur Technique</option>}
+                            </select>
+                          </td>
+                          <td className="p-3.5">
+                            <select
+                              disabled={isProtectedAdmin || savingUid === u.uid}
+                              value={u.status}
+                              onChange={(e) =>
+                                handleUpdateUser(u, u.role, e.target.value as UserProfileStatus, u.workerId)
+                              }
+                              className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold disabled:opacity-50 ${
+                                u.status === 'active'
+                                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                                  : u.status === 'suspended'
+                                    ? 'bg-rose-950/60 border-rose-500/40 text-rose-300'
+                                    : 'bg-slate-950 border-white/15 text-slate-300'
+                              }`}
+                            >
+                              <option value="active">Actif</option>
+                              <option value="inactive">Inactif</option>
+                              <option value="suspended">Suspendu</option>
+                            </select>
+                          </td>
+                          <td className="p-3.5">
+                            <select
+                              disabled={isProtectedAdmin || savingUid === u.uid}
+                              value={u.workerId || ''}
+                              onChange={(e) =>
+                                handleUpdateUser(u, u.role, u.status, e.target.value || null)
+                              }
+                              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-950 border border-white/15 text-xs text-white disabled:opacity-50"
+                            >
+                              <option value="">— Aucune —</option>
+                              {workers.map((w) => (
+                                <option key={w.id} value={w.id}>
+                                  {w.professionalId || w.id} · {w.fullName}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="p-3.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedUserUid(u.uid);
+                                setTab('permissions');
+                              }}
+                              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#005EA6]/25 hover:bg-[#005EA6]/40 border border-[#00D7FF]/30 text-sky-200 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                            >
+                              Permissions
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </SectionCard>
       )}
 
       {/* GRANULAR PERMISSIONS MATRIX */}
       {tab === 'permissions' && (
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-black text-white">Matrice de permissions granulaires</h2>
-              <p className="text-xs text-slate-400">
-                Principe du moindre privilège — surcharges enregistrées dans <code className="text-sky-300">/musala_user_permissions/&#123;uid&#125;</code> et journalisées.
-              </p>
-            </div>
+        <SectionCard
+          kicker="Moindre privilège"
+          accent="violet"
+          title="Matrice de permissions granulaires"
+          subtitle="Surcharges enregistrées dans /musala_user_permissions/{uid} et journalisées"
+          action={
             <select
               value={selectedUserUid}
               onChange={(e) => setSelectedUserUid(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-white/20 text-xs text-white"
+              className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-slate-950 border border-white/15 text-xs text-white"
             >
               <option value="">-- Sélectionner un employé --</option>
               {users.map((u) => (
@@ -962,101 +881,112 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                 </option>
               ))}
             </select>
-          </div>
+          }
+        >
+          <div className="space-y-4">
+            {!isPrimaryOwner && (
+              <AlertBanner tone="warning">
+                Seul le Propriétaire principal (OWNER) peut modifier les surcharges de permissions dans{' '}
+                <code>/musala_user_permissions</code>. Les administrateurs techniques ne peuvent pas s’auto-attribuer de droits métier.
+              </AlertBanner>
+            )}
 
-          {!isPrimaryOwner && (
-            <AlertBanner tone="warning">
-              Seul le Propriétaire principal (OWNER) peut modifier les surcharges de permissions dans{' '}
-              <code>/musala_user_permissions</code>. Les administrateurs techniques ne peuvent pas s’auto-attribuer de droits métier.
-            </AlertBanner>
-          )}
-
-          {!selectedUser ? (
-            <div className="p-10 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-xs text-slate-400">
-              Sélectionnez un utilisateur ci-dessus pour ajuster précisément ses permissions.
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-slate-900/90 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div>
-                  <span className="font-black text-white">{selectedUser.displayName || selectedUser.email}</span>
-                  <span className="text-slate-400 ml-2">
-                    • Rôle : {selectedUser.uid === PRIMARY_OWNER_UID ? 'Propriétaire (OWNER)' : ROLE_LABELS[selectedUser.role]}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-400">
-                  Surcharges : <span className="text-emerald-300 font-bold">+{selectedPermDoc?.granted?.length || 0}</span> /{' '}
-                  <span className="text-rose-300 font-bold">-{selectedPermDoc?.revoked?.length || 0}</span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {permissionGroups.map(([group, perms]) => (
-                  <div key={group} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-2.5">
-                    <h3 className="text-xs font-black uppercase tracking-wider text-sky-300">{group}</h3>
-                    {perms.map((p) => {
-                      const enabled = isEffectivePermission(selectedUser, p.key);
-                      const isDefault =
-                        selectedUser.uid === PRIMARY_OWNER_UID ||
-                        (DEFAULT_ROLE_PERMISSIONS[selectedUser.role] || []).includes(p.key);
-                      const disabled =
-                        !isPrimaryOwner ||
-                        selectedUser.uid === PRIMARY_OWNER_UID ||
-                        selectedUser.role === 'dg' ||
-                        savingUid === selectedUser.uid;
-                      return (
-                        <label
-                          key={p.key}
-                          className="flex items-start justify-between gap-2 text-xs p-2 rounded-xl bg-slate-900/60 hover:bg-slate-900 cursor-pointer"
-                        >
-                          <div>
-                            <div className="font-semibold text-white">{p.label}</div>
-                            <div className="text-[10px] font-mono text-slate-400">
-                              {p.key} {isDefault && <span className="text-sky-400">(défaut rôle)</span>}
-                            </div>
-                          </div>
-                          <input
-                            type="checkbox"
-                            disabled={disabled}
-                            checked={enabled}
-                            onChange={() => handleTogglePermission(selectedUser, p.key)}
-                            className="mt-1 accent-[#00D7FF] w-4 h-4 cursor-pointer disabled:opacity-40"
-                          />
-                        </label>
-                      );
-                    })}
+            {!selectedUser ? (
+              <EmptyState
+                icon={<KeyRound className="w-5 h-5" />}
+                title="Sélectionnez un utilisateur"
+                description="Choisissez un collaborateur ci-dessus pour ajuster précisément ses permissions."
+              />
+            ) : (
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/12 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-bold text-white">{selectedUser.displayName || selectedUser.email}</span>
+                    <span className="text-slate-400 ml-2">
+                      · Rôle : {selectedUser.uid === PRIMARY_OWNER_UID ? 'Propriétaire (OWNER)' : ROLE_LABELS[selectedUser.role]}
+                    </span>
                   </div>
-                ))}
+                  <div className="text-[11px] text-slate-400 tabular-nums">
+                    Surcharges : <span className="text-emerald-300 font-bold">+{selectedPermDoc?.granted?.length || 0}</span> /{' '}
+                    <span className="text-rose-300 font-bold">-{selectedPermDoc?.revoked?.length || 0}</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {permissionGroups.map(([group, perms]) => (
+                    <div key={group} className="p-4 rounded-[22px] bg-white/[0.03] border border-white/12 space-y-2.5">
+                      <h3 className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-[#00D7FF]">{group}</h3>
+                      <div className="divide-y divide-white/[0.06]">
+                        {perms.map((p) => {
+                          const enabled = isEffectivePermission(selectedUser, p.key);
+                          const isDefault =
+                            selectedUser.uid === PRIMARY_OWNER_UID ||
+                            (DEFAULT_ROLE_PERMISSIONS[selectedUser.role] || []).includes(p.key);
+                          const disabled =
+                            !isPrimaryOwner ||
+                            selectedUser.uid === PRIMARY_OWNER_UID ||
+                            selectedUser.role === 'dg' ||
+                            savingUid === selectedUser.uid;
+                          return (
+                            <label
+                              key={p.key}
+                              className="flex items-start justify-between gap-2 text-xs py-2.5 first:pt-0 last:pb-0 cursor-pointer"
+                            >
+                              <div>
+                                <div className="font-semibold text-white">{p.label}</div>
+                                <div className="text-[10px] font-mono text-slate-400">
+                                  {p.key} {isDefault && <span className="text-[#00D7FF]">(défaut rôle)</span>}
+                                </div>
+                              </div>
+                              <input
+                                type="checkbox"
+                                disabled={disabled}
+                                checked={enabled}
+                                onChange={() => handleTogglePermission(selectedUser, p.key)}
+                                className="mt-1 accent-[#00D7FF] w-4 h-4 cursor-pointer disabled:opacity-40"
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        </SectionCard>
       )}
 
       {/* REVIEWS MODERATION */}
       {tab === 'reviews' && (
-        <div className="space-y-4">
-          <h2 className="text-base font-black text-white">Supervision & modération des évaluations (AFTER_MISSION)</h2>
+        <SectionCard
+          kicker="Qualité & Modération"
+          accent="violet"
+          title="Supervision & modération des évaluations"
+          subtitle="Avis clients AFTER_MISSION et retours internes"
+        >
           {reviews.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-xs text-slate-400">
-              Aucune évaluation enregistrée pour le moment.
-            </div>
+            <EmptyState
+              icon={<Star className="w-5 h-5" />}
+              title="Aucune évaluation enregistrée pour le moment"
+            />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {reviews.map((rev) => (
-                <div key={rev.id} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-3 text-xs">
+                <div key={rev.id} className="p-4 sm:p-5 rounded-[22px] bg-white/[0.03] border border-white/12 space-y-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <span className="font-mono text-[11px] text-sky-300 mr-2">{rev.missionCode}</span>
+                      <span className="font-mono text-[11px] text-[#00D7FF] mr-2">{rev.missionCode}</span>
                       <span className="font-bold text-white">{rev.workerName}</span>
                       <span className="text-slate-400 ml-1">({rev.workerProfessionalId})</span>
                     </div>
-                    <span className="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-200 font-black">
+                    <span className="px-2.5 py-1 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-200 font-bold tabular-nums">
                       {rev.ratings?.overall}/5 ★
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    Type : <strong>{rev.reviewType === 'client' ? 'Avis client' : 'Interne'}</strong> • Statut :{' '}
+                    Type : <strong>{rev.reviewType === 'client' ? 'Avis client' : 'Interne'}</strong> · Statut :{' '}
                     <strong className={rev.moderationStatus === 'hidden' ? 'text-rose-300' : 'text-emerald-300'}>
                       {rev.moderationStatus || 'visible'}
                     </strong>
@@ -1065,24 +995,27 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
                   <div className="flex items-center gap-2 pt-2 border-t border-white/10">
                     {rev.moderationStatus !== 'visible' && (
                       <button
+                        type="button"
                         onClick={() => moderateReview(rev.id, 'visible').then(() => onNotify('Avis rendu visible.'))}
-                        className="px-3 py-1 rounded-lg bg-emerald-600/80 hover:bg-emerald-600 text-white font-bold flex items-center gap-1 cursor-pointer"
+                        className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-emerald-600/85 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" /> Afficher
                       </button>
                     )}
                     {rev.moderationStatus !== 'hidden' && (
                       <button
+                        type="button"
                         onClick={() => moderateReview(rev.id, 'hidden', 'Modéré par administrateur').then(() => onNotify('Avis masqué.'))}
-                        className="px-3 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-600 text-white font-bold flex items-center gap-1 cursor-pointer"
+                        className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-rose-600/85 hover:bg-rose-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <EyeOff className="w-3.5 h-3.5" /> Masquer
                       </button>
                     )}
                     {rev.moderationStatus !== 'flagged' && (
                       <button
+                        type="button"
                         onClick={() => moderateReview(rev.id, 'flagged', 'À vérifier').then(() => onNotify('Avis signalé.'))}
-                        className="px-3 py-1 rounded-lg bg-amber-600/70 hover:bg-amber-600 text-white font-bold flex items-center gap-1 cursor-pointer"
+                        className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-amber-600/80 hover:bg-amber-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Ban className="w-3.5 h-3.5" /> Signaler
                       </button>
@@ -1092,68 +1025,70 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
               ))}
             </div>
           )}
-        </div>
+        </SectionCard>
       )}
 
       {/* IMMUTABLE ACTIVITY LOGS (SEARCHABLE & PAGINATED) */}
       {tab === 'logs' && (
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <h2 className="text-base font-black text-white">
-              Journal d’activité immuable ({filteredLogs.length} / {logs.length} dernières actions)
-            </h2>
-            <StatusBadge tone="info" mono>limit(100) · lecture seule</StatusBadge>
-          </div>
-          <SearchFilterBar
-            value={logSearch}
-            onChange={(v) => {
-              setLogSearch(v);
-              setLogPage(1);
-            }}
-            placeholder="Filtrer par action, acteur, collection, détail..."
-            ariaLabel="Filtrer les journaux d’audit"
-          />
-          {logsLoading ? (
-            <div className="py-10 text-center text-xs text-slate-400">Chargement des journaux...</div>
-          ) : filteredLogs.length === 0 ? (
-            <EmptyState title="Aucune entrée correspondante dans le journal d’audit" />
-          ) : (
-            <div className="space-y-2">
-              {pagedLogs.map((log) => (
-                <div
-                  key={log.id}
-                  className="p-3 rounded-xl bg-slate-950/80 border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                >
-                  <div className="space-y-0.5 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <StatusBadge tone={log.result === 'error' ? 'danger' : 'info'} mono>
-                        {log.action}
-                      </StatusBadge>
-                      <span className="font-bold text-white">{log.actorName}</span>
-                      {log.actorRole && (
-                        <StatusBadge tone="neutral" mono>{log.actorRole}</StatusBadge>
-                      )}
-                      <span className="text-slate-400 truncate">
-                        → {log.resourceType}/{log.resourceId}
-                      </span>
+        <SectionCard
+          kicker="Traçabilité"
+          accent="violet"
+          title={`Journal d’activité immuable (${filteredLogs.length} / ${logs.length})`}
+          subtitle="Dernières actions tracées sur la plateforme (lecture seule)"
+          action={<StatusBadge tone="info" mono>limit(100) · lecture seule</StatusBadge>}
+        >
+          <div className="space-y-4">
+            <SearchFilterBar
+              value={logSearch}
+              onChange={(v) => {
+                setLogSearch(v);
+                setLogPage(1);
+              }}
+              placeholder="Filtrer par action, acteur, collection, détail..."
+              ariaLabel="Filtrer les journaux d’audit"
+            />
+            {logsLoading ? (
+              <div className="py-10 text-center text-xs text-slate-400">Chargement des journaux...</div>
+            ) : filteredLogs.length === 0 ? (
+              <EmptyState title="Aucune entrée correspondante dans le journal d’audit" />
+            ) : (
+              <div className="divide-y divide-white/[0.08]">
+                {pagedLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <StatusBadge tone={log.result === 'error' ? 'danger' : 'info'} mono>
+                          {log.action}
+                        </StatusBadge>
+                        <span className="font-bold text-white">{log.actorName}</span>
+                        {log.actorRole && (
+                          <StatusBadge tone="neutral" mono>{log.actorRole}</StatusBadge>
+                        )}
+                        <span className="text-slate-400 truncate">
+                          → {log.resourceType}/{log.resourceId}
+                        </span>
+                      </div>
+                      <p className="text-slate-300 text-[11px] leading-relaxed">{log.details}</p>
                     </div>
-                    <p className="text-slate-300 text-[11px] leading-relaxed">{log.details}</p>
+                    <span className="text-[10px] font-mono text-slate-400 shrink-0 tabular-nums">
+                      {formatFirestoreDate(log.createdAt)}
+                    </span>
                   </div>
-                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                    {formatFirestoreDate(log.createdAt)}
-                  </span>
-                </div>
-              ))}
-              <PaginationBar
-                page={safeLogPage}
-                pageSize={LOG_PAGE_SIZE}
-                totalItems={filteredLogs.length}
-                onPageChange={setLogPage}
-                label="entrées d’audit"
-              />
-            </div>
-          )}
-        </div>
+                ))}
+                <PaginationBar
+                  page={safeLogPage}
+                  pageSize={LOG_PAGE_SIZE}
+                  totalItems={filteredLogs.length}
+                  onPageChange={setLogPage}
+                  label="entrées d’audit"
+                />
+              </div>
+            )}
+          </div>
+        </SectionCard>
       )}
 
       {/* PROFILS TRAVAILLEURS, COMPÉTENCES & DEMANDES DE POSTE */}
@@ -1173,6 +1108,145 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ onNotify }) => {
           onDeleteWorker={deleteWorker}
           onNotify={onNotify}
         />
+      )}
+
+      {/* MODAL 3 ÉTAPES : CRÉATION / ÉDITION MÉTIER OFFICIEL */}
+      {showTradeForm && isPrimaryOwner && (
+        <ModalShell
+          kicker="Référentiel Métiers"
+          title={editingTrade ? `Modifier le métier ${editingTrade.code}` : 'Créer un métier officiel'}
+          subtitle="Configuration structurée en 3 étapes"
+          onClose={() => !tradeSaving && setShowTradeForm(false)}
+          maxWidth="xl"
+        >
+          <div className="space-y-4">
+            {tradeError && <AlertBanner tone="danger">{tradeError}</AlertBanner>}
+
+            <StepFormWizard
+              steps={[
+                { id: 'identity', label: 'Identité' },
+                { id: 'skills', label: 'Compétences' },
+                { id: 'criteria', label: 'Critères' },
+              ]}
+              currentStep={tradeStep}
+              onStepChange={setTradeStep}
+              canProceed={canProceedTradeStep}
+              submitting={tradeSaving}
+              submitLabel={editingTrade ? 'Mettre à jour' : 'Créer le métier'}
+              onSubmit={handleSaveTrade}
+              onCancel={() => !tradeSaving && setShowTradeForm(false)}
+              validationMessage={
+                tradeStep === 0 && (!tradeCode.trim() || !tradeName.trim())
+                  ? 'Le code unique et le nom officiel du métier sont obligatoires.'
+                  : null
+              }
+            >
+              {tradeStep === 0 && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Code unique *</label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={24}
+                        disabled={Boolean(editingTrade)}
+                        value={tradeCode}
+                        onChange={(e) => setTradeCode(e.target.value.toUpperCase())}
+                        placeholder="EX: PEINTRE_DECO"
+                        className={`${ICDD_INPUT_CLASS} font-mono`}
+                      />
+                    </div>
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Catégorie</label>
+                      <input
+                        type="text"
+                        value={tradeCategory}
+                        onChange={(e) => setTradeCategory(e.target.value)}
+                        placeholder="Décoration / Technique..."
+                        className={ICDD_INPUT_CLASS}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Nom officiel *</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={100}
+                      value={tradeName}
+                      onChange={(e) => setTradeName(e.target.value)}
+                      placeholder="Ex. Peintre décorateur"
+                      className={ICDD_INPUT_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Description opérationnelle</label>
+                    <textarea
+                      rows={2}
+                      value={tradeDescription}
+                      onChange={(e) => setTradeDescription(e.target.value)}
+                      className={ICDD_TEXTAREA_CLASS}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {tradeStep === 1 && (
+                <div className="space-y-3">
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Compétences associées (séparées par virgule)</label>
+                    <input
+                      type="text"
+                      value={tradeSkillsText}
+                      onChange={(e) => setTradeSkillsText(e.target.value)}
+                      placeholder="Enduit décoratif, Peinture acrylique, Stucco"
+                      className={ICDD_INPUT_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Qualifications requises (séparées par virgule)</label>
+                    <input
+                      type="text"
+                      value={tradeQualsText}
+                      onChange={(e) => setTradeQualsText(e.target.value)}
+                      placeholder="Lecture plan, Travail en hauteur"
+                      className={ICDD_INPUT_CLASS}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {tradeStep === 2 && (
+                <div className="space-y-3">
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Critères de validation</label>
+                    <input
+                      type="text"
+                      value={tradeCriteria}
+                      onChange={(e) => setTradeCriteria(e.target.value)}
+                      placeholder="Ex. Essai chantier supervisé + respect sécurité"
+                      className={ICDD_INPUT_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Niveau par défaut</label>
+                    <select
+                      value={tradeDefaultLevel}
+                      onChange={(e) => setTradeDefaultLevel(e.target.value as SkillLevel)}
+                      className={ICDD_SELECT_CLASS}
+                    >
+                      <option value="debutant">Débutant</option>
+                      <option value="intermediaire">Intermédiaire</option>
+                      <option value="confirme">Confirmé</option>
+                      <option value="expert">Expert</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+            </StepFormWizard>
+          </div>
+        </ModalShell>
       )}
     </div>
   );

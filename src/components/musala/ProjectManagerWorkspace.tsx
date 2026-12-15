@@ -75,7 +75,20 @@ import {
   WORKER_AVAILABILITY_LABELS,
 } from '../../utils/musalaHelpers';
 import { ConfirmModal } from '../shared/ConfirmModal';
-import { ModalShell, StatusBadge, TabStrip } from '../shared/ui';
+import {
+  AlertBanner,
+  EmptyState,
+  ICDD_INPUT_CLASS,
+  ICDD_LABEL_CLASS,
+  ICDD_SELECT_CLASS,
+  ICDD_TEXTAREA_CLASS,
+  ModalShell,
+  SectionCard,
+  StatCard,
+  StatusBadge,
+  StepFormWizard,
+  TabStrip,
+} from '../shared/ui';
 import {
   EditMissionModal,
   EditProjectModal,
@@ -91,8 +104,14 @@ interface ProjectManagerWorkspaceProps {
 }
 
 export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = ({ onNotify }) => {
-  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, canDerogateD2 } = useAuth();
-  const { orders, convertOrderToProjectAtomic, updateOrderTermsAsPm } = useMusalaOrders(true);
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, canDerogateD2, hasPermission } = useAuth();
+  const {
+    orders,
+    convertOrderToProjectAtomic,
+    updateOrderTermsAsPm,
+    issueClientAccessToken,
+    revokeClientAccessToken,
+  } = useMusalaOrders(true);
   const { projects, saveProject, deleteProject, publishProjectToClientPortal } = useMusalaProjects(true);
   const { workers, saveWorkerWithTeamSync, provisionWorkerFromUser, deleteWorker } = useMusalaWorkers(true);
   const { teams, saveTeamWithMemberSync, deleteTeam } = useMusalaTeams(true);
@@ -146,6 +165,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
     isDG ||
     userProfile?.role === 'dg' ||
     userProfile?.role === 'project_manager';
+  const canManageClientAccess = hasPermission('client_portal.manage');
 
   const activeTrades = useMemo(() => {
     const src = trades.length > 0 ? trades : (DEFAULT_SEED_TRADES as unknown as MusalaTrade[]);
@@ -188,13 +208,18 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
     action: () => Promise<void>;
   } | null>(null);
 
-  // New project form
+  // Modal Creation Wizards state (3 steps each)
+  const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false);
+  const [projectStep, setProjectStep] = useState(0);
+  const [creatingProject, setCreatingProject] = useState(false);
   const [newProjName, setNewProjName] = useState('');
   const [newProjClient, setNewProjClient] = useState('');
   const [newProjLoc, setNewProjLoc] = useState('Kinshasa');
   const [newProjDue, setNewProjDue] = useState(new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0]);
 
-  // New worker form (Trade + Availability + Secondary specialties + optional linked worker-role user)
+  const [isCreateWorkerOpen, setIsCreateWorkerOpen] = useState(false);
+  const [workerStep, setWorkerStep] = useState(0);
+  const [creatingWorker, setCreatingWorker] = useState(false);
   const [wLinkedUid, setWLinkedUid] = useState('');
   const [wName, setWName] = useState('');
   const [wTradeId, setWTradeId] = useState('');
@@ -207,14 +232,18 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const [wSkills, setWSkills] = useState('Peinture, Staff');
   const [wTeamId, setWTeamId] = useState('');
 
-  // New team form (Model BOTH — real Team Lead UID selector)
+  const [isCreateTeamOpen, setIsCreateTeamOpen] = useState(false);
+  const [teamStep, setTeamStep] = useState(0);
+  const [creatingTeam, setCreatingTeam] = useState(false);
   const [tName, setTName] = useState('');
   const [tType, setTType] = useState<TeamType>('permanent');
   const [tDept, setTDept] = useState('Décoration');
   const [tLeadUid, setTLeadUid] = useState('');
   const [tProjectId, setTProjectId] = useState('');
 
-  // New mission assignment form (by professional ID + ranked matching + optional project stage)
+  const [isCreateMissionOpen, setIsCreateMissionOpen] = useState(false);
+  const [missionStep, setMissionStep] = useState(0);
+  const [creatingMission, setCreatingMission] = useState(false);
   const [mTitle, setMTitle] = useState('');
   const [mProjectId, setMProjectId] = useState('');
   const [mStageId, setMStageId] = useState('');
@@ -224,7 +253,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const [mInstructions, setMInstructions] = useState('');
   const [mOverrideReason, setMOverrideReason] = useState('');
 
-  // Authenticated Team Lead candidates (Business/Op roles ONLY — excludes technical secondary admin)
+  // Authenticated Team Lead candidates
   const leadCandidates = useMemo<TeamLeadCandidate[]>(() => {
     const map = new Map<string, TeamLeadCandidate>();
     for (const s of staffDirectory) {
@@ -268,7 +297,6 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
     return Array.from(map.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
   }, [staffDirectory, canReadFullUsers, privilegedUsers, user, userProfile, isBusinessOperator, isPrimaryOwner, isDG]);
 
-  // Active users with role 'worker' who do not yet have a musala_workers card
   const unlinkedWorkerUsers = useMemo(
     () =>
       resolveTeamWorkerCandidates({
@@ -382,9 +410,9 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
     }
   };
 
-  const handleCreateProject = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateProject = async () => {
     if (!user || !newProjName.trim()) return;
+    setCreatingProject(true);
     try {
       const pCode = generateProjectCode(projects.length);
       await saveProject({
@@ -414,10 +442,14 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       });
       setNewProjName('');
       setNewProjClient('');
+      setIsCreateProjectOpen(false);
+      setProjectStep(0);
       onNotify(`Projet ${pCode} créé.`);
     } catch (err) {
       console.error(err);
       onNotify('Erreur lors de la création du projet.');
+    } finally {
+      setCreatingProject(false);
     }
   };
 
@@ -433,9 +465,9 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
     onNotify('Étape mise à jour en interne (non publiée automatiquement au client).');
   };
 
-  const handleCreateWorker = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateWorker = async () => {
     if (!wName.trim() && !wLinkedUid) return;
+    setCreatingWorker(true);
     try {
       const team = teams.find((t) => t.id === wTeamId);
       const resolvedTrade = resolveWorkerTradeSelection({
@@ -480,6 +512,8 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         setWPhone('');
         setWEmail('');
         setWTeamId('');
+        setIsCreateWorkerOpen(false);
+        setWorkerStep(0);
         onNotify(`Travailleur ${provisioned.professionalId} (${provisioned.fullName}) activé et lié.`);
         return;
       }
@@ -514,14 +548,17 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       setWPhone('');
       setWEmail('');
       setWTeamId('');
+      setIsCreateWorkerOpen(false);
+      setWorkerStep(0);
       onNotify(`Travailleur ${proId} enregistré et synchronisé.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de la création du travailleur.');
+    } finally {
+      setCreatingWorker(false);
     }
   };
 
-  const handleCreateTeam = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateTeam = async () => {
     if (!tName.trim()) return;
     const candidate = leadCandidates.find((c) => c.uid === (tLeadUid || user?.uid || ''));
     const check = validateTeamLeadCandidate(candidate);
@@ -529,6 +566,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       onNotify('error' in check ? check.error : 'Sélectionnez un chef d’équipe authentifié valide.');
       return;
     }
+    setCreatingTeam(true);
     try {
       const code = generateTeamCode(teams.length);
       const team: MusalaTeam = {
@@ -548,15 +586,19 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       const createdId = await saveTeamWithMemberSync(team, [], workers, teams);
       setTName('');
       setTLeadUid('');
+      setTProjectId('');
+      setIsCreateTeamOpen(false);
+      setTeamStep(0);
       setEditingTeam({ ...team, id: createdId });
       onNotify(`Équipe ${code} créée — ajoutez maintenant les travailleurs membres.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de la création de l’équipe.');
+    } finally {
+      setCreatingTeam(false);
     }
   };
 
-  const handleAssignMission = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAssignMission = async () => {
     if (!user || !mTitle.trim() || !mProjectId || !mWorkerRef.trim()) return;
     const worker = matchedMissionWorker;
     if (!worker) {
@@ -606,6 +648,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         : {}),
     };
 
+    setCreatingMission(true);
     try {
       await saveAssignmentWithSync({
         assignment,
@@ -622,9 +665,13 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       setMInstructions('');
       setMStageId('');
       setMOverrideReason('');
+      setIsCreateMissionOpen(false);
+      setMissionStep(0);
       onNotify(`Mission ${missionCode} affectée à ${worker.professionalId} (${worker.fullName}).`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de l’affectation de la mission.');
+    } finally {
+      setCreatingMission(false);
     }
   };
 
@@ -636,42 +683,46 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   return (
     <div className="space-y-6">
       {/* Quick PM Priority Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-indigo-950/25 border border-indigo-400/25 text-xs">
-        <div className="flex flex-wrap items-center gap-2 text-slate-200">
-          <span className="font-bold text-indigo-300">Priorités d’exécution</span>
-          <span className="text-slate-600" aria-hidden="true">·</span>
+      <SectionCard accent="indigo">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-slate-200">
+            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-indigo-300">
+              Priorités d’exécution
+            </span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => setTab('constats')}
+              className="min-h-[36px] text-slate-200 hover:text-indigo-200 cursor-pointer tabular-nums"
+            >
+              <strong className="font-mono text-white">{pendingConstatsCount}</strong> constat(s) D1 à traiter
+            </button>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => setTab('teams')}
+              className="min-h-[36px] text-slate-200 hover:text-indigo-200 cursor-pointer tabular-nums"
+            >
+              <strong className="font-mono text-white">{pendingTeamRequestsCount}</strong> demande(s) chef d’équipe
+            </button>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => setTab('reports')}
+              className="min-h-[36px] text-slate-200 hover:text-indigo-200 cursor-pointer tabular-nums"
+            >
+              <strong className="font-mono text-white">{kpis.reportsPending}</strong> rapport(s) à valider
+            </button>
+          </div>
           <button
             type="button"
-            onClick={() => setTab('constats')}
-            className="text-slate-200 hover:text-indigo-200 cursor-pointer tabular-nums"
+            onClick={() => setTab('projects')}
+            className="min-h-[44px] px-4 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
-            <strong className="text-white">{pendingConstatsCount}</strong> constat(s) D1 à traiter
-          </button>
-          <span className="text-slate-600" aria-hidden="true">·</span>
-          <button
-            type="button"
-            onClick={() => setTab('teams')}
-            className="text-slate-200 hover:text-indigo-200 cursor-pointer tabular-nums"
-          >
-            <strong className="text-white">{pendingTeamRequestsCount}</strong> demande(s) chef d’équipe
-          </button>
-          <span className="text-slate-600" aria-hidden="true">·</span>
-          <button
-            type="button"
-            onClick={() => setTab('reports')}
-            className="text-slate-200 hover:text-indigo-200 cursor-pointer tabular-nums"
-          >
-            <strong className="text-white">{kpis.reportsPending}</strong> rapport(s) à valider
+            Gérer les projets
           </button>
         </div>
-        <button
-          type="button"
-          onClick={() => setTab('projects')}
-          className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-        >
-          Gérer les projets
-        </button>
-      </div>
+      </SectionCard>
 
       {/* Sub-navigation */}
       <TabStrip
@@ -699,97 +750,84 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       {tab === 'dashboard' && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            {[
-              { label: 'Projets actifs', value: kpis.activeProjects },
-              { label: 'Projets terminés', value: kpis.completedProjects },
-              { label: 'Projets en attente', value: kpis.pendingProjects },
-              { label: 'Projets en retard', value: kpis.delayedProjects, warn: kpis.delayedProjects > 0 },
-              { label: 'Missions en cours', value: kpis.missionsInProgress },
-              { label: 'Missions à valider', value: kpis.missionsToValidate },
-              { label: 'Travailleurs dispo.', value: kpis.workersAvailable },
-              { label: 'Travailleurs affectés', value: kpis.workersAssigned },
-              { label: 'Rapports en attente', value: kpis.reportsPending },
-              { label: 'Problèmes signalés', value: kpis.issuesReported, warn: kpis.issuesReported > 0 },
-            ].map((k) => (
-              <div
-                key={k.label}
-                className={`p-4 rounded-2xl border ${
-                  k.warn
-                    ? 'bg-rose-950/50 border-rose-500/40'
-                    : 'bg-slate-950/80 border-white/15'
-                }`}
-              >
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{k.label}</div>
-                <div className="text-2xl font-black text-white mt-1 flex items-center gap-1.5">
-                  {k.value}
-                  {k.warn && <AlertTriangle className="w-4 h-4 text-rose-400" />}
-                </div>
-              </div>
-            ))}
+            <StatCard accent="indigo" label="Projets actifs" value={kpis.activeProjects} onClick={() => setTab('projects')} />
+            <StatCard accent="indigo" label="Projets terminés" value={kpis.completedProjects} tone="success" />
+            <StatCard accent="indigo" label="En attente" value={kpis.pendingProjects} />
+            <StatCard
+              accent="indigo"
+              label="Projets en retard"
+              value={kpis.delayedProjects}
+              tone={kpis.delayedProjects > 0 ? 'danger' : 'default'}
+              icon={kpis.delayedProjects > 0 ? <AlertTriangle className="w-4 h-4 text-rose-400" /> : undefined}
+            />
+            <StatCard accent="indigo" label="Missions en cours" value={kpis.missionsInProgress} onClick={() => setTab('missions')} />
+            <StatCard accent="indigo" label="Missions à valider" value={kpis.missionsToValidate} tone={kpis.missionsToValidate > 0 ? 'accent' : 'default'} onClick={() => setTab('missions')} />
+            <StatCard accent="indigo" label="Travailleurs dispo." value={kpis.workersAvailable} onClick={() => setTab('workers')} />
+            <StatCard accent="indigo" label="Travailleurs affectés" value={kpis.workersAssigned} />
+            <StatCard accent="indigo" label="Rapports à valider" value={kpis.reportsPending} onClick={() => setTab('reports')} />
+            <StatCard
+              accent="indigo"
+              label="Points signalés"
+              value={kpis.issuesReported}
+              tone={kpis.issuesReported > 0 ? 'danger' : 'default'}
+              icon={kpis.issuesReported > 0 ? <AlertTriangle className="w-4 h-4 text-rose-400" /> : undefined}
+            />
           </div>
 
           {pendingTeamRequestsCount > 0 && (
-            <div className="p-4 rounded-2xl bg-amber-950/35 border border-amber-500/35 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2 text-amber-100">
-                <UserPlus className="w-4 h-4 text-amber-300 shrink-0" />
-                <span>
-                  <strong>{pendingTeamRequestsCount} demande(s) de chef d’équipe</strong> en attente (renfort, ressources, ajout ou remplacement de travailleur).
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTab('teams')}
-                className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer"
-              >
-                Traiter dans Équipes
-              </button>
-            </div>
+            <AlertBanner
+              tone="warning"
+              action={
+                <button
+                  type="button"
+                  onClick={() => setTab('teams')}
+                  className="min-h-[40px] px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer whitespace-nowrap"
+                >
+                  Traiter dans Équipes
+                </button>
+              }
+            >
+              <strong>{pendingTeamRequestsCount} demande(s) de chef d’équipe</strong> en attente (renfort, ressources, ajout ou remplacement de travailleur).
+            </AlertBanner>
           )}
 
-          {/* Manual Order -> Project Conversion (Atomic & Rule-Enforced) */}
-          <div className="p-5 rounded-2xl bg-slate-950/80 border border-white/15 space-y-3 text-xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h3 className="font-black text-white flex items-center gap-2">
-                  <ArrowRightLeft className="w-4 h-4 text-sky-300" />
-                  <span>Conversion manuelle Commande → Projet ({convertibleOrders.length})</span>
-                </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Règle active :{' '}
-                  <strong className="text-sky-300">
-                    {settings.orderToProjectRule === 'deposit_required_manual'
-                      ? 'Acompte requis + validation PM (ou dérogation motivée)'
-                      : 'Décision manuelle PM'}
-                  </strong>
-                </p>
-              </div>
+          {/* Manual Order -> Project Conversion */}
+          <SectionCard
+            kicker="Décision D2 · Conversion atomique"
+            title={`Conversion Commande → Projet (${convertibleOrders.length})`}
+            subtitle={`Règle active : ${
+              settings.orderToProjectRule === 'deposit_required_manual'
+                ? 'Acompte requis + validation PM (ou dérogation motivée)'
+                : 'Décision manuelle PM'
+            }`}
+            accent="indigo"
+            action={
               <input
                 type="text"
+                aria-label="Motif de la décision de conversion"
                 value={conversionReason}
                 onChange={(e) => setConversionReason(e.target.value)}
                 placeholder="Motif de la décision de conversion *"
-                className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white text-[11px] sm:w-80"
+                className={`${ICDD_INPUT_CLASS} sm:w-80`}
               />
-            </div>
+            }
+          >
             {convertibleOrders.length === 0 ? (
-              <p className="text-slate-400">Aucune commande en attente de conversion.</p>
+              <p className="text-xs text-slate-400">Aucune commande en attente de conversion.</p>
             ) : (
-              <div className="space-y-2.5">
+              <div className="divide-y divide-white/10 rounded-2xl bg-white/[0.02] border border-white/10 text-xs">
                 {convertibleOrders.map((ord) => {
                   const readiness = evaluateOrderConversionReadiness(ord, settings, constats);
                   const needsDerogation = !readiness.eligibleWithoutDerogation;
                   const allowDerog = Boolean(derogationOrders[ord.id]);
                   return (
-                    <div
-                      key={ord.id}
-                      className="p-3.5 rounded-xl bg-slate-900/70 border border-white/10 space-y-2"
-                    >
+                    <div key={ord.id} className="p-4 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <span className="font-mono text-sky-300 font-bold mr-2">{ord.orderCode}</span>
+                          <span className="font-mono text-[#00D7FF] font-bold mr-2">{ord.orderCode}</span>
                           <span className="font-bold text-white">{ord.clientName}</span>
                           <span className="text-slate-400 ml-2">
-                            • {ord.serviceType} • {ord.siteLocation} • {ORDER_STATUS_LABELS[ord.status]}
+                            · {ord.serviceType} · {ord.siteLocation} · {ORDER_STATUS_LABELS[ord.status]}
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -810,7 +848,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                           <button
                             type="button"
                             onClick={() => setPreviewOrder(ord)}
-                            className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-200 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             <Eye className="w-3.5 h-3.5" /> Détails
                           </button>
@@ -820,7 +858,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                               convertingOrderId === ord.id || (needsDerogation && !allowDerog)
                             }
                             onClick={() => handleConvertOrder(ord)}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-bold cursor-pointer"
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-bold cursor-pointer"
                           >
                             {convertingOrderId === ord.id ? 'Conversion...' : 'Convertir en projet'}
                           </button>
@@ -859,538 +897,501 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                 })}
               </div>
             )}
-          </div>
+          </SectionCard>
         </div>
       )}
 
-      {/* DECISION D1: CONSTATS TERRAIN (Ranked Matching & Conflict Guard) */}
+      {/* DECISION D1: CONSTATS TERRAIN */}
       {tab === 'constats' && (
         <div className="space-y-4 text-xs">
-          <div className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-1">
-            <h3 className="font-black text-white flex items-center gap-2">
-              <CalendarCheck2 className="w-4 h-4 text-sky-300" />
-              <span>Visites de constat (Décision D1 — Matching & Affectation PM)</span>
-            </h3>
-            <p className="text-slate-400">
-              Classement automatique par métier, compétences validées, disponibilité, charge active et détection des conflits horaires.
-            </p>
-          </div>
+          <SectionCard
+            kicker="Décision D1 · Matching & Affectation"
+            title="Visites de constat terrain"
+            subtitle="Classement automatique par métier, compétences validées, disponibilité, charge active et détection des conflits horaires."
+            accent="indigo"
+          >
+            {constats.length === 0 ? (
+              <EmptyState
+                icon={<CalendarCheck2 className="w-5 h-5" />}
+                title="Aucun constat proposé"
+                description="Les propositions de constat créées par le Responsable Clientèle apparaîtront ici."
+              />
+            ) : (
+              <div className="space-y-4">
+                {constats.map((cst) => {
+                  const selectedWid = constatWorkerPick[cst.id] ?? cst.assignedWorkerId ?? '';
+                  const ranked = rankWorkersForOperation({
+                    workers,
+                    criteria: {
+                      operationType: 'constat',
+                      targetDate: cst.proposedDate,
+                      timeSlot: cst.timeSlot,
+                      serviceType: cst.serviceType,
+                      requiredTradeId: cst.requiredTradeId,
+                      requiredTradeName: cst.requiredTradeName,
+                      requiredSkills: cst.requiredSkills,
+                      requireLinkedUid: true,
+                      ignoreConstatId: cst.id,
+                    },
+                    allAssignments: assignments,
+                    allConstats: constats,
+                    allTeams: teams,
+                  });
+                  const selectedEval = ranked.find((r) => r.workerId === selectedWid);
 
-          {constats.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-slate-400">
-              Aucun constat proposé pour le moment.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {constats.map((cst) => {
-                const selectedWid = constatWorkerPick[cst.id] ?? cst.assignedWorkerId ?? '';
-                const ranked = rankWorkersForOperation({
-                  workers,
-                  criteria: {
-                    operationType: 'constat',
-                    targetDate: cst.proposedDate,
-                    timeSlot: cst.timeSlot,
-                    serviceType: cst.serviceType,
-                    requiredTradeId: cst.requiredTradeId,
-                    requiredTradeName: cst.requiredTradeName,
-                    requiredSkills: cst.requiredSkills,
-                    requireLinkedUid: true,
-                    ignoreConstatId: cst.id,
-                  },
-                  allAssignments: assignments,
-                  allConstats: constats,
-                  allTeams: teams,
-                });
-                const selectedEval = ranked.find((r) => r.workerId === selectedWid);
-
-                return (
-                  <div
-                    key={cst.id}
-                    className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono text-sky-300 font-black">{cst.constatCode}</span>
-                          <span className="font-mono text-[11px] text-slate-400">Cmd {cst.orderCode}</span>
-                          <StatusBadge
-                            tone={
-                              cst.status === 'validated'
-                                ? 'success'
-                                : cst.status === 'completed'
-                                ? 'accent'
-                                : cst.status === 'proposed'
-                                ? 'warning'
-                                : 'info'
-                            }
-                          >
-                            {cst.status}
+                  return (
+                    <div
+                      key={cst.id}
+                      className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono text-[#00D7FF] font-bold">{cst.constatCode}</span>
+                            <span className="font-mono text-[11px] text-slate-400">Cmd {cst.orderCode}</span>
+                            <StatusBadge
+                              tone={
+                                cst.status === 'validated'
+                                  ? 'success'
+                                  : cst.status === 'completed'
+                                    ? 'accent'
+                                    : cst.status === 'proposed'
+                                      ? 'warning'
+                                      : 'info'
+                              }
+                            >
+                              {cst.status}
+                            </StatusBadge>
+                            {typeof cst.matchingScore === 'number' && (
+                              <StatusBadge tone="info">Score {cst.matchingScore} pts</StatusBadge>
+                            )}
+                          </div>
+                          <div className="font-display font-bold text-white text-sm mt-1">
+                            {cst.serviceType} · {cst.siteLocation}
+                          </div>
+                          <div className="text-slate-400 text-[11px]">
+                            Créneau proposé : <strong className="text-slate-200">{cst.dayLabel} {cst.proposedDate}</strong> ({cst.timeSlot}) · Par {cst.proposedByName}
+                          </div>
+                        </div>
+                        {cst.assignedWorkerName && (
+                          <StatusBadge tone="info">
+                            Technicien : {cst.assignedWorkerName} ({cst.assignedWorkerProfessionalId})
                           </StatusBadge>
-                          {typeof cst.matchingScore === 'number' && (
-                            <StatusBadge tone="info">Score {cst.matchingScore} pts</StatusBadge>
+                        )}
+                      </div>
+
+                      <p className="p-3 rounded-xl bg-slate-950/65 border border-white/10 text-slate-200">
+                        {cst.technicalBrief}
+                      </p>
+
+                      {(cst.measurements || cst.observations) && (
+                        <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-400/25 space-y-1 text-emerald-100">
+                          <div className="font-bold text-emerald-300">Compte-rendu technicien :</div>
+                          {cst.measurements && <div>Mesures : {cst.measurements}</div>}
+                          {cst.observations && <div>Observations : {cst.observations}</div>}
+                        </div>
+                      )}
+
+                      {cst.status !== 'validated' && cst.status !== 'cancelled' && (
+                        <div className="space-y-2.5 pt-2 border-t border-white/10">
+                          <div className="flex flex-col md:flex-row md:items-center gap-2">
+                            <select
+                              value={selectedWid}
+                              onChange={(e) =>
+                                setConstatWorkerPick((prev) => ({ ...prev, [cst.id]: e.target.value }))
+                              }
+                              className={`${ICDD_SELECT_CLASS} md:min-w-[260px]`}
+                            >
+                              <option value="">-- Choisir technicien (classés par matching) --</option>
+                              {ranked.map((ev) => {
+                                const hardBlocked = !ev.eligible && !ev.canOverrideWithJustification;
+                                return (
+                                  <option key={ev.workerId} value={ev.workerId} disabled={hardBlocked}>
+                                    ★ {ev.score}pts · {ev.workerProfessionalId || ev.workerId} · {ev.workerName} ({ev.functionTitle} · {ev.activeMissionCount} m.)
+                                    {!ev.eligible ? ` [BLOQUÉ: ${ev.blockingReasons[0]?.message}]` : ''}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                            <input
+                              placeholder="Motif / note d’affectation..."
+                              value={constatReasonInput[cst.id] || ''}
+                              onChange={(e) =>
+                                setConstatReasonInput((prev) => ({ ...prev, [cst.id]: e.target.value }))
+                              }
+                              className={ICDD_INPUT_CLASS}
+                            />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const w = workers.find((x) => x.id === selectedWid);
+                                if (!w) {
+                                  onNotify('Sélectionnez un technicien actif lié à un compte Firebase.');
+                                  return;
+                                }
+                                try {
+                                  await assignConstatTechnician({
+                                    constat: cst,
+                                    worker: w,
+                                    reason: constatReasonInput[cst.id],
+                                    evaluation: selectedEval,
+                                    conflictOverrideReason: constatOverrideInput[cst.id],
+                                  });
+                                  onNotify(`Technicien ${w.fullName} affecté au constat ${cst.constatCode}.`);
+                                } catch (err) {
+                                  onNotify(err instanceof Error ? err.message : 'Erreur d’affectation.');
+                                }
+                              }}
+                              className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              {cst.assignedWorkerId ? 'Réaffecter' : 'Valider & affecter'}
+                            </button>
+                          </div>
+
+                          {selectedEval && (
+                            <div className="p-3 rounded-xl bg-slate-950/60 border border-white/10 space-y-1 text-[11px]">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <StatusBadge tone={selectedEval.eligible ? 'success' : 'warning'}>
+                                  <Sparkles className="w-3 h-3" /> Score {selectedEval.score} pts
+                                </StatusBadge>
+                                <span className="text-slate-300">
+                                  {selectedEval.justifications.join(' · ') || 'Candidat actif'}
+                                </span>
+                              </div>
+                              {selectedEval.warnings.map((w, i) => (
+                                <div key={i} className="text-amber-300 flex items-center gap-1">
+                                  <AlertTriangle className="w-3 h-3" /> {w}
+                                </div>
+                              ))}
+                              {!selectedEval.eligible && (
+                                <div className="space-y-1.5 text-rose-200 pt-1">
+                                  <div className="font-semibold flex items-center gap-1">
+                                    <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                                    {selectedEval.blockingReasons.map((b) => b.message).join(' | ')}
+                                  </div>
+                                  {selectedEval.canOverrideWithJustification && (
+                                    <input
+                                      placeholder="Motif explicite obligatoire (≥ 10 car.) pour dérogation conflit horaire..."
+                                      value={constatOverrideInput[cst.id] || ''}
+                                      onChange={(e) =>
+                                        setConstatOverrideInput((prev) => ({ ...prev, [cst.id]: e.target.value }))
+                                      }
+                                      className={ICDD_INPUT_CLASS}
+                                    />
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           )}
                         </div>
-                        <div className="font-bold text-white text-sm mt-1">
-                          {cst.serviceType} · {cst.siteLocation}
-                        </div>
-                        <div className="text-slate-400 text-[11px]">
-                          Créneau proposé : <strong className="text-slate-200">{cst.dayLabel} {cst.proposedDate}</strong> ({cst.timeSlot}) · Par {cst.proposedByName}
-                        </div>
-                      </div>
-                      {cst.assignedWorkerName && (
-                        <StatusBadge tone="info">
-                          Technicien : {cst.assignedWorkerName} ({cst.assignedWorkerProfessionalId})
-                        </StatusBadge>
                       )}
-                    </div>
 
-                    <p className="p-3 rounded-xl bg-slate-900/70 border border-white/10 text-slate-200">
-                      {cst.technicalBrief}
-                    </p>
-
-                    {(cst.measurements || cst.observations) && (
-                      <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 space-y-1 text-emerald-100">
-                        <div className="font-bold text-emerald-300">Compte-rendu technicien :</div>
-                        {cst.measurements && <div>Mesures : {cst.measurements}</div>}
-                        {cst.observations && <div>Observations : {cst.observations}</div>}
-                      </div>
-                    )}
-
-                    {cst.status !== 'validated' && cst.status !== 'cancelled' && (
-                      <div className="space-y-2 pt-2 border-t border-white/10">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <select
-                            value={selectedWid}
-                            onChange={(e) =>
-                              setConstatWorkerPick((prev) => ({ ...prev, [cst.id]: e.target.value }))
-                            }
-                            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white min-w-[260px]"
-                          >
-                            <option value="">-- Choisir technicien (classés par matching) --</option>
-                            {ranked.map((ev) => {
-                              const hardBlocked = !ev.eligible && !ev.canOverrideWithJustification;
-                              return (
-                                <option key={ev.workerId} value={ev.workerId} disabled={hardBlocked}>
-                                  ★ {ev.score}pts · {ev.workerProfessionalId || ev.workerId} · {ev.workerName} ({ev.functionTitle} · {ev.activeMissionCount} m.)
-                                  {!ev.eligible ? ` [BLOQUÉ: ${ev.blockingReasons[0]?.message}]` : ''}
-                                </option>
-                              );
-                            })}
-                          </select>
+                      {cst.status === 'completed' && (
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 border-t border-white/10">
                           <input
-                            placeholder="Motif / note d’affectation..."
-                            value={constatReasonInput[cst.id] || ''}
+                            placeholder="Note de validation technique constat..."
+                            value={constatValNote[cst.id] || ''}
                             onChange={(e) =>
-                              setConstatReasonInput((prev) => ({ ...prev, [cst.id]: e.target.value }))
+                              setConstatValNote((prev) => ({ ...prev, [cst.id]: e.target.value }))
                             }
-                            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white flex-1 min-w-[180px]"
+                            className={ICDD_INPUT_CLASS}
                           />
                           <button
                             type="button"
-                            onClick={async () => {
-                              const w = workers.find((x) => x.id === selectedWid);
-                              if (!w) {
-                                onNotify('Sélectionnez un technicien actif lié à un compte Firebase.');
-                                return;
-                              }
-                              try {
-                                await assignConstatTechnician({
-                                  constat: cst,
-                                  worker: w,
-                                  reason: constatReasonInput[cst.id],
-                                  evaluation: selectedEval,
-                                  conflictOverrideReason: constatOverrideInput[cst.id],
-                                });
-                                onNotify(`Technicien ${w.fullName} affecté au constat ${cst.constatCode}.`);
-                              } catch (err) {
-                                onNotify(err instanceof Error ? err.message : 'Erreur d’affectation.');
-                              }
-                            }}
-                            className="px-3.5 py-1.5 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold cursor-pointer"
+                            onClick={() =>
+                              validateConstat({
+                                constat: cst,
+                                note: constatValNote[cst.id],
+                              })
+                                .then(() => onNotify(`Constat ${cst.constatCode} validé.`))
+                                .catch((err) => onNotify(err instanceof Error ? err.message : 'Erreur validation.'))
+                            }
+                            className="min-h-[44px] px-4 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                           >
-                            {cst.assignedWorkerId ? 'Réaffecter technicien' : 'Valider & affecter'}
+                            <ClipboardCheck className="w-4 h-4" /> Valider constat
                           </button>
                         </div>
-
-                        {selectedEval && (
-                          <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10 space-y-1 text-[11px]">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <StatusBadge tone={selectedEval.eligible ? 'success' : 'warning'}>
-                                <Sparkles className="w-3 h-3" /> Score {selectedEval.score} pts
-                              </StatusBadge>
-                              <span className="text-slate-300">
-                                {selectedEval.justifications.join(' • ') || 'Candidat actif'}
-                              </span>
-                            </div>
-                            {selectedEval.warnings.map((w, i) => (
-                              <div key={i} className="text-amber-300 flex items-center gap-1">
-                                <AlertTriangle className="w-3 h-3" /> {w}
-                              </div>
-                            ))}
-                            {!selectedEval.eligible && (
-                              <div className="space-y-1.5 text-rose-200 pt-1">
-                                <div className="font-semibold flex items-center gap-1">
-                                  <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
-                                  {selectedEval.blockingReasons.map((b) => b.message).join(' | ')}
-                                </div>
-                                {selectedEval.canOverrideWithJustification && (
-                                  <input
-                                    placeholder="Motif explicite obligatoire (≥ 10 car.) pour dérogation conflit horaire..."
-                                    value={constatOverrideInput[cst.id] || ''}
-                                    onChange={(e) =>
-                                      setConstatOverrideInput((prev) => ({ ...prev, [cst.id]: e.target.value }))
-                                    }
-                                    className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-amber-500/40 text-white"
-                                  />
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {cst.status === 'completed' && (
-                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                        <input
-                          placeholder="Note de validation technique constat..."
-                          value={constatValNote[cst.id] || ''}
-                          onChange={(e) =>
-                            setConstatValNote((prev) => ({ ...prev, [cst.id]: e.target.value }))
-                          }
-                          className="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            validateConstat({
-                              constat: cst,
-                              note: constatValNote[cst.id],
-                            })
-                              .then(() => onNotify(`Constat ${cst.constatCode} validé.`))
-                              .catch((err) => onNotify(err instanceof Error ? err.message : 'Erreur validation.'))
-                          }
-                          className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <ClipboardCheck className="w-3.5 h-3.5" /> Valider constat
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </SectionCard>
         </div>
       )}
 
-      {/* PROJECTS & STAGES (completed_internal vs published_to_client) */}
+      {/* PROJECTS & STAGES */}
       {tab === 'projects' && (
         <div className="space-y-5 text-xs">
-          <form onSubmit={handleCreateProject} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 grid grid-cols-1 sm:grid-cols-5 gap-2">
-            <input required placeholder="Nom du chantier *" value={newProjName} onChange={(e) => setNewProjName(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <input placeholder="Client" value={newProjClient} onChange={(e) => setNewProjClient(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <input placeholder="Lieu" value={newProjLoc} onChange={(e) => setNewProjLoc(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <input type="date" value={newProjDue} onChange={(e) => setNewProjDue(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <button type="submit" className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-extrabold flex items-center justify-center gap-1 cursor-pointer">
-              <Plus className="w-4 h-4" /> Créer projet
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-extrabold text-white">Chantiers & Projets ({projects.length})</h2>
+              <p className="text-slate-400 mt-0.5">
+                Pilotez l’avancement interne et publiez de manière sélective vers le portail client.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setProjectStep(0);
+                setIsCreateProjectOpen(true);
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-extrabold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" /> Nouveau Projet
             </button>
-          </form>
+          </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {projects.map((p) => (
-              <div key={p.id} className="p-5 rounded-2xl bg-slate-950/85 border border-white/15 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-mono text-[11px] text-sky-300 font-bold">
-                      {p.projectCode || p.id} {p.sourceOrderCode ? `• Cmd ${p.sourceOrderCode}` : ''}
+              <SectionCard key={p.id} accent="indigo">
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-mono text-[11px] text-[#00D7FF] font-bold">
+                        {p.projectCode || p.id} {p.sourceOrderCode ? `· Cmd ${p.sourceOrderCode}` : ''}
+                      </div>
+                      <h3 className="font-display text-base font-extrabold text-white truncate">{p.name}</h3>
+                      <p className="text-slate-400">{p.clientName} · {p.location}</p>
                     </div>
-                    <h3 className="text-base font-black text-white">{p.name}</h3>
-                    <p className="text-slate-400">{p.clientName} • {p.location}</p>
-                  </div>
-                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                    <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 font-bold">{p.progressPercentage}%</span>
-                    <button
-                      type="button"
-                      onClick={() => setPortalProject(p)}
-                      className="px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 font-bold inline-flex items-center gap-1 cursor-pointer"
-                      title="Gérer devis, conditions d’avance & portail client"
-                    >
-                      <Globe className="w-3.5 h-3.5" />
-                      <span>Devis & Client</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDetailProject(p)}
-                      className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-200 cursor-pointer"
-                      title="Voir détail projet"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingProject(p)}
-                      className="p-1.5 rounded-lg bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
-                      title="Modifier le projet"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        saveProject({
-                          ...p,
-                          status: p.status === 'archived' ? 'in_progress' : 'archived',
-                        }).then(() =>
-                          onNotify(p.status === 'archived' ? 'Projet restauré.' : 'Projet archivé (historique préservé).')
-                        )
-                      }
-                      className="p-1.5 rounded-lg bg-white/5 hover:bg-amber-500/20 text-slate-300 hover:text-amber-200 cursor-pointer"
-                      title={p.status === 'archived' ? 'Restaurer' : 'Archiver (recommandé)'}
-                    >
-                      <Archive className="w-3.5 h-3.5" />
-                    </button>
-                    {isBusinessOperator && (
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                      <StatusBadge tone="info" mono>{p.progressPercentage}%</StatusBadge>
                       <button
                         type="button"
-                        onClick={() => {
-                          const linkedMissions = assignments.filter((a) => a.projectId === p.id).length;
-                          const linkedTasks = tasks.filter((t) => t.projectId === p.id).length;
-                          const linkedReports = reports.filter((r) => r.projectId === p.id).length;
-                          if (linkedMissions > 0 || linkedTasks > 0 || linkedReports > 0) {
-                            onNotify(
-                              `Suppression bloquée : ${linkedMissions} mission(s), ${linkedTasks} tâche(s) et ${linkedReports} rapport(s) liés. Utilisez « Archiver » pour préserver l'intégrité.`
-                            );
-                            return;
-                          }
-                          setConfirmDelete({
-                            title: 'Supprimer définitivement le projet',
-                            itemName: `${p.projectCode || p.id} — ${p.name}`,
-                            message: 'Aucune donnée liée détectée. Cette suppression efface définitivement le projet dans Firestore.',
-                            action: async () => {
-                              await deleteProject(p.id);
-                              onNotify('Projet supprimé.');
-                            },
-                          });
-                        }}
-                        className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
-                        title="Supprimer (bloqué si dépendances)"
+                        onClick={() => setPortalProject(p)}
+                        className="min-h-[36px] px-2.5 py-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-400/25 text-emerald-200 font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        title="Gérer devis, conditions d’avance & portail client"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Globe className="w-3.5 h-3.5" />
+                        <span>Devis & Client</span>
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => setDetailProject(p)}
+                        className="min-h-[36px] min-w-[36px] p-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] text-slate-200 flex items-center justify-center cursor-pointer"
+                        title="Voir détail projet"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingProject(p)}
+                        className="min-h-[36px] min-w-[36px] p-1.5 rounded-xl bg-white/[0.05] hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 flex items-center justify-center cursor-pointer"
+                        title="Modifier le projet"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          saveProject({
+                            ...p,
+                            status: p.status === 'archived' ? 'in_progress' : 'archived',
+                          }).then(() =>
+                            onNotify(p.status === 'archived' ? 'Projet restauré.' : 'Projet archivé (historique préservé).')
+                          )
+                        }
+                        className="min-h-[36px] min-w-[36px] p-1.5 rounded-xl bg-white/[0.05] hover:bg-amber-500/20 text-slate-300 hover:text-amber-200 flex items-center justify-center cursor-pointer"
+                        title={p.status === 'archived' ? 'Restaurer' : 'Archiver'}
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                      </button>
+                      {isBusinessOperator && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const linkedMissions = assignments.filter((a) => a.projectId === p.id).length;
+                            const linkedTasks = tasks.filter((t) => t.projectId === p.id).length;
+                            const linkedReports = reports.filter((r) => r.projectId === p.id).length;
+                            if (linkedMissions > 0 || linkedTasks > 0 || linkedReports > 0) {
+                              onNotify(
+                                `Suppression bloquée : ${linkedMissions} mission(s), ${linkedTasks} tâche(s) et ${linkedReports} rapport(s) liés. Utilisez « Archiver ».`
+                              );
+                              return;
+                            }
+                            setConfirmDelete({
+                              title: 'Supprimer définitivement le projet',
+                              itemName: `${p.projectCode || p.id} — ${p.name}`,
+                              message: 'Aucune donnée liée détectée. Cette suppression efface définitivement le projet dans Firestore.',
+                              action: async () => {
+                                await deleteProject(p.id);
+                                onNotify('Projet supprimé.');
+                              },
+                            });
+                          }}
+                          className="min-h-[36px] min-w-[36px] p-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 flex items-center justify-center cursor-pointer"
+                          title="Supprimer (bloqué si dépendances)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5 pt-2 border-t border-white/10">
+                    <div className="font-mono text-[10px] uppercase font-bold text-slate-400">
+                      Étapes (cliquer pour basculer completed_internal)
+                    </div>
+                    <div className="divide-y divide-white/10 rounded-xl bg-white/[0.02] border border-white/10">
+                      {p.stages.map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => handleMarkStageInternalComplete(p, st.id)}
+                          className="w-full px-3 py-2 hover:bg-white/[0.04] flex items-center justify-between text-left cursor-pointer min-h-[40px]"
+                        >
+                          <span className="font-semibold text-white">{st.order}. {st.name}</span>
+                          <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                            <span className={st.status === 'completed_internal' || st.status === 'completed' ? 'text-emerald-300' : 'text-amber-300'}>
+                              {st.status}
+                            </span>
+                            <span className="text-slate-600">·</span>
+                            <span className={st.publishedToClient ? 'text-[#00D7FF]' : 'text-slate-400'}>
+                              {st.publishedToClient ? 'client' : 'interne'}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
-                <div className="space-y-1.5 pt-2 border-t border-white/10">
-                  <div className="text-[10px] uppercase font-bold text-slate-400">Étapes (cliquer pour basculer completed_internal) :</div>
-                  {p.stages.map((st) => (
-                    <button
-                      key={st.id}
-                      onClick={() => handleMarkStageInternalComplete(p, st.id)}
-                      className="w-full p-2 rounded-lg bg-slate-900/70 hover:bg-slate-900 border border-white/10 flex items-center justify-between text-left cursor-pointer"
-                    >
-                      <span className="font-semibold text-white">{st.order}. {st.name}</span>
-                      <div className="flex items-center gap-1.5 text-[10px] font-bold">
-                        <span className={st.status === 'completed_internal' || st.status === 'completed' ? 'text-emerald-300' : 'text-amber-300'}>
-                          {st.status}
-                        </span>
-                        <span className="text-slate-500">|</span>
-                        <span className={st.publishedToClient ? 'text-sky-300' : 'text-slate-400'}>
-                          {st.publishedToClient ? 'published_to_client' : 'interne'}
-                        </span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              </SectionCard>
             ))}
           </div>
         </div>
       )}
 
-      {/* MISSIONS & ASSIGNMENTS (by professional ID + Ranked Matching + Temp Team Filter) */}
+      {/* MISSIONS & ASSIGNMENTS */}
       {tab === 'missions' && (
         <div className="space-y-5 text-xs">
-          <form onSubmit={handleAssignMission} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 space-y-3">
-            <div className="font-black text-white">Créer une mission & affecter un travailleur (Matching intelligent + ID pro)</div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-              <input required placeholder="Intitulé de la mission *" value={mTitle} onChange={(e) => setMTitle(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-              <select
-                required
-                value={mProjectId}
-                onChange={(e) => {
-                  const pid = e.target.value;
-                  setMProjectId(pid);
-                  const proj = projects.find((p) => p.id === pid);
-                  setMStageId(proj?.activeStageId || proj?.stages?.[0]?.id || '');
-                }}
-                className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-              >
-                <option value="">-- Projet * --</option>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.projectCode || p.id} • {p.name}</option>)}
-              </select>
-              <select
-                value={mStageId}
-                onChange={(e) => setMStageId(e.target.value)}
-                disabled={!mProjectId}
-                className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white disabled:opacity-50"
-              >
-                <option value="">-- Étape (optionnel) --</option>
-                {(projects.find((p) => p.id === mProjectId)?.stages || []).map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.order}. {st.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                required
-                list="workers-datalist"
-                placeholder="ID pro ou nom (ICDD-W-...) *"
-                value={mWorkerRef}
-                onChange={(e) => setMWorkerRef(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-              />
-              <datalist id="workers-datalist">
-                {missionRankedEvaluations.map((ev) => (
-                  <option key={ev.workerId} value={ev.workerProfessionalId || ev.workerId}>
-                    ★{ev.score} · {ev.workerName} ({ev.eligible ? 'Éligible' : ev.blockingReasons[0]?.message})
-                  </option>
-                ))}
-              </datalist>
-              <select value={mTempTeamId} onChange={(e) => setMTempTeamId(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white">
-                <option value="">-- Équipe temp. (optionnel) --</option>
-                {activeTemporaryTeams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.teamCode} • {t.name}
-                  </option>
-                ))}
-              </select>
-              <input type="date" value={mDue} onChange={(e) => setMDue(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-extrabold text-white">Missions & Affectations ({assignments.length})</h2>
+              <p className="text-slate-400 mt-0.5">
+                Matching intelligent par métier, disponibilité et charge active.
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMissionStep(0);
+                setIsCreateMissionOpen(true);
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-extrabold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" /> Nouvelle Mission
+            </button>
+          </div>
 
-            {matchedMissionEval && (
-              <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10 space-y-1 text-[11px]">
-                <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge tone={matchedMissionEval.eligible ? 'success' : 'warning'}>
-                    <Sparkles className="w-3 h-3" /> Score {matchedMissionEval.score} pts · {matchedMissionEval.workerName}
-                  </StatusBadge>
-                  <span className="text-slate-300">
-                    {matchedMissionEval.justifications.join(' • ') || `${matchedMissionEval.activeMissionCount} mission(s) active(s)`}
-                  </span>
-                </div>
-                {matchedMissionEval.warnings.map((w, i) => (
-                  <div key={i} className="text-amber-300 flex items-center gap-1">
-                    <AlertTriangle className="w-3 h-3" /> {w}
-                  </div>
-                ))}
-                {!matchedMissionEval.eligible && (
-                  <div className="space-y-1.5 text-rose-200 pt-1">
-                    <div className="font-semibold flex items-center gap-1">
-                      <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
-                      {matchedMissionEval.blockingReasons.map((b) => b.message).join(' | ')}
+          <SectionCard accent="indigo">
+            {assignments.length === 0 ? (
+              <EmptyState
+                icon={<Compass className="w-5 h-5" />}
+                title="Aucune mission affectée"
+                description="Créez une mission pour affecter un travailleur sur un chantier."
+              />
+            ) : (
+              <div className="divide-y divide-white/10 -mx-2">
+                {assignments.map((a) => {
+                  const linkedWorker = workers.find((w) => w.id === a.workerId);
+                  return (
+                    <div key={a.id} className="px-2 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-[#00D7FF] font-bold">{a.missionCode}</span>
+                          <span className="font-display font-bold text-white">{a.title}</span>
+                          <StatusBadge tone={a.status === 'validated' || a.status === 'closed' ? 'success' : 'info'}>
+                            {MISSION_STATUS_LABELS[a.status]}
+                          </StatusBadge>
+                          {typeof a.matchingScore === 'number' && (
+                            <span className="font-mono text-[10px] text-slate-400">· {a.matchingScore} pts</span>
+                          )}
+                        </div>
+                        <div className="text-slate-400 text-[11px] mt-1">
+                          {a.projectName} · <strong className="text-white">{a.workerName}</strong> ({a.workerProfessionalId})
+                          {a.temporaryTeamName ? ` · Équipe ${a.temporaryTeamName}` : ''} · Échéance : {a.dueDate}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setEditingMission(a)}
+                          className="min-h-[40px] min-w-[40px] p-2 rounded-xl bg-white/[0.05] hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 flex items-center justify-center cursor-pointer"
+                          title="Modifier / Réaffecter la mission"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        {a.status !== 'validated' && a.status !== 'closed' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateAssignmentStatus(a.id, 'validated', linkedWorker).then(() =>
+                                onNotify(`Mission ${a.missionCode} validée (éligible à l’évaluation client AFTER_MISSION).`)
+                              )
+                            }
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer whitespace-nowrap"
+                          >
+                            Valider mission
+                          </button>
+                        )}
+                        {a.status === 'validated' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateAssignmentStatus(a.id, 'closed', linkedWorker).then(() =>
+                                onNotify(`Mission ${a.missionCode} clôturée.`)
+                              )
+                            }
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-slate-200 font-bold cursor-pointer whitespace-nowrap"
+                          >
+                            Clôturer
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    {matchedMissionEval.canOverrideWithJustification && (
-                      <input
-                        placeholder="Motif explicite obligatoire (≥ 10 car.) pour forcer malgré conflit..."
-                        value={mOverrideReason}
-                        onChange={(e) => setMOverrideReason(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-amber-500/40 text-white"
-                      />
-                    )}
-                  </div>
-                )}
+                  );
+                })}
               </div>
             )}
-
-            <div className="flex gap-2">
-              <input placeholder="Instructions techniques..." value={mInstructions} onChange={(e) => setMInstructions(e.target.value)} className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-              <button type="submit" className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-extrabold cursor-pointer">Affecter mission</button>
-            </div>
-          </form>
-
-          <div className="space-y-2">
-            {assignments.map((a) => {
-              const linkedWorker = workers.find((w) => w.id === a.workerId);
-              return (
-                <div key={a.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-sky-300 font-black">{a.missionCode}</span>
-                      <span className="font-bold text-white">{a.title}</span>
-                      <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-bold">{MISSION_STATUS_LABELS[a.status]}</span>
-                      {typeof a.matchingScore === 'number' && (
-                        <StatusBadge tone="info">Score {a.matchingScore} pts</StatusBadge>
-                      )}
-                    </div>
-                    <div className="text-slate-400 text-[11px] mt-0.5">
-                      {a.projectName} • Travailleur : <strong className="text-white">{a.workerName}</strong> ({a.workerProfessionalId})
-                      {a.temporaryTeamName ? ` • Équipe temp. : ${a.temporaryTeamName}` : ''} • Échéance : {a.dueDate}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setEditingMission(a)}
-                      className="p-1.5 rounded-lg bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
-                      title="Modifier / Réaffecter la mission"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    {a.status !== 'validated' && a.status !== 'closed' && (
-                      <button
-                        onClick={() =>
-                          updateAssignmentStatus(a.id, 'validated', linkedWorker).then(() =>
-                            onNotify(`Mission ${a.missionCode} validée (éligible à l’évaluation client AFTER_MISSION).`)
-                          )
-                        }
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
-                      >
-                        Valider mission
-                      </button>
-                    )}
-                    {a.status === 'validated' && (
-                      <button
-                        onClick={() =>
-                          updateAssignmentStatus(a.id, 'closed', linkedWorker).then(() =>
-                            onNotify(`Mission ${a.missionCode} clôturée.`)
-                          )
-                        }
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
-                      >
-                        Clôturer
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          </SectionCard>
         </div>
       )}
 
-      {/* TEAMS (MODEL BOTH + TEAM LEAD REQUESTS) */}
+      {/* TEAMS & TEAM LEAD REQUESTS */}
       {tab === 'teams' && (
         <div className="space-y-5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-extrabold text-white">Équipes & Demandes ({teams.length})</h2>
+              <p className="text-slate-400 mt-0.5">
+                Modèle BOTH : équipes permanentes par métier et équipes temporaires par chantier.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTeamStep(0);
+                setIsCreateTeamOpen(true);
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-extrabold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" /> Nouvelle Équipe
+            </button>
+          </div>
+
           {teamRequests.length > 0 && (
-            <div className="p-4 rounded-2xl bg-slate-950/85 border border-amber-400/25 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-black text-white flex items-center gap-2">
-                  <UserPlus className="w-4 h-4 text-amber-300" />
-                  <span>Demandes des chefs d’équipe ({teamRequests.length})</span>
-                </div>
-                {pendingTeamRequestsCount > 0 && (
-                  <StatusBadge tone="warning">{pendingTeamRequestsCount} en attente</StatusBadge>
-                )}
-              </div>
-              <div className="space-y-2.5 max-h-80 overflow-y-auto">
+            <SectionCard
+              kicker="Escalade terrain"
+              title={`Demandes des chefs d’équipe (${teamRequests.length})`}
+              accent="amber"
+              action={pendingTeamRequestsCount > 0 ? <StatusBadge tone="warning">{pendingTeamRequestsCount} en attente</StatusBadge> : undefined}
+            >
+              <div className="divide-y divide-white/10 max-h-80 overflow-y-auto custom-scrollbar -mx-2">
                 {teamRequests.map((req) => (
-                  <div
-                    key={req.id}
-                    className="p-3 rounded-xl bg-slate-900/75 border border-white/10 space-y-2"
-                  >
+                  <div key={req.id} className="px-2 py-3.5 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="font-mono text-sky-300 font-bold mr-2">
+                        <span className="font-mono text-[#00D7FF] font-bold mr-2">
                           {req.projectCode || req.projectId}
                         </span>
                         <span className="font-bold text-white">{req.projectName}</span>
@@ -1426,7 +1427,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     </div>
                     <p className="text-slate-200">{req.reason}</p>
                     {(req.targetWorkerName || req.suggestedWorkerName) && (
-                      <div className="text-[11px] text-sky-300">
+                      <div className="text-[11px] text-[#00D7FF]">
                         {req.targetWorkerName ? `Remplacé : ${req.targetWorkerName} · ` : ''}
                         {req.suggestedWorkerName
                           ? `Candidat proposé : ${req.suggestedWorkerName}${req.suggestedWorkerCode ? ` (${req.suggestedWorkerCode})` : ''}`
@@ -1434,41 +1435,43 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                       </div>
                     )}
                     {req.status === 'pending' ? (
-                      <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-white/10">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1.5">
                         <input
                           value={teamReqNotes[req.id] || ''}
                           onChange={(e) =>
                             setTeamReqNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
                           }
                           placeholder="Réponse / décision du PM..."
-                          className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-white"
+                          className={ICDD_INPUT_CLASS}
                         />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            reviewTeamRequest(req, 'approved', teamReqNotes[req.id] || '')
-                              .then(() => onNotify('Demande chef d’équipe approuvée.'))
-                              .catch((err) =>
-                                onNotify(err instanceof Error ? err.message : 'Erreur approbation.')
-                              )
-                          }
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
-                        >
-                          Approuver
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            reviewTeamRequest(req, 'rejected', teamReqNotes[req.id] || '')
-                              .then(() => onNotify('Demande refusée.'))
-                              .catch((err) =>
-                                onNotify(err instanceof Error ? err.message : 'Erreur refus.')
-                              )
-                          }
-                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
-                        >
-                          Refuser
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              reviewTeamRequest(req, 'approved', teamReqNotes[req.id] || '')
+                                .then(() => onNotify('Demande chef d’équipe approuvée.'))
+                                .catch((err) =>
+                                  onNotify(err instanceof Error ? err.message : 'Erreur approbation.')
+                                )
+                            }
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                          >
+                            Approuver
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              reviewTeamRequest(req, 'rejected', teamReqNotes[req.id] || '')
+                                .then(() => onNotify('Demande refusée.'))
+                                .catch((err) =>
+                                  onNotify(err instanceof Error ? err.message : 'Erreur refus.')
+                                )
+                            }
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                          >
+                            Refuser
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       req.pmNote && (
@@ -1480,53 +1483,24 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                   </div>
                 ))}
               </div>
-            </div>
+            </SectionCard>
           )}
 
-          <form onSubmit={handleCreateTeam} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 grid grid-cols-1 sm:grid-cols-5 gap-2">
-            <input required placeholder="Nom de l'équipe *" value={tName} onChange={(e) => setTName(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <select value={tType} onChange={(e) => setTType(e.target.value as TeamType)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white">
-              <option value="permanent">Équipe habituelle (permanente)</option>
-              <option value="temporary">Équipe temporaire (chantier)</option>
-            </select>
-            <input placeholder="Spécialité / département" value={tDept} onChange={(e) => setTDept(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <select
-              required
-              value={tLeadUid}
-              onChange={(e) => setTLeadUid(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-            >
-              <option value="">-- Chef d’équipe (UID) * --</option>
-              {leadCandidates.map((c) => (
-                <option key={c.uid} value={c.uid}>
-                  {c.displayName} — {ROLE_LABELS[c.role] || c.role}
-                </option>
-              ))}
-            </select>
-            <button type="submit" className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-extrabold cursor-pointer">Créer équipe</button>
-            {tType === 'temporary' && (
-              <select value={tProjectId} onChange={(e) => setTProjectId(e.target.value)} className="sm:col-span-5 px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white">
-                <option value="">-- Associer à un projet (optionnel) --</option>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.projectCode || p.id} • {p.name}</option>)}
-              </select>
-            )}
-          </form>
-
           {unlinkedWorkerUsers.length > 0 && (
-            <div className="p-3.5 rounded-2xl bg-emerald-950/35 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-emerald-200">
-                <strong className="font-bold">{unlinkedWorkerUsers.length} utilisateur(s)</strong> au rôle{' '}
-                <span className="font-semibold text-white">Travailleur</span> prêt(s) à être ajoutés dans une équipe via{' '}
-                <span className="font-semibold text-emerald-300">« Gérer membres »</span>.
-              </div>
-              <button
-                type="button"
-                onClick={() => setTab('workers')}
-                className="px-3 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-400/30 text-emerald-100 font-bold cursor-pointer"
-              >
-                Voir les comptes Travailleurs
-              </button>
-            </div>
+            <AlertBanner
+              tone="success"
+              action={
+                <button
+                  type="button"
+                  onClick={() => setTab('workers')}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-100 font-bold cursor-pointer whitespace-nowrap"
+                >
+                  Voir les comptes Travailleurs
+                </button>
+              }
+            >
+              <strong>{unlinkedWorkerUsers.length} utilisateur(s)</strong> au rôle Travailleur prêt(s) à être ajoutés dans une équipe via « Membres ».
+            </AlertBanner>
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1535,82 +1509,85 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                 .map((mid) => workers.find((w) => w.id === mid)?.fullName || mid)
                 .filter(Boolean);
               return (
-              <div key={t.id} className={`p-4 rounded-2xl bg-slate-950/85 border space-y-2 ${t.status === 'archived' ? 'border-white/5 opacity-70' : 'border-white/15'}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-sky-300 font-black">{t.teamCode || t.id}</span>
-                  <div className="flex items-center gap-1">
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${t.type === 'temporary' ? 'bg-amber-500/20 text-amber-200' : 'bg-emerald-500/20 text-emerald-200'}`}>
-                      {t.type === 'temporary' ? 'Temporaire' : 'Habituelle'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setEditingTeam(t)}
-                      className="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/30 text-sky-200 font-bold inline-flex items-center gap-1 cursor-pointer"
-                      title="Modifier / Gérer les membres"
-                    >
-                      <Edit3 className="w-3 h-3" /> Membres
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        saveTeamWithMemberSync(
-                          { ...t, status: t.status === 'archived' ? 'active' : 'archived' },
-                          t.memberIds || [],
-                          workers,
-                          teams
-                        ).then(() =>
-                          onNotify(t.status === 'archived' ? 'Équipe réactivée.' : 'Équipe archivée.')
-                        )
-                      }
-                      className="p-1 rounded bg-white/5 hover:bg-amber-500/20 text-slate-300 cursor-pointer"
-                      title={t.status === 'archived' ? 'Réactiver' : 'Archiver'}
-                    >
-                      <Archive className="w-3.5 h-3.5" />
-                    </button>
-                    {isBusinessOperator && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const linkedCount =
-                            (t.memberIds?.length || 0) +
-                            assignments.filter((a) => a.temporaryTeamId === t.id).length;
-                          if (linkedCount > 0) {
-                            onNotify('Suppression bloquée : équipe avec membres ou missions liées. Utilisez « Archiver ».');
-                            return;
+                <SectionCard key={t.id} accent="indigo" className={t.status === 'archived' ? 'opacity-65' : ''}>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[#00D7FF] font-bold">{t.teamCode || t.id}</span>
+                      <div className="flex items-center gap-1">
+                        <StatusBadge tone={t.type === 'temporary' ? 'warning' : 'success'}>
+                          {t.type === 'temporary' ? 'Temporaire' : 'Habituelle'}
+                        </StatusBadge>
+                        <button
+                          type="button"
+                          onClick={() => setEditingTeam(t)}
+                          className="min-h-[36px] px-2.5 py-1 rounded-xl bg-sky-500/15 hover:bg-sky-500/30 text-sky-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                          title="Modifier / Gérer les membres"
+                        >
+                          <Edit3 className="w-3 h-3" /> Membres
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            saveTeamWithMemberSync(
+                              { ...t, status: t.status === 'archived' ? 'active' : 'archived' },
+                              t.memberIds || [],
+                              workers,
+                              teams
+                            ).then(() =>
+                              onNotify(t.status === 'archived' ? 'Équipe réactivée.' : 'Équipe archivée.')
+                            )
                           }
-                          setConfirmDelete({
-                            title: 'Supprimer définitivement l’équipe',
-                            itemName: `${t.teamCode || t.id} — ${t.name}`,
-                            message: 'Cette équipe est vide. Confirmer la suppression définitive ?',
-                            action: async () => {
-                              await deleteTeam(t.id);
-                              onNotify('Équipe supprimée.');
-                            },
-                          });
-                        }}
-                        className="p-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
-                        title="Supprimer (si vide)"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <h3 className="text-sm font-black text-white">{t.name}</h3>
-                <div className="text-slate-400">Spécialité : <span className="text-white">{t.department}</span></div>
-                <div className="text-slate-400">Team Lead : <span className="text-white">{t.leadName}</span></div>
-                <div className="text-slate-400 text-[11px] space-y-1">
-                  <div>
-                    Membres : <strong className="text-sky-300">{t.memberIds?.length || 0}</strong>
-                    {t.status === 'archived' && <span className="ml-2 text-amber-300 font-bold">· Archivée</span>}
-                  </div>
-                  {memberNames.length > 0 && (
-                    <div className="text-slate-300 truncate" title={memberNames.join(', ')}>
-                      {memberNames.join(', ')}
+                          className="min-h-[36px] min-w-[36px] p-1.5 rounded-xl bg-white/[0.05] hover:bg-amber-500/20 text-slate-300 flex items-center justify-center cursor-pointer"
+                          title={t.status === 'archived' ? 'Réactiver' : 'Archiver'}
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                        </button>
+                        {isBusinessOperator && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const linkedCount =
+                                (t.memberIds?.length || 0) +
+                                assignments.filter((a) => a.temporaryTeamId === t.id).length;
+                              if (linkedCount > 0) {
+                                onNotify('Suppression bloquée : équipe avec membres ou missions liées. Utilisez « Archiver ».');
+                                return;
+                              }
+                              setConfirmDelete({
+                                title: 'Supprimer définitivement l’équipe',
+                                itemName: `${t.teamCode || t.id} — ${t.name}`,
+                                message: 'Cette équipe est vide. Confirmer la suppression définitive ?',
+                                action: async () => {
+                                  await deleteTeam(t.id);
+                                  onNotify('Équipe supprimée.');
+                                },
+                              });
+                            }}
+                            className="min-h-[36px] min-w-[36px] p-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 flex items-center justify-center cursor-pointer"
+                            title="Supprimer (si vide)"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
-              </div>
+                    <h3 className="font-display text-sm font-extrabold text-white">{t.name}</h3>
+                    <div className="text-slate-400">
+                      {t.department} · Chef : <span className="text-white">{t.leadName}</span>
+                    </div>
+                    <div className="text-slate-400 text-[11px] space-y-1 pt-1 border-t border-white/10">
+                      <div>
+                        Membres : <strong className="font-mono text-[#00D7FF] tabular-nums">{t.memberIds?.length || 0}</strong>
+                        {t.status === 'archived' && <span className="ml-2 text-amber-300 font-bold">· Archivée</span>}
+                      </div>
+                      {memberNames.length > 0 && (
+                        <div className="text-slate-300 truncate" title={memberNames.join(', ')}>
+                          {memberNames.join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </SectionCard>
               );
             })}
           </div>
@@ -1620,22 +1597,37 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
       {/* WORKERS */}
       {tab === 'workers' && (
         <div className="space-y-5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-extrabold text-white">Répertoire Travailleurs ({workers.length})</h2>
+              <p className="text-slate-400 mt-0.5">
+                Fiches métiers, disponibilités, compétences validées et équipes permanentes.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setWorkerStep(0);
+                setIsCreateWorkerOpen(true);
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-extrabold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" /> Nouveau Travailleur
+            </button>
+          </div>
+
           {unlinkedWorkerUsers.length > 0 && (
-            <div className="p-4 rounded-2xl bg-emerald-950/35 border border-emerald-500/30 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-black text-white flex items-center gap-2">
-                  <UserPlus className="w-4 h-4 text-emerald-300" />
-                  <span>
-                    Utilisateurs au rôle « Travailleur » en attente d’activation ({unlinkedWorkerUsers.length})
-                  </span>
-                </div>
-                <StatusBadge tone="success">Comptes enregistrés</StatusBadge>
-              </div>
+            <SectionCard
+              kicker="Activation rapide"
+              title={`Utilisateurs au rôle « Travailleur » en attente (${unlinkedWorkerUsers.length})`}
+              accent="emerald"
+              action={<StatusBadge tone="success">Comptes enregistrés</StatusBadge>}
+            >
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {unlinkedWorkerUsers.map((u) => (
                   <div
                     key={u.uid}
-                    className="p-3 rounded-xl bg-slate-950/75 border border-white/10 flex items-center justify-between gap-2"
+                    className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
                       <div className="font-bold text-white truncate">{u.displayName}</div>
@@ -1651,8 +1643,10 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                           setWName(u.displayName);
                           if (u.email) setWEmail(u.email);
                           if (u.phone) setWPhone(u.phone);
+                          setWorkerStep(0);
+                          setIsCreateWorkerOpen(true);
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 font-semibold cursor-pointer"
+                        className="min-h-[36px] px-2.5 py-1 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-slate-100 font-semibold cursor-pointer"
                       >
                         Pré-remplir
                       </button>
@@ -1678,7 +1672,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                               onNotify(err instanceof Error ? err.message : 'Erreur lors de l’activation.')
                             );
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                        className="min-h-[36px] px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
                       >
                         Activer
                       </button>
@@ -1686,182 +1680,116 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                   </div>
                 ))}
               </div>
-            </div>
+            </SectionCard>
           )}
-
-          <form onSubmit={handleCreateWorker} className="p-4 rounded-2xl bg-slate-950/80 border border-white/15 grid grid-cols-1 sm:grid-cols-4 gap-2">
-            {unlinkedWorkerUsers.length > 0 && (
-              <select
-                value={wLinkedUid}
-                onChange={(e) => {
-                  const uid = e.target.value;
-                  setWLinkedUid(uid);
-                  const found = unlinkedWorkerUsers.find((c) => c.uid === uid);
-                  if (found) {
-                    setWName(found.displayName);
-                    if (found.email) setWEmail(found.email);
-                    if (found.phone) setWPhone(found.phone);
-                  }
-                }}
-                className="sm:col-span-4 px-3 py-2 rounded-xl bg-emerald-950/40 border border-emerald-500/35 text-emerald-100 font-semibold"
-              >
-                <option value="">-- Optionnel : sélectionner un compte utilisateur Travailleur à activer --</option>
-                {unlinkedWorkerUsers.map((u) => (
-                  <option key={u.uid} value={u.uid}>
-                    {u.displayName}{u.email ? ` (${u.email})` : ''} — Rôle Travailleur
-                  </option>
-                ))}
-              </select>
-            )}
-            <input required placeholder="Nom complet *" value={wName} onChange={(e) => setWName(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <select
-              value={wTradeId}
-              onChange={(e) => {
-                const tid = e.target.value;
-                setWTradeId(tid);
-                const found = activeTrades.find((t) => t.id === tid);
-                if (found) setWTitle(found.name);
-              }}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-            >
-              <option value="">-- Métier principal (référentiel) --</option>
-              {activeTrades.map((t) => (
-                <option key={t.id} value={t.id}>
-                  [{t.code}] {t.name}
-                </option>
-              ))}
-            </select>
-            <input placeholder="Fonction principale" value={wTitle} onChange={(e) => setWTitle(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <input placeholder="Spécialité" value={wSpec} onChange={(e) => setWSpec(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <input placeholder="Spécialités secondaires (virgules)" value={wSecondarySpecs} onChange={(e) => setWSecondarySpecs(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <select
-              value={wAvailability}
-              onChange={(e) => setWAvailability(e.target.value as WorkerAvailability)}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-            >
-              {Object.entries(WORKER_AVAILABILITY_LABELS).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <input placeholder="Téléphone pro" value={wPhone} onChange={(e) => setWPhone(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <input type="email" placeholder="Email pro" value={wEmail} onChange={(e) => setWEmail(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white" />
-            <input placeholder="Compétences (virgules)" value={wSkills} onChange={(e) => setWSkills(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white sm:col-span-2" />
-            <select value={wTeamId} onChange={(e) => setWTeamId(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white">
-              <option value="">-- Équipe habituelle --</option>
-              {teams.filter((t) => t.type !== 'temporary').map((t) => <option key={t.id} value={t.id}>{t.teamCode} • {t.name}</option>)}
-            </select>
-            <button type="submit" className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-extrabold cursor-pointer">
-              {wLinkedUid ? 'Activer & Enregistrer' : 'Enregistrer'}
-            </button>
-          </form>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {workers.map((w) => {
               const availKey = w.availability || 'available';
               return (
-                <div key={w.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-sky-300 font-black">{w.professionalId || w.id}</span>
-                    <div className="flex items-center gap-1">
-                      <StatusBadge
-                        tone={availKey === 'available' ? 'success' : availKey === 'busy' ? 'warning' : 'danger'}
-                      >
-                        {WORKER_AVAILABILITY_LABELS[availKey]}
-                      </StatusBadge>
-                      <button
-                        type="button"
-                        onClick={() => setDetailWorker(w)}
-                        className="p-1 rounded bg-white/5 hover:bg-white/15 text-slate-200 cursor-pointer"
-                        title="Profil, missions & avis"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingWorker(w)}
-                        className="p-1 rounded bg-white/5 hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 cursor-pointer"
-                        title="Modifier"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          saveWorkerWithTeamSync(
-                            {
-                              ...w,
-                              status: w.status === 'inactive' ? 'active' : 'inactive',
-                              teamId: w.status === 'inactive' ? w.teamId : '',
-                            },
-                            w.teamId,
-                            teams
-                          )
-                            .then(() =>
-                              onNotify(
-                                w.status === 'inactive'
-                                  ? 'Travailleur réactivé.'
-                                  : 'Travailleur désactivé / archivé (historique préservé).'
-                              )
-                            )
-                            .catch((err) => onNotify(err instanceof Error ? err.message : 'Erreur statut.'))
-                        }
-                        className="p-1 rounded bg-white/5 hover:bg-amber-500/20 text-slate-300 cursor-pointer"
-                        title={w.status === 'inactive' ? 'Réactiver' : 'Désactiver / Archiver'}
-                      >
-                        <Archive className="w-3.5 h-3.5" />
-                      </button>
-                      {isBusinessOperator && (
+                <SectionCard key={w.id} accent="indigo">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[#00D7FF] font-bold">{w.professionalId || w.id}</span>
+                      <div className="flex items-center gap-1">
+                        <StatusBadge
+                          tone={availKey === 'available' ? 'success' : availKey === 'busy' ? 'warning' : 'danger'}
+                        >
+                          {WORKER_AVAILABILITY_LABELS[availKey]}
+                        </StatusBadge>
                         <button
                           type="button"
-                          onClick={() => {
-                            const linkedMissions = assignments.filter((a) => a.workerId === w.id).length;
-                            const linkedReviews = reviews.filter((r) => r.workerId === w.id).length;
-                            if (linkedMissions > 0 || linkedReviews > 0) {
-                              onNotify(
-                                `Suppression bloquée : ${linkedMissions} mission(s) et ${linkedReviews} évaluation(s) liées. Utilisez « Désactiver / Archiver » pour préserver l'historique.`
-                              );
-                              return;
-                            }
-                            setConfirmDelete({
-                              title: 'Supprimer définitivement le travailleur',
-                              itemName: `${w.professionalId || w.id} — ${w.fullName}`,
-                              message: 'Aucune mission ni évaluation liée. Cette suppression efface définitivement la fiche dans Firestore.',
-                              action: async () => {
-                                await deleteWorker(w.id);
-                                onNotify('Travailleur supprimé.');
-                              },
-                            });
-                          }}
-                          className="p-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
-                          title="Supprimer (bloqué si dépendances)"
+                          onClick={() => setDetailWorker(w)}
+                          className="min-h-[36px] min-w-[36px] p-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] text-slate-200 flex items-center justify-center cursor-pointer"
+                          title="Profil, missions & avis"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Eye className="w-3.5 h-3.5" />
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingWorker(w)}
+                          className="min-h-[36px] min-w-[36px] p-1.5 rounded-xl bg-white/[0.05] hover:bg-sky-500/25 text-slate-200 hover:text-sky-300 flex items-center justify-center cursor-pointer"
+                          title="Modifier"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            saveWorkerWithTeamSync(
+                              {
+                                ...w,
+                                status: w.status === 'inactive' ? 'active' : 'inactive',
+                                teamId: w.status === 'inactive' ? w.teamId : '',
+                              },
+                              w.teamId,
+                              teams
+                            )
+                              .then(() =>
+                                onNotify(
+                                  w.status === 'inactive'
+                                    ? 'Travailleur réactivé.'
+                                    : 'Travailleur désactivé / archivé (historique préservé).'
+                                )
+                              )
+                              .catch((err) => onNotify(err instanceof Error ? err.message : 'Erreur statut.'))
+                          }
+                          className="min-h-[36px] min-w-[36px] p-1.5 rounded-xl bg-white/[0.05] hover:bg-amber-500/20 text-slate-300 flex items-center justify-center cursor-pointer"
+                          title={w.status === 'inactive' ? 'Réactiver' : 'Désactiver / Archiver'}
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                        </button>
+                        {isBusinessOperator && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const linkedMissions = assignments.filter((a) => a.workerId === w.id).length;
+                              const linkedReviews = reviews.filter((r) => r.workerId === w.id).length;
+                              if (linkedMissions > 0 || linkedReviews > 0) {
+                                onNotify(
+                                  `Suppression bloquée : ${linkedMissions} mission(s) et ${linkedReviews} évaluation(s) liées. Utilisez « Désactiver / Archiver ».`
+                                );
+                                return;
+                              }
+                              setConfirmDelete({
+                                title: 'Supprimer définitivement le travailleur',
+                                itemName: `${w.professionalId || w.id} — ${w.fullName}`,
+                                message: 'Aucune mission ni évaluation liée. Cette suppression efface définitivement la fiche dans Firestore.',
+                                action: async () => {
+                                  await deleteWorker(w.id);
+                                  onNotify('Travailleur supprimé.');
+                                },
+                              });
+                            }}
+                            className="min-h-[36px] min-w-[36px] p-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 flex items-center justify-center cursor-pointer"
+                            title="Supprimer (bloqué si dépendances)"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-display font-extrabold text-white text-sm">{w.fullName}</span>
+                      {isTestWorkerRecord(w) && (
+                        <StatusBadge tone="warning">Compte test</StatusBadge>
                       )}
                     </div>
+                    <div className="text-slate-300">
+                      {w.primaryTradeCode ? `[${w.primaryTradeCode}] ` : ''}
+                      {w.primaryTradeName || w.functionTitle} · {w.specialty}
+                    </div>
+                    <div className="text-slate-400">
+                      Équipe habituelle : <span className="text-white">{w.primaryTeamName || 'Non rattaché'}</span>
+                    </div>
+                    <div className="text-slate-400 flex flex-wrap justify-between gap-2 pt-1 border-t border-white/10">
+                      <span>Tél : <span className="font-mono text-white">{w.phone}</span></span>
+                      <span className="font-mono text-emerald-300 font-semibold tabular-nums">
+                        {(w.verifiedSkills || []).length} comp. validée(s)
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-black text-white text-sm">{w.fullName}</span>
-                    {isTestWorkerRecord(w) && (
-                      <StatusBadge tone="warning">Compte test</StatusBadge>
-                    )}
-                  </div>
-                  <div className="text-slate-300">
-                    {w.primaryTradeCode ? `[${w.primaryTradeCode}] ` : ''}
-                    {w.primaryTradeName || w.functionTitle} • {w.specialty}
-                  </div>
-                  <div className="text-slate-400">
-                    Équipe habituelle : <span className="text-white">{w.primaryTeamName || 'Non rattaché'}</span>
-                  </div>
-                  <div className="text-slate-400 flex flex-wrap justify-between gap-2">
-                    <span>Tél : <span className="text-white">{w.phone}</span></span>
-                    <span className="text-emerald-300 font-semibold">
-                      {(w.verifiedSkills || []).length} comp. validée(s)
-                    </span>
-                  </div>
-                </div>
+                </SectionCard>
               );
             })}
           </div>
@@ -1870,72 +1798,607 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
 
       {/* PM FINAL TECHNICAL REPORT VALIDATION */}
       {tab === 'reports' && (
-        <div className="space-y-3 text-xs">
-          <p className="text-slate-400">
-            Étape 2 du workflow : validation technique finale par le Project Manager (distincte de la vérification Team Lead).
-          </p>
+        <SectionCard
+          kicker="Étape 2 du workflow"
+          title="Validation technique des rapports"
+          subtitle="Validation finale par le Project Manager (distincte de la vérification Team Lead)."
+          accent="indigo"
+        >
           {reports.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-slate-400">
-              Aucun rapport d’activité soumis.
-            </div>
+            <EmptyState
+              icon={<FileCheck2 className="w-5 h-5" />}
+              title="Aucun rapport d’activité"
+              description="Les rapports terrain soumis par les travailleurs apparaîtront ici."
+            />
           ) : (
-            reports.map((rep) => {
-              const isOwn = rep.workerUid === user?.uid && !isPrimaryOwner && !isDG;
-              return (
-                <div key={rep.id} className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="font-bold text-white">{rep.workerName}</span>
-                      <span className="text-slate-400 ml-2">• {rep.projectName || rep.projectId} • {rep.progressPercentage}%</span>
+            <div className="divide-y divide-white/10 -mx-2 text-xs">
+              {reports.map((rep) => {
+                const isOwn = rep.workerUid === user?.uid && !isPrimaryOwner && !isDG;
+                return (
+                  <div key={rep.id} className="px-2 py-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-display font-bold text-white">{rep.workerName}</span>
+                        <span className="text-slate-400 ml-2 font-mono tabular-nums">
+                          · {rep.projectName || rep.projectId} · {rep.progressPercentage}%
+                        </span>
+                      </div>
+                      <StatusBadge tone={rep.status === 'approved' ? 'success' : rep.status === 'rejected' ? 'danger' : 'info'}>
+                        {REPORT_STATUS_LABELS[rep.status]}
+                      </StatusBadge>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded bg-sky-500/20 text-sky-200 font-bold text-[10px] uppercase">
-                      {REPORT_STATUS_LABELS[rep.status]}
-                    </span>
+                    <p className="text-slate-200 leading-relaxed">{rep.text}</p>
+                    {rep.issuesReported && (
+                      <AlertBanner tone="danger">Difficultés : {rep.issuesReported}</AlertBanner>
+                    )}
+                    {rep.verifierName && (
+                      <div className="text-[11px] text-emerald-300">
+                        Vérifié par Team Lead : <strong>{rep.verifierName}</strong> {rep.verificationNotes ? `— "${rep.verificationNotes}"` : ''}
+                      </div>
+                    )}
+                    {rep.status !== 'approved' && !isOwn && (
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2">
+                        <input
+                          placeholder="Note de validation technique..."
+                          value={validationNote[rep.id] || ''}
+                          onChange={(e) => setValidationNote({ ...validationNote, [rep.id]: e.target.value })}
+                          className={ICDD_INPUT_CLASS}
+                        />
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => validateReport(rep, 'approved', userProfile?.displayName || 'PM', validationNote[rep.id]).then(() => onNotify('Rapport validé techniquement.'))}
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Valider (PM)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => validateReport(rep, 'returned_for_correction', userProfile?.displayName || 'PM', validationNote[rep.id]).then(() => onNotify('Rapport retourné pour correction.'))}
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" /> Corriger
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => validateReport(rep, 'rejected', userProfile?.displayName || 'PM', validationNote[rep.id]).then(() => onNotify('Rapport refusé.'))}
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" /> Refuser
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <p className="text-slate-200">{rep.text}</p>
-                  {rep.issuesReported && (
-                    <div className="p-2 rounded-lg bg-rose-950/40 border border-rose-500/30 text-rose-200">
-                      Difficultés : {rep.issuesReported}
-                    </div>
-                  )}
-                  {rep.verifierName && (
-                    <div className="text-[11px] text-emerald-300">
-                      Vérifié par Team Lead : <strong>{rep.verifierName}</strong> {rep.verificationNotes ? `— "${rep.verificationNotes}"` : ''}
-                    </div>
-                  )}
-                  {rep.status !== 'approved' && !isOwn && (
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                      <input
-                        placeholder="Note de validation technique..."
-                        value={validationNote[rep.id] || ''}
-                        onChange={(e) => setValidationNote({ ...validationNote, [rep.id]: e.target.value })}
-                        className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white"
-                      />
-                      <button
-                        onClick={() => validateReport(rep, 'approved', userProfile?.displayName || 'PM', validationNote[rep.id]).then(() => onNotify('Rapport validé techniquement.'))}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Valider (PM)
-                      </button>
-                      <button
-                        onClick={() => validateReport(rep, 'returned_for_correction', userProfile?.displayName || 'PM', validationNote[rep.id]).then(() => onNotify('Rapport retourné pour correction.'))}
-                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" /> Corriger
-                      </button>
-                      <button
-                        onClick={() => validateReport(rep, 'rejected', userProfile?.displayName || 'PM', validationNote[rep.id]).then(() => onNotify('Rapport refusé.'))}
-                        className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <XCircle className="w-3.5 h-3.5" /> Refuser
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })
+                );
+              })}
+            </div>
           )}
-        </div>
+        </SectionCard>
+      )}
+
+      {/* CREATE PROJECT 3-STEP MODAL */}
+      {isCreateProjectOpen && (
+        <ModalShell
+          kicker="Nouveau chantier · PM"
+          title="Créer un projet Musala"
+          subtitle="Définissez le chantier, le client et l’échéance cible."
+          onClose={() => setIsCreateProjectOpen(false)}
+          maxWidth="lg"
+        >
+          <StepFormWizard
+            steps={[
+              { id: 'name', label: 'Chantier' },
+              { id: 'client', label: 'Client & Lieu' },
+              { id: 'due', label: 'Échéance' },
+            ]}
+            currentStep={projectStep}
+            onStepChange={setProjectStep}
+            canProceed={projectStep === 0 ? Boolean(newProjName.trim()) : true}
+            validationMessage={projectStep === 0 && !newProjName.trim() ? 'Le nom du chantier est obligatoire.' : null}
+            submitting={creatingProject}
+            submitLabel="Créer le projet"
+            onSubmit={handleCreateProject}
+            onCancel={() => setIsCreateProjectOpen(false)}
+          >
+            {projectStep === 0 && (
+              <div className="space-y-3 text-xs">
+                <label className={ICDD_LABEL_CLASS}>Nom du chantier *</label>
+                <input
+                  required
+                  placeholder="Ex. Rénovation Villa Gombe"
+                  value={newProjName}
+                  onChange={(e) => setNewProjName(e.target.value)}
+                  className={ICDD_INPUT_CLASS}
+                />
+              </div>
+            )}
+            {projectStep === 1 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Client</label>
+                  <input
+                    placeholder="Nom du client"
+                    value={newProjClient}
+                    onChange={(e) => setNewProjClient(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Localisation</label>
+                  <input
+                    placeholder="Kinshasa"
+                    value={newProjLoc}
+                    onChange={(e) => setNewProjLoc(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+              </div>
+            )}
+            {projectStep === 2 && (
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Date cible de fin</label>
+                  <input
+                    type="date"
+                    value={newProjDue}
+                    onChange={(e) => setNewProjDue(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+                <dl className="divide-y divide-white/10 rounded-2xl bg-white/[0.02] border border-white/10">
+                  <div className="px-3.5 py-2 flex justify-between gap-2">
+                    <dt className="text-slate-400">Chantier</dt>
+                    <dd className="font-semibold text-white">{newProjName}</dd>
+                  </div>
+                  <div className="px-3.5 py-2 flex justify-between gap-2">
+                    <dt className="text-slate-400">Client · Lieu</dt>
+                    <dd className="text-slate-200">{newProjClient || 'Client ICDD'} · {newProjLoc || 'Kinshasa'}</dd>
+                  </div>
+                </dl>
+              </div>
+            )}
+          </StepFormWizard>
+        </ModalShell>
+      )}
+
+      {/* CREATE MISSION 3-STEP MODAL */}
+      {isCreateMissionOpen && (
+        <ModalShell
+          kicker="Affectation terrain · Matching"
+          title="Créer une mission"
+          subtitle="Sélectionnez le chantier, le travailleur optimal et les instructions."
+          onClose={() => setIsCreateMissionOpen(false)}
+          maxWidth="lg"
+        >
+          <StepFormWizard
+            steps={[
+              { id: 'project', label: 'Mission & Projet' },
+              { id: 'worker', label: 'Travailleur' },
+              { id: 'details', label: 'Instructions' },
+            ]}
+            currentStep={missionStep}
+            onStepChange={setMissionStep}
+            canProceed={
+              missionStep === 0
+                ? Boolean(mTitle.trim() && mProjectId)
+                : missionStep === 1
+                  ? Boolean(matchedMissionWorker) &&
+                    (!matchedMissionEval ||
+                      matchedMissionEval.eligible ||
+                      (matchedMissionEval.canOverrideWithJustification && mOverrideReason.trim().length >= 10))
+                  : true
+            }
+            validationMessage={
+              missionStep === 0 && (!mTitle.trim() || !mProjectId)
+                ? 'Indiquez un intitulé et sélectionnez un projet.'
+                : missionStep === 1 && !matchedMissionWorker
+                  ? 'Sélectionnez un travailleur valide.'
+                  : missionStep === 1 &&
+                      matchedMissionEval &&
+                      !matchedMissionEval.eligible &&
+                      matchedMissionEval.canOverrideWithJustification &&
+                      mOverrideReason.trim().length < 10
+                    ? 'Saisissez un motif (≥ 10 car.) pour forcer malgré le conflit.'
+                    : null
+            }
+            submitting={creatingMission}
+            submitLabel="Affecter la mission"
+            onSubmit={handleAssignMission}
+            onCancel={() => setIsCreateMissionOpen(false)}
+          >
+            {missionStep === 0 && (
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Intitulé de la mission *</label>
+                  <input
+                    required
+                    placeholder="Ex. Pose staff plafond salon"
+                    value={mTitle}
+                    onChange={(e) => setMTitle(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Projet *</label>
+                    <select
+                      required
+                      value={mProjectId}
+                      onChange={(e) => {
+                        const pid = e.target.value;
+                        setMProjectId(pid);
+                        const proj = projects.find((p) => p.id === pid);
+                        setMStageId(proj?.activeStageId || proj?.stages?.[0]?.id || '');
+                      }}
+                      className={ICDD_SELECT_CLASS}
+                    >
+                      <option value="">-- Projet * --</option>
+                      {projects.map((p) => <option key={p.id} value={p.id}>{p.projectCode || p.id} · {p.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Étape (optionnel)</label>
+                    <select
+                      value={mStageId}
+                      onChange={(e) => setMStageId(e.target.value)}
+                      disabled={!mProjectId}
+                      className={ICDD_SELECT_CLASS}
+                    >
+                      <option value="">-- Toute étape --</option>
+                      {(projects.find((p) => p.id === mProjectId)?.stages || []).map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.order}. {st.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {missionStep === 1 && (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Travailleur (ID pro ou nom) *</label>
+                    <input
+                      required
+                      list="workers-datalist-modal"
+                      placeholder="ICDD-W-... ou nom"
+                      value={mWorkerRef}
+                      onChange={(e) => setMWorkerRef(e.target.value)}
+                      className={ICDD_INPUT_CLASS}
+                    />
+                    <datalist id="workers-datalist-modal">
+                      {missionRankedEvaluations.map((ev) => (
+                        <option key={ev.workerId} value={ev.workerProfessionalId || ev.workerId}>
+                          ★{ev.score} · {ev.workerName} ({ev.eligible ? 'Éligible' : ev.blockingReasons[0]?.message})
+                        </option>
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Équipe temporaire (optionnel)</label>
+                    <select value={mTempTeamId} onChange={(e) => setMTempTeamId(e.target.value)} className={ICDD_SELECT_CLASS}>
+                      <option value="">-- Aucune --</option>
+                      {activeTemporaryTeams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.teamCode} · {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {matchedMissionEval && (
+                  <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-1.5 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge tone={matchedMissionEval.eligible ? 'success' : 'warning'}>
+                        <Sparkles className="w-3 h-3" /> Score {matchedMissionEval.score} pts · {matchedMissionEval.workerName}
+                      </StatusBadge>
+                      <span className="text-slate-300">
+                        {matchedMissionEval.justifications.join(' · ') || `${matchedMissionEval.activeMissionCount} mission(s) active(s)`}
+                      </span>
+                    </div>
+                    {matchedMissionEval.warnings.map((w, i) => (
+                      <div key={i} className="text-amber-300 flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3" /> {w}
+                      </div>
+                    ))}
+                    {!matchedMissionEval.eligible && (
+                      <div className="space-y-1.5 text-rose-200 pt-1 border-t border-white/10">
+                        <div className="font-semibold flex items-center gap-1">
+                          <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                          {matchedMissionEval.blockingReasons.map((b) => b.message).join(' | ')}
+                        </div>
+                        {matchedMissionEval.canOverrideWithJustification && (
+                          <input
+                            placeholder="Motif explicite obligatoire (≥ 10 car.) pour forcer malgré conflit..."
+                            value={mOverrideReason}
+                            onChange={(e) => setMOverrideReason(e.target.value)}
+                            className={ICDD_INPUT_CLASS}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {missionStep === 2 && (
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Date d’échéance</label>
+                  <input type="date" value={mDue} onChange={(e) => setMDue(e.target.value)} className={ICDD_INPUT_CLASS} />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Instructions techniques</label>
+                  <textarea
+                    rows={3}
+                    placeholder="Consignes, matériaux, normes de finition..."
+                    value={mInstructions}
+                    onChange={(e) => setMInstructions(e.target.value)}
+                    className={ICDD_TEXTAREA_CLASS}
+                  />
+                </div>
+              </div>
+            )}
+          </StepFormWizard>
+        </ModalShell>
+      )}
+
+      {/* CREATE TEAM 3-STEP MODAL */}
+      {isCreateTeamOpen && (
+        <ModalShell
+          kicker="Modèle BOTH · PM"
+          title="Créer une équipe"
+          subtitle="Créez une équipe permanente ou temporaire puis sélectionnez ses membres."
+          onClose={() => setIsCreateTeamOpen(false)}
+          maxWidth="lg"
+        >
+          <StepFormWizard
+            steps={[
+              { id: 'identity', label: 'Identité' },
+              { id: 'lead', label: 'Chef d’équipe' },
+              { id: 'project', label: 'Projet & Validation' },
+            ]}
+            currentStep={teamStep}
+            onStepChange={setTeamStep}
+            canProceed={
+              teamStep === 0
+                ? Boolean(tName.trim())
+                : teamStep === 1
+                  ? Boolean(tLeadUid)
+                  : true
+            }
+            validationMessage={
+              teamStep === 0 && !tName.trim()
+                ? 'Indiquez le nom de l’équipe.'
+                : teamStep === 1 && !tLeadUid
+                  ? 'Sélectionnez un chef d’équipe authentifié.'
+                  : null
+            }
+            submitting={creatingTeam}
+            submitLabel="Créer l’équipe"
+            onSubmit={handleCreateTeam}
+            onCancel={() => setIsCreateTeamOpen(false)}
+          >
+            {teamStep === 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="sm:col-span-2">
+                  <label className={ICDD_LABEL_CLASS}>Nom de l’équipe *</label>
+                  <input
+                    required
+                    placeholder="Ex. Équipe Staff & Peinture A"
+                    value={tName}
+                    onChange={(e) => setTName(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Type</label>
+                  <select value={tType} onChange={(e) => setTType(e.target.value as TeamType)} className={ICDD_SELECT_CLASS}>
+                    <option value="permanent">Équipe habituelle (permanente)</option>
+                    <option value="temporary">Équipe temporaire (chantier)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Spécialité / département</label>
+                  <input value={tDept} onChange={(e) => setTDept(e.target.value)} className={ICDD_INPUT_CLASS} />
+                </div>
+              </div>
+            )}
+
+            {teamStep === 1 && (
+              <div className="space-y-3 text-xs">
+                <label className={ICDD_LABEL_CLASS}>Chef d’équipe (UID authentifié) *</label>
+                <select
+                  required
+                  value={tLeadUid}
+                  onChange={(e) => setTLeadUid(e.target.value)}
+                  className={ICDD_SELECT_CLASS}
+                >
+                  <option value="">-- Chef d’équipe (UID) * --</option>
+                  {leadCandidates.map((c) => (
+                    <option key={c.uid} value={c.uid}>
+                      {c.displayName} — {ROLE_LABELS[c.role] || c.role}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {teamStep === 2 && (
+              <div className="space-y-3 text-xs">
+                {tType === 'temporary' && (
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Associer à un projet (optionnel)</label>
+                    <select value={tProjectId} onChange={(e) => setTProjectId(e.target.value)} className={ICDD_SELECT_CLASS}>
+                      <option value="">-- Aucun projet --</option>
+                      {projects.map((p) => <option key={p.id} value={p.id}>{p.projectCode || p.id} · {p.name}</option>)}
+                    </select>
+                  </div>
+                )}
+                <AlertBanner tone="info">
+                  Après création, le sélecteur des membres s’ouvrira automatiquement pour ajouter vos travailleurs.
+                </AlertBanner>
+              </div>
+            )}
+          </StepFormWizard>
+        </ModalShell>
+      )}
+
+      {/* CREATE WORKER 3-STEP MODAL */}
+      {isCreateWorkerOpen && (
+        <ModalShell
+          kicker="Effectif ICDD · Fiche travailleur"
+          title="Enregistrer un travailleur"
+          subtitle="Activez un compte existant ou créez une fiche professionnelle."
+          onClose={() => setIsCreateWorkerOpen(false)}
+          maxWidth="lg"
+        >
+          <StepFormWizard
+            steps={[
+              { id: 'identity', label: 'Identité' },
+              { id: 'trade', label: 'Métier & Dispo' },
+              { id: 'contact', label: 'Contacts & Équipe' },
+            ]}
+            currentStep={workerStep}
+            onStepChange={setWorkerStep}
+            canProceed={workerStep === 0 ? Boolean(wName.trim() || wLinkedUid) : true}
+            validationMessage={
+              workerStep === 0 && !wName.trim() && !wLinkedUid
+                ? 'Saisissez un nom complet ou sélectionnez un compte utilisateur.'
+                : null
+            }
+            submitting={creatingWorker}
+            submitLabel={wLinkedUid ? 'Activer & Enregistrer' : 'Enregistrer'}
+            onSubmit={handleCreateWorker}
+            onCancel={() => setIsCreateWorkerOpen(false)}
+          >
+            {workerStep === 0 && (
+              <div className="space-y-3 text-xs">
+                {unlinkedWorkerUsers.length > 0 && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-emerald-300 mb-1.5">
+                      Lier un compte Travailleur en attente (optionnel)
+                    </label>
+                    <select
+                      value={wLinkedUid}
+                      onChange={(e) => {
+                        const uid = e.target.value;
+                        setWLinkedUid(uid);
+                        const found = unlinkedWorkerUsers.find((c) => c.uid === uid);
+                        if (found) {
+                          setWName(found.displayName);
+                          if (found.email) setWEmail(found.email);
+                          if (found.phone) setWPhone(found.phone);
+                        }
+                      }}
+                      className={ICDD_SELECT_CLASS}
+                    >
+                      <option value="">-- Créer sans compte lié ou sélectionner un utilisateur --</option>
+                      {unlinkedWorkerUsers.map((u) => (
+                        <option key={u.uid} value={u.uid}>
+                          {u.displayName}{u.email ? ` (${u.email})` : ''} — Rôle Travailleur
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Nom complet *</label>
+                  <input
+                    required
+                    placeholder="Nom et prénom"
+                    value={wName}
+                    onChange={(e) => setWName(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+              </div>
+            )}
+
+            {workerStep === 1 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Métier principal (référentiel)</label>
+                  <select
+                    value={wTradeId}
+                    onChange={(e) => {
+                      const tid = e.target.value;
+                      setWTradeId(tid);
+                      const found = activeTrades.find((t) => t.id === tid);
+                      if (found) setWTitle(found.name);
+                    }}
+                    className={ICDD_SELECT_CLASS}
+                  >
+                    <option value="">-- Métier principal --</option>
+                    {activeTrades.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        [{t.code}] {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Fonction principale</label>
+                  <input value={wTitle} onChange={(e) => setWTitle(e.target.value)} className={ICDD_INPUT_CLASS} />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Spécialité</label>
+                  <input value={wSpec} onChange={(e) => setWSpec(e.target.value)} className={ICDD_INPUT_CLASS} />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Disponibilité</label>
+                  <select
+                    value={wAvailability}
+                    onChange={(e) => setWAvailability(e.target.value as WorkerAvailability)}
+                    className={ICDD_SELECT_CLASS}
+                  >
+                    {Object.entries(WORKER_AVAILABILITY_LABELS).map(([k, label]) => (
+                      <option key={k} value={k}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className={ICDD_LABEL_CLASS}>Spécialités secondaires (virgules)</label>
+                  <input value={wSecondarySpecs} onChange={(e) => setWSecondarySpecs(e.target.value)} className={ICDD_INPUT_CLASS} />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className={ICDD_LABEL_CLASS}>Compétences (virgules)</label>
+                  <input value={wSkills} onChange={(e) => setWSkills(e.target.value)} className={ICDD_INPUT_CLASS} />
+                </div>
+              </div>
+            )}
+
+            {workerStep === 2 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Téléphone pro</label>
+                  <input placeholder="+243 ..." value={wPhone} onChange={(e) => setWPhone(e.target.value)} className={ICDD_INPUT_CLASS} />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Email pro</label>
+                  <input type="email" placeholder="email@..." value={wEmail} onChange={(e) => setWEmail(e.target.value)} className={ICDD_INPUT_CLASS} />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className={ICDD_LABEL_CLASS}>Équipe habituelle (permanente)</label>
+                  <select value={wTeamId} onChange={(e) => setWTeamId(e.target.value)} className={ICDD_SELECT_CLASS}>
+                    <option value="">-- Non rattaché --</option>
+                    {teams.filter((t) => t.type !== 'temporary').map((t) => (
+                      <option key={t.id} value={t.id}>{t.teamCode} · {t.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+          </StepFormWizard>
+        </ModalShell>
       )}
 
       {editingProject && (
@@ -1960,6 +2423,18 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
             linkedOrder={linkedOrder}
             quotes={quotes}
             defaultDepositPercent={settings.defaultDepositPercent ?? 50}
+            canManageClientAccess={canManageClientAccess}
+            onIssueClientToken={async (order, validityDays) => {
+              const issuer = userProfile?.displayName || user?.displayName || 'ICDD';
+              const { token } = await issueClientAccessToken(order, validityDays, issuer);
+              const url = `${window.location.origin}/musala/client?order=${encodeURIComponent(order.orderCode)}`;
+              onNotify(`Accès secret généré pour ${order.orderCode}.`);
+              return { token, url };
+            }}
+            onRevokeClientToken={async (order) => {
+              await revokeClientAccessToken(order);
+              onNotify(`Accès portail révoqué pour ${order.orderCode}.`);
+            }}
             onLinkQuote={async ({ quoteId, quoteCode, depositPercent }) => {
               await updateQuoteFull(quoteId, {
                 projectId: currentProj.id,
@@ -2190,31 +2665,32 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
         const currency = previewOrder.currency || 'USD';
         return (
           <ModalShell
-            title={`Détail pré-conversion — ${previewOrder.orderCode}`}
+            kicker={`Pré-conversion · ${previewOrder.orderCode}`}
+            title="Détail de la commande client"
             subtitle={`${previewOrder.clientName} · ${previewOrder.siteLocation}`}
             onClose={() => setPreviewOrder(null)}
             maxWidth="xl"
           >
             <div className="space-y-3 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
-                  <div className="text-[10px] text-slate-400 uppercase">Prestation & Catégorie</div>
-                  <div className="font-bold text-white mt-0.5">
+              <dl className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/10 rounded-2xl bg-white/[0.03] border border-white/10 overflow-hidden">
+                <div className="p-3.5">
+                  <dt className="text-[10px] font-mono text-slate-400 uppercase">Prestation & Catégorie</dt>
+                  <dd className="font-bold text-white mt-0.5">
                     {previewOrder.serviceType} ({previewOrder.category})
-                  </div>
+                  </dd>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
-                  <div className="text-[10px] text-slate-400 uppercase">Statut & Référence devis</div>
-                  <div className="font-bold text-sky-300 mt-0.5">
+                <div className="p-3.5">
+                  <dt className="text-[10px] font-mono text-slate-400 uppercase">Statut & Référence devis</dt>
+                  <dd className="font-bold text-[#00D7FF] mt-0.5">
                     {ORDER_STATUS_LABELS[previewOrder.status]}{' '}
                     {previewOrder.quoteReference ? `· ${previewOrder.quoteReference}` : ''}
-                  </div>
+                  </dd>
                 </div>
-              </div>
+              </dl>
 
-              <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10 space-y-2">
+              <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-amber-300 uppercase font-bold">
+                  <span className="font-mono text-[10px] text-amber-300 uppercase font-bold">
                     Synthèse financière & prérequis D2 (lecture seule PM)
                   </span>
                   <StatusBadge tone={previewReadiness.depositPaid ? 'success' : 'warning'}>
@@ -2222,44 +2698,41 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                     {previewReadiness.depositPaid ? 'Atteint' : 'Insuffisant'}
                   </StatusBadge>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                  <div className="p-2 rounded-lg bg-slate-900/80 border border-white/10">
-                    <div className="text-slate-400">Estimatif</div>
-                    <div className="font-bold text-white">
+                <dl className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/10 rounded-xl bg-slate-950/70 border border-white/10 overflow-hidden text-[11px]">
+                  <div className="p-2.5">
+                    <dt className="text-slate-400">Estimatif</dt>
+                    <dd className="font-mono font-bold text-white tabular-nums mt-0.5">
                       {previewOrder.estimatedAmount ?? 0} {currency}
-                    </div>
+                    </dd>
                   </div>
-                  <div className="p-2 rounded-lg bg-slate-900/80 border border-white/10">
-                    <div className="text-slate-400">Devis accepté</div>
-                    <div className="font-bold text-white">
+                  <div className="p-2.5">
+                    <dt className="text-slate-400">Devis accepté</dt>
+                    <dd className="font-mono font-bold text-white tabular-nums mt-0.5">
                       {previewOrder.acceptedAmount ?? 0} {currency}
-                    </div>
+                    </dd>
                   </div>
-                  <div className="p-2 rounded-lg bg-slate-900/80 border border-white/10">
-                    <div className="text-slate-400">Acompte requis</div>
-                    <div className="font-bold text-amber-300">
+                  <div className="p-2.5">
+                    <dt className="text-slate-400">Acompte requis</dt>
+                    <dd className="font-mono font-bold text-amber-300 tabular-nums mt-0.5">
                       {previewReadiness.requiredDepositAmount} {currency}
-                    </div>
+                    </dd>
                   </div>
-                  <div className="p-2 rounded-lg bg-slate-900/80 border border-white/10">
-                    <div className="text-slate-400">Total encaissé</div>
-                    <div className="font-bold text-emerald-300">
+                  <div className="p-2.5">
+                    <dt className="text-slate-400">Total encaissé</dt>
+                    <dd className="font-mono font-bold text-emerald-300 tabular-nums mt-0.5">
                       {previewReadiness.recordedPaymentTotal} {currency}
-                    </div>
+                    </dd>
                   </div>
-                </div>
+                </dl>
                 {Array.isArray(previewOrder.paymentHistory) && previewOrder.paymentHistory.length > 0 && (
-                  <div className="space-y-1 pt-1 border-t border-white/10 text-[11px] text-slate-300">
-                    <div className="text-[10px] text-slate-400 uppercase font-semibold">
-                      Paiements enregistrés ({previewOrder.paymentHistory.length})
-                    </div>
+                  <div className="divide-y divide-white/10 pt-1 border-t border-white/10 text-[11px] text-slate-300">
                     {previewOrder.paymentHistory.map((p) => (
-                      <div key={p.id} className="flex flex-wrap justify-between gap-2">
+                      <div key={p.id} className="py-1.5 flex flex-wrap justify-between gap-2">
                         <span>
                           {p.date} · {p.method}
                           {p.reference ? ` (${p.reference})` : ''}
                         </span>
-                        <span className="font-bold text-emerald-300">
+                        <span className="font-mono font-bold text-emerald-300 tabular-nums">
                           {p.amount} {p.currency || currency}
                         </span>
                       </div>
@@ -2267,7 +2740,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                   </div>
                 )}
                 {previewNeedsDerog && (
-                  <div className="pt-1 border-t border-white/10 space-y-1 text-[11px] text-amber-200">
+                  <div className="pt-2 border-t border-white/10 space-y-1.5 text-[11px] text-amber-200">
                     {previewReadiness.blockingReasons.map((reason, idx) => (
                       <div key={idx} className="flex items-center gap-1.5">
                         <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -2291,28 +2764,30 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                 )}
               </div>
 
-              <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10">
-                <div className="text-[10px] text-slate-400 uppercase mb-1">Description technique</div>
+              <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10">
+                <div className="font-mono text-[10px] text-slate-400 uppercase mb-1">Description technique</div>
                 <p className="text-slate-200 leading-relaxed">{previewOrder.description || '—'}</p>
               </div>
+
               {constats.filter((c) => c.orderId === previewOrder.id).length > 0 && (
-                <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10 space-y-1.5">
-                  <div className="text-[10px] text-sky-300 uppercase font-bold">Constats terrain liés</div>
+                <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-1.5">
+                  <div className="font-mono text-[10px] text-[#00D7FF] uppercase font-bold">Constats terrain liés</div>
                   {constats
                     .filter((c) => c.orderId === previewOrder.id)
                     .map((c) => (
                       <div key={c.id} className="text-slate-300">
-                        <span className="font-mono text-sky-300">{c.constatCode}</span> · {c.dayLabel} {c.proposedDate} ·{' '}
+                        <span className="font-mono text-[#00D7FF]">{c.constatCode}</span> · {c.dayLabel} {c.proposedDate} ·{' '}
                         <strong>{c.status}</strong> {c.measurements ? `— Mesures : ${c.measurements}` : ''}
                       </div>
                     ))}
                 </div>
               )}
-              <div className="pt-2 border-t border-white/10 flex justify-end gap-2">
+
+              <div className="pt-3 border-t border-white/10 flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setPreviewOrder(null)}
-                  className="px-4 py-2 rounded-xl bg-white/5 text-slate-300 font-semibold cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-2xl bg-white/[0.05] text-slate-300 font-semibold cursor-pointer"
                 >
                   Fermer
                 </button>
@@ -2320,7 +2795,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
                   type="button"
                   onClick={() => handleConvertOrder(previewOrder)}
                   disabled={convertingOrderId === previewOrder.id || (previewNeedsDerog && !previewAllowDerog)}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-bold cursor-pointer"
+                  className="min-h-[44px] px-5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-bold cursor-pointer"
                 >
                   Convertir en projet
                 </button>

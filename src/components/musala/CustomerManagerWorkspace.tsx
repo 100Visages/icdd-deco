@@ -15,7 +15,6 @@ import {
   Lock,
   Users,
   AlertCircle,
-  ArrowRight,
 } from 'lucide-react';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
@@ -51,7 +50,19 @@ import {
   ORDER_STATUS_LABELS,
   WORKER_AVAILABILITY_LABELS,
 } from '../../utils/musalaHelpers';
-import { StatCard, StatusBadge } from '../shared/ui';
+import {
+  AlertBanner,
+  EmptyState,
+  ICDD_INPUT_CLASS,
+  ICDD_LABEL_CLASS,
+  ICDD_SELECT_CLASS,
+  ICDD_TEXTAREA_CLASS,
+  ModalShell,
+  SectionCard,
+  StatCard,
+  StatusBadge,
+  StepFormWizard,
+} from '../shared/ui';
 
 interface CustomerManagerWorkspaceProps {
   onNotify: (msg: string) => void;
@@ -82,6 +93,8 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
 
   const [selectedOrderId, setSelectedOrderId] = useState<string>('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [createStep, setCreateStep] = useState(0);
+  const [creatingOrder, setCreatingOrder] = useState(false);
 
   // Create order form
   const [clientName, setClientName] = useState('');
@@ -125,7 +138,9 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
     url: string;
   } | null>(null);
 
-  // Publish to client portal form
+  // Publish to client portal form (3-step wizard)
+  const [pubStep, setPubStep] = useState(0);
+  const [publishing, setPublishing] = useState(false);
   const [pubTitle, setPubTitle] = useState('');
   const [pubBody, setPubBody] = useState('');
   const [pubType, setPubType] = useState<PublishedClientMessage['type']>('update');
@@ -156,11 +171,17 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
     setQuoteAcceptedDraft(Boolean(selectedOrder.quoteAccepted));
     setDepositPaidDraft(Boolean(selectedOrder.depositPaid));
     setConstatValidatedDraft(Boolean(selectedOrder.constatValidated));
+    setPubStep(0);
   }, [selectedOrder?.id, selectedOrder?.updatedAt]);
 
-  const handleCreateOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const closeCreateModal = () => {
+    setIsCreateOpen(false);
+    setCreateStep(0);
+  };
+
+  const handleCreateOrder = async () => {
     if (!user || !clientName.trim() || !clientPhone.trim()) return;
+    setCreatingOrder(true);
     try {
       let code: string;
       try {
@@ -205,11 +226,13 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
       setSiteLocation('');
       setDescription('');
       setEstimatedAmount('');
-      setIsCreateOpen(false);
+      closeCreateModal();
       onNotify(`Commande ${code} créée avec succès.`);
     } catch (err) {
       console.error(err);
       onNotify('Erreur lors de la création de la commande.');
+    } finally {
+      setCreatingOrder(false);
     }
   };
 
@@ -321,7 +344,7 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
       onNotify(
         `Paiement de ${res.entry.amount} ${res.entry.currency} enregistré (${
           res.summary.depositThresholdMet
-            ? 'seuil acompte atteint ✓'
+            ? 'seuil acompte atteint'
             : `total ${res.nextTotal}/${res.summary.requiredDepositAmount} ${res.entry.currency}`
         }).`
       );
@@ -339,7 +362,6 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
     try {
       const issuer = userProfile?.displayName || user?.displayName || 'ICDD';
       const { token } = await issueClientAccessToken(order, validityDays, issuer);
-      // Do NOT embed plaintext secret token in URL query string (prevents browser history/log leakage)
       const url = `${window.location.origin}/musala/client?order=${encodeURIComponent(order.orderCode)}`;
       setIssuedTokenBanner({ orderCode: order.orderCode, token, url });
       onNotify(`Nouvel accès secret généré pour ${order.orderCode}. Transmettez le lien et le code séparément.`);
@@ -360,12 +382,12 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
     }
   };
 
-  const handlePublishUpdate = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handlePublishUpdate = async () => {
     if (!selectedOrder?.activeAccessTokenHash) {
       onNotify("Générez d'abord un lien d'accès secret pour cette commande.");
       return;
     }
+    setPublishing(true);
     try {
       const hash = selectedOrder.activeAccessTokenHash;
       const existingSnap = await getDoc(doc(db, 'musala_client_views', hash));
@@ -392,7 +414,6 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
         });
       }
 
-      // Only stages explicitly marked publishedToClient are exposed!
       const publishedStages = linkedProject
         ? linkedProject.stages
             .filter((s) => s.publishedToClient)
@@ -406,7 +427,6 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
             }))
         : [];
 
-      // Eligible AFTER_MISSION review targets: ONLY validated/closed missions on this project
       const eligibleReviews: EligibleReviewTarget[] = linkedProject
         ? assignments
             .filter(
@@ -496,10 +516,13 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
       setPubBody('');
       setPubPhotoUrl('');
       setPubPhotoTitle('');
+      setPubStep(0);
       onNotify(`Portail client mis à jour pour ${selectedOrder.orderCode}.`);
     } catch (err) {
       console.error(err);
       onNotify('Erreur lors de la publication vers le portail client.');
+    } finally {
+      setPublishing(false);
     }
   };
 
@@ -518,7 +541,7 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
     );
     try {
       await saveProject({ ...linkedProject, stages: updatedStages });
-      onNotify('Visibilité client de l’étape mise à jour. Cliquez sur "Publier sur le portail" pour synchroniser.');
+      onNotify('Visibilité client de l’étape mise à jour. Publiez sur le portail pour synchroniser.');
     } catch (err) {
       console.error(err);
       onNotify("Impossible de modifier la publication de l'étape.");
@@ -536,56 +559,54 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
     (o) => o.status === 'ready_for_project' || o.status === 'converted_to_project'
   ).length;
 
+  const createCanProceed =
+    createStep === 0
+      ? Boolean(clientName.trim() && clientPhone.trim())
+      : createStep === 1
+        ? Boolean(siteLocation.trim() || serviceType.trim())
+        : true;
+
+  const createValidationMessage =
+    createStep === 0 && (!clientName.trim() || !clientPhone.trim())
+      ? 'Indiquez le nom complet et le numéro de téléphone / WhatsApp du client.'
+      : null;
+
   return (
     <div className="space-y-6">
-      {/* CM COMMERCIAL DESK: 3-STEP WORKFLOW STRIP */}
-      <div className="rounded-2xl bg-sky-950/25 border border-sky-400/25 p-4 space-y-3.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-              Bureau Commercial · Circuit client
+      {/* 01 · CM WORKFLOW OVERVIEW */}
+      <SectionCard
+        kicker="01 · Bureau Commercial · Circuit client"
+        title="Prise de commande, constats & suivi portail"
+        subtitle="De la demande initiale jusqu’à la publication client. La conversion en projet et le pilotage technique relèvent du Project Manager."
+        accent="sky"
+        action={<StatusBadge tone="accent">Constats : Mar · Jeu · Sam</StatusBadge>}
+      >
+        <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-white/10 -mx-2">
+          <div className="px-3 py-2 flex items-start gap-3">
+            <span className="font-mono text-xs font-extrabold text-[#00D7FF] tabular-nums pt-0.5">01</span>
+            <div className="min-w-0">
+              <div className="font-display text-xs font-bold text-white">Réception & complétude</div>
+              <p className="text-[11px] text-slate-400 mt-0.5">Client, besoin technique, localisation & canal préféré</p>
             </div>
-            <p className="text-xs text-slate-300 mt-0.5">
-              De la prise de commande jusqu’à la publication sur le portail client. La conversion en projet et le pilotage technique relèvent du Project Manager.
-            </p>
           </div>
-          <StatusBadge tone="accent">Constats : Mar · Jeu · Sam</StatusBadge>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
-          <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/65 border border-sky-400/20">
-            <span className="w-7 h-7 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 font-mono text-xs font-extrabold flex items-center justify-center shrink-0">
-              1
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="font-bold text-white">Réception & complétude</div>
-              <div className="text-[11px] text-slate-400 truncate">Client, besoin, site & contact</div>
+          <div className="px-3 py-2 flex items-start gap-3">
+            <span className="font-mono text-xs font-extrabold text-[#00D7FF] tabular-nums pt-0.5">02</span>
+            <div className="min-w-0">
+              <div className="font-display text-xs font-bold text-white">Constat D1 (Mar · Jeu · Sam)</div>
+              <p className="text-[11px] text-slate-400 mt-0.5">Proposition de créneau & prise de mesures terrain</p>
             </div>
-            <ArrowRight className="w-3.5 h-3.5 text-sky-400/70 hidden md:block shrink-0" />
           </div>
-          <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/65 border border-sky-400/20">
-            <span className="w-7 h-7 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 font-mono text-xs font-extrabold flex items-center justify-center shrink-0">
-              2
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="font-bold text-white">Constat D1 (Mar · Jeu · Sam)</div>
-              <div className="text-[11px] text-slate-400 truncate">Rendez-vous & prise de mesures</div>
-            </div>
-            <ArrowRight className="w-3.5 h-3.5 text-sky-400/70 hidden md:block shrink-0" />
-          </div>
-          <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/65 border border-sky-400/20">
-            <span className="w-7 h-7 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 font-mono text-xs font-extrabold flex items-center justify-center shrink-0">
-              3
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="font-bold text-white">Devis, paiements & portail</div>
-              <div className="text-[11px] text-slate-400 truncate">Code secret & suivi client</div>
+          <div className="px-3 py-2 flex items-start gap-3">
+            <span className="font-mono text-xs font-extrabold text-[#00D7FF] tabular-nums pt-0.5">03</span>
+            <div className="min-w-0">
+              <div className="font-display text-xs font-bold text-white">Devis, paiements & portail</div>
+              <p className="text-[11px] text-slate-400 mt-0.5">Encaissements tracés, code secret & suivi client</p>
             </div>
           </div>
         </div>
-      </div>
+      </SectionCard>
 
-      {/* CM QUICK METRICS */}
+      {/* CM METRICS */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <StatCard
           accent="sky"
@@ -610,23 +631,23 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
         />
       </div>
 
+      {/* HEADER ACTIONS */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
-            <ClipboardList className="w-5 h-5 text-sky-300" />
-            <span>Commandes, Constats & Portail Client ({orders.length})</span>
+          <h2 className="font-display text-lg font-extrabold text-white tracking-tight">
+            Commandes, Constats & Portail Client ({orders.length})
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Sélectionnez une commande à gauche pour planifier son constat, enregistrer les paiements ou publier le suivi client.
+            Sélectionnez une commande pour planifier son constat, enregistrer les paiements ou publier le suivi client.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
           <button
             type="button"
             onClick={() => setShowWorkerAvailability((prev) => !prev)}
-            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-white/15 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[44px] px-4 py-2 rounded-2xl bg-slate-950/80 hover:bg-slate-900 text-slate-200 text-xs font-bold border border-white/15 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Users className="w-4 h-4 text-sky-300" />
+            <Users className="w-4 h-4 text-[#00D7FF]" />
             <span>
               {showWorkerAvailability
                 ? 'Masquer disponibilités'
@@ -635,8 +656,11 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
           </button>
           <button
             type="button"
-            onClick={() => setIsCreateOpen(true)}
-            className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white text-xs font-extrabold border border-sky-400/40 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 shadow-lg shadow-sky-950/30"
+            onClick={() => {
+              setCreateStep(0);
+              setIsCreateOpen(true);
+            }}
+            className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-extrabold border border-[#00D7FF]/35 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_10px_25px_rgba(0,94,166,0.35)]"
           >
             <Plus className="w-4 h-4" />
             <span>Nouvelle Commande</span>
@@ -644,20 +668,15 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
         </div>
       </div>
 
-      {/* READ-ONLY WORKER AVAILABILITY & SKILLS PANEL FOR CM */}
+      {/* READ-ONLY WORKER AVAILABILITY */}
       {showWorkerAvailability && (
-        <div className="p-4 rounded-2xl bg-slate-950/85 border border-white/15 space-y-3 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-black text-white flex items-center gap-2">
-              <Users className="w-4 h-4 text-sky-300" />
-              <span>Techniciens & disponibilités ICDD (consultation seule — l’affectation relève du PM)</span>
-            </div>
-            <StatusBadge tone="info">
-              {workers.filter((w) => w.status === 'active' && (w.availability || 'available') === 'available').length}{' '}
-              disponible(s)
-            </StatusBadge>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto">
+        <SectionCard
+          kicker="Consultation seule · Affectation par le PM"
+          title="Techniciens & disponibilités ICDD"
+          accent="sky"
+          action={<StatusBadge tone="info">{availableWorkersCount} disponible(s)</StatusBadge>}
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto custom-scrollbar text-xs">
             {workers
               .filter((w) => w.status === 'active')
               .map((w) => {
@@ -665,7 +684,7 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
                 return (
                   <div
                     key={w.id}
-                    className="p-3 rounded-xl bg-slate-900/75 border border-white/10 space-y-1"
+                    className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 space-y-1"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-white truncate">{w.fullName}</span>
@@ -688,88 +707,103 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
                 );
               })}
           </div>
-        </div>
+        </SectionCard>
       )}
 
       {/* ONE-TIME PLAINTEXT TOKEN BANNER */}
       {issuedTokenBanner && (
-        <div className="p-5 rounded-2xl bg-emerald-950/85 border border-emerald-400/50 space-y-3 text-xs shadow-xl">
-          <div className="flex items-center justify-between gap-2">
-            <div className="font-black text-emerald-200 flex items-center gap-2">
-              <KeyRound className="w-4 h-4" />
-              <span>Accès secret généré pour {issuedTokenBanner.orderCode} (affiché une seule fois)</span>
-            </div>
+        <AlertBanner
+          tone="success"
+          title={`Accès secret généré pour ${issuedTokenBanner.orderCode} (affiché une seule fois)`}
+          action={
             <button
+              type="button"
               onClick={() => setIssuedTokenBanner(null)}
-              className="text-emerald-300 hover:text-white text-[11px] font-bold cursor-pointer"
+              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-emerald-100 text-xs font-bold cursor-pointer"
             >
               Fermer
             </button>
-          </div>
-          <p className="text-emerald-100/90">
-            Seule l’empreinte SHA-256 est stockée en base. Copiez ce code et ce lien pour les transmettre au client (WhatsApp / téléphone / email) :
-          </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-            <div className="p-2.5 rounded-xl bg-slate-950/90 border border-white/15 flex items-center justify-between gap-2">
-              <span className="font-mono text-sky-200 truncate">{issuedTokenBanner.token}</span>
-              <button
-                onClick={() => {
-                  navigator.clipboard.writeText(issuedTokenBanner.token);
-                  onNotify('Identifiant secret copié.');
-                }}
-                className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-white flex items-center gap-1 cursor-pointer flex-shrink-0"
-              >
-                <Copy className="w-3.5 h-3.5" /> Code
-              </button>
+          }
+        >
+          <div className="space-y-2.5 mt-1">
+            <p className="text-emerald-100/90">
+              Seule l’empreinte SHA-256 est stockée en base. Transmettez ce lien et ce code séparément au client :
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              <div className="p-2.5 rounded-xl bg-slate-950/90 border border-white/15 flex items-center justify-between gap-2">
+                <span className="font-mono text-sky-200 truncate">{issuedTokenBanner.token}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(issuedTokenBanner.token);
+                    onNotify('Identifiant secret copié.');
+                  }}
+                  className="min-h-[36px] px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white inline-flex items-center gap-1 cursor-pointer shrink-0 font-bold"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Code
+                </button>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-950/90 border border-white/15 flex items-center justify-between gap-2">
+                <span className="font-mono text-sky-200 truncate">{issuedTokenBanner.url}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(issuedTokenBanner.url);
+                    onNotify('Lien portail client copié.');
+                  }}
+                  className="min-h-[36px] px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white inline-flex items-center gap-1 cursor-pointer shrink-0 font-bold"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Lien
+                </button>
+              </div>
             </div>
-            <div className="p-2.5 rounded-xl bg-slate-950/90 border border-white/15 flex items-center justify-between gap-2">
-              <span className="font-mono text-sky-200 truncate">{issuedTokenBanner.url}</span>
-              <button
-                onClick={() => {
-                  navigator.clipboard.writeText(issuedTokenBanner.url);
-                  onNotify('Lien portail client copié.');
-                }}
-                className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-white flex items-center gap-1 cursor-pointer flex-shrink-0"
-              >
-                <Copy className="w-3.5 h-3.5" /> Lien
-              </button>
-            </div>
           </div>
-        </div>
+        </AlertBanner>
       )}
 
+      {/* MAIN MASTER-DETAIL GRID */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* LEFT: ORDERS LIST */}
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {loading ? (
-            <div className="p-6 text-center text-xs text-slate-400">Chargement des commandes...</div>
+            <SectionCard>
+              <p className="text-center text-xs text-slate-400 py-6">Chargement des commandes...</p>
+            </SectionCard>
           ) : orders.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-xs text-slate-400">
-              Aucune commande enregistrée. Créez la première demande reçue par WhatsApp ou téléphone.
-            </div>
+            <EmptyState
+              icon={<ClipboardList className="w-5 h-5" />}
+              title="Aucune commande enregistrée"
+              description="Créez la première demande reçue par WhatsApp, téléphone ou email."
+            />
           ) : (
             orders.map((ord) => {
               const isSelected = selectedOrder?.id === ord.id;
               return (
                 <button
                   key={ord.id}
+                  type="button"
                   onClick={() => setSelectedOrderId(ord.id)}
-                  className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer space-y-1.5 ${
+                  className={`w-full text-left p-4 rounded-[20px] border transition-all cursor-pointer space-y-1.5 min-h-[44px] ${
                     isSelected
-                      ? 'bg-[#005EA6]/25 border-sky-400/70 shadow-lg'
-                      : 'bg-slate-950/80 border-white/10 hover:border-white/25'
+                      ? 'bg-[#005EA6]/25 border-[#00D7FF]/55 shadow-[0_10px_28px_rgba(0,94,166,0.25)]'
+                      : 'bg-slate-950/75 border-white/12 hover:border-white/25'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[11px] font-black text-sky-300">{ord.orderCode}</span>
-                    <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-bold text-slate-200">
+                    <span className="font-mono text-[11px] font-bold text-[#00D7FF] tabular-nums">{ord.orderCode}</span>
+                    <StatusBadge tone={ord.activeAccessTokenHash ? 'success' : 'neutral'}>
                       {ORDER_STATUS_LABELS[ord.status]}
-                    </span>
+                    </StatusBadge>
                   </div>
-                  <div className="text-sm font-bold text-white">{ord.clientName}</div>
-                  <div className="text-[11px] text-slate-400 flex items-center gap-3">
-                    <span className="flex items-center gap-1"><MapPin className="w-3 h-3" /> {ord.siteLocation}</span>
-                    <span className="flex items-center gap-1"><Phone className="w-3 h-3" /> {ord.clientPhone}</span>
+                  <div className="font-display text-sm font-bold text-white truncate">{ord.clientName}</div>
+                  <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <MapPin className="w-3 h-3 shrink-0" /> {ord.siteLocation}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                      <Phone className="w-3 h-3 shrink-0" /> {ord.clientPhone}
+                    </span>
                   </div>
                 </button>
               );
@@ -780,622 +814,731 @@ export const CustomerManagerWorkspace: React.FC<CustomerManagerWorkspaceProps> =
         {/* RIGHT: SELECTED ORDER DETAIL */}
         <div className="lg:col-span-2 space-y-5">
           {!selectedOrder ? (
-            <div className="p-12 rounded-2xl bg-slate-950/70 border border-white/10 text-center text-xs text-slate-400">
-              Sélectionnez une commande pour gérer son constat, son lien secret et sa publication client.
-            </div>
+            <EmptyState
+              icon={<ClipboardList className="w-5 h-5" />}
+              title="Sélectionnez une commande"
+              description="Gérez son constat technique, son dossier commercial, son lien secret et la publication vers le portail client."
+            />
           ) : (
             <>
-              {/* Header & Commercial status */}
-              <div className="p-5 rounded-2xl bg-slate-950/85 border border-white/15 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <div className="font-mono text-xs text-sky-300 font-black">{selectedOrder.orderCode}</div>
-                    <h3 className="text-lg font-black text-white">{selectedOrder.clientName}</h3>
-                    <p className="text-xs text-slate-400">
-                      {selectedOrder.serviceType} • {selectedOrder.siteLocation} • Reçue le {selectedOrder.receivedDate}
-                    </p>
-                  </div>
+              {/* 02 · HEADER & COMMERCIAL STATUS */}
+              <SectionCard
+                kicker={`02 · Dossier commande · ${selectedOrder.orderCode}`}
+                title={selectedOrder.clientName}
+                subtitle={`${selectedOrder.serviceType} · ${selectedOrder.siteLocation} · Reçue le ${selectedOrder.receivedDate}`}
+                accent="sky"
+                action={
                   <select
+                    aria-label="Statut de la commande"
                     value={selectedOrder.status}
                     onChange={(e) => handleStatusChange(selectedOrder, e.target.value as MusalaOrderStatus)}
-                    className="px-3 py-2 rounded-xl bg-slate-900 border border-white/20 text-xs font-bold text-white"
+                    className={`${ICDD_SELECT_CLASS} sm:w-auto font-bold`}
                   >
                     {Object.entries(ORDER_STATUS_LABELS).map(([k, lbl]) => (
                       <option key={k} value={k}>{lbl}</option>
                     ))}
                   </select>
-                </div>
-                {selectedOrder.description && (
-                  <p className="text-xs text-slate-300 bg-slate-900/70 p-3 rounded-xl border border-white/5">
-                    {selectedOrder.description}
-                  </p>
-                )}
-                {commercialCompleteness && (
-                  <div
-                    className={`p-3 rounded-xl border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
-                      commercialCompleteness.complete
-                        ? 'bg-emerald-950/30 border-emerald-500/30 text-emerald-200'
-                        : 'bg-amber-950/30 border-amber-500/30 text-amber-200'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      {commercialCompleteness.complete ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                      ) : (
-                        <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                }
+              >
+                <div className="space-y-4 text-xs">
+                  {selectedOrder.description && (
+                    <p className="text-slate-300 leading-relaxed bg-white/[0.03] p-3.5 rounded-2xl border border-white/10">
+                      {selectedOrder.description}
+                    </p>
+                  )}
+
+                  {commercialCompleteness && (
+                    <AlertBanner
+                      tone={commercialCompleteness.complete ? 'success' : 'warning'}
+                      action={
+                        <StatusBadge tone={commercialCompleteness.complete ? 'success' : 'warning'}>
+                          {commercialCompleteness.complete ? 'Prêt pour devis' : 'Incomplet'}
+                        </StatusBadge>
+                      }
+                    >
+                      <strong>Complétude commerciale avant devis :</strong>{' '}
+                      {commercialCompleteness.complete
+                        ? 'Dossier complet (coordonnées, besoin et constat D1 enregistrés).'
+                        : `Éléments manquants : ${commercialCompleteness.missingItems.join(', ')}.`}
+                    </AlertBanner>
+                  )}
+
+                  {canFinancials ? (
+                    <>
+                      {(() => {
+                        const paySummary = computeOrderPaymentSummary(
+                          selectedOrder,
+                          settings.defaultDepositPercent ?? 50
+                        );
+                        return (
+                          <dl className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/10 rounded-2xl bg-white/[0.03] border border-white/10 overflow-hidden">
+                            <div className="p-3">
+                              <dt className="text-[10px] font-mono uppercase text-slate-400">Seuil D2 requis</dt>
+                              <dd className="font-mono font-bold text-[#00D7FF] tabular-nums mt-0.5">
+                                {paySummary.requiredDepositPercent}%
+                              </dd>
+                            </div>
+                            <div className="p-3">
+                              <dt className="text-[10px] font-mono uppercase text-slate-400">Montant référence</dt>
+                              <dd className="font-mono font-bold text-white tabular-nums mt-0.5">
+                                {paySummary.referenceAmount > 0 ? `${paySummary.referenceAmount} ${paySummary.currency}` : '—'}
+                              </dd>
+                            </div>
+                            <div className="p-3">
+                              <dt className="text-[10px] font-mono uppercase text-slate-400">Encaissé</dt>
+                              <dd className="font-mono font-bold text-emerald-300 tabular-nums mt-0.5">
+                                {paySummary.recordedPaymentTotal} {paySummary.currency}
+                              </dd>
+                            </div>
+                            <div className="p-3">
+                              <dt className="text-[10px] font-mono uppercase text-slate-400">Reste à payer</dt>
+                              <dd className="font-mono font-bold text-amber-300 tabular-nums mt-0.5">
+                                {paySummary.referenceAmount > 0 ? `${paySummary.remainingAmount} ${paySummary.currency}` : '—'}
+                              </dd>
+                            </div>
+                          </dl>
+                        );
+                      })()}
+
+                      {quoteTermsLocked && (
+                        <AlertBanner tone="warning">
+                          Devis accepté et verrouillé ({selectedOrder.acceptedAmount} {selectedOrder.currency || 'USD'}). Seuls le DG ou le Propriétaire peuvent réviser le montant accepté ; utilisez le formulaire d’encaissement ci-dessous pour enregistrer de nouveaux paiements traçables.
+                        </AlertBanner>
                       )}
-                      <span>
-                        <strong>Complétude commerciale avant devis :</strong>{' '}
-                        {commercialCompleteness.complete
-                          ? 'Dossier complet (coordonnées, besoin et constat D1 enregistrés).'
-                          : `Éléments manquants : ${commercialCompleteness.missingItems.join(', ')}.`}
-                      </span>
-                    </div>
-                    <StatusBadge tone={commercialCompleteness.complete ? 'success' : 'warning'}>
-                      {commercialCompleteness.complete ? 'Prêt pour devis' : 'Incomplet'}
-                    </StatusBadge>
-                  </div>
-                )}
-                {canFinancials ? (
-                  <>
-                    {(() => {
-                      const paySummary = computeOrderPaymentSummary(
-                        selectedOrder,
-                        settings.defaultDepositPercent ?? 50
-                      );
-                      return (
-                        <div className="p-3 rounded-xl bg-slate-900/60 border border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                          <div className="text-slate-300">
-                            Seuil D2 requis :{' '}
-                            <strong className="text-sky-300">
-                              {paySummary.requiredDepositPercent}%
-                            </strong>
-                            {paySummary.referenceAmount > 0 && (
-                              <>
-                                {' '}
-                                ({paySummary.requiredDepositAmount} {paySummary.currency} sur{' '}
-                                {paySummary.referenceAmount} {paySummary.currency} · Reste :{' '}
-                                <strong className="text-white">
-                                  {paySummary.remainingAmount} {paySummary.currency}
-                                </strong>
-                                )
-                              </>
-                            )}
+
+                      <form onSubmit={handleSaveCommercialReadiness} className="space-y-3 pt-3 border-t border-white/10">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                          <div>
+                            <label className={ICDD_LABEL_CLASS}>Réf. devis</label>
+                            <input
+                              type="text"
+                              value={quoteRefDraft}
+                              onChange={(e) => setQuoteRefDraft(e.target.value)}
+                              placeholder="DEV-2026-..."
+                              className={`${ICDD_INPUT_CLASS} font-mono`}
+                            />
                           </div>
-                          <StatusBadge tone={paySummary.depositThresholdMet ? 'success' : 'warning'}>
-                            Encaissé : {paySummary.recordedPaymentTotal} {paySummary.currency}
-                            {paySummary.requiredDepositAmount > 0
-                              ? ` / ${paySummary.requiredDepositAmount}`
-                              : ''}
-                          </StatusBadge>
+                          <div>
+                            <label className={ICDD_LABEL_CLASS}>Estimé ({selectedOrder.currency || 'USD'})</label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={estimatedDraft}
+                              onChange={(e) => setEstimatedDraft(e.target.value)}
+                              className={`${ICDD_INPUT_CLASS} font-mono tabular-nums`}
+                            />
+                          </div>
+                          <div>
+                            <label className={ICDD_LABEL_CLASS}>
+                              Devis accepté {quoteTermsLocked ? '· Verrouillé' : ''}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              disabled={quoteTermsLocked}
+                              value={acceptedDraft}
+                              onChange={(e) => setAcceptedDraft(e.target.value)}
+                              className={`${ICDD_INPUT_CLASS} font-mono tabular-nums`}
+                            />
+                          </div>
+                          <div>
+                            <label className={ICDD_LABEL_CLASS}>
+                              Total encaissé {canOverrideLockedTerms ? '' : '· Auto'}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              disabled={!canOverrideLockedTerms}
+                              value={depositDraft}
+                              onChange={(e) => setDepositDraft(e.target.value)}
+                              title={
+                                canOverrideLockedTerms
+                                  ? 'Autorité DG/Propriétaire'
+                                  : 'Utilisez « + Enregistrer paiement » ci-dessous (paiements traçables non modifiables).'
+                              }
+                              className={`${ICDD_INPUT_CLASS} font-mono tabular-nums`}
+                            />
+                          </div>
                         </div>
-                      );
-                    })()}
-                    {quoteTermsLocked && (
-                      <div className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-500/35 text-[11px] text-amber-200 flex items-center gap-2">
-                        <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                        <span>
-                          Devis accepté et verrouillé ({selectedOrder.acceptedAmount}{' '}
-                          {selectedOrder.currency || 'USD'}). Seuls le DG ou le Propriétaire peuvent réviser le montant accepté ; utilisez le formulaire ci-dessous pour enregistrer de nouveaux paiements traçables.
-                        </span>
-                      </div>
-                    )}
-                    <form onSubmit={handleSaveCommercialReadiness} className="space-y-3 pt-2 border-t border-white/10 text-xs">
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                        <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10">
-                          <label className="text-slate-400 block text-[10px] uppercase mb-1">Réf. devis</label>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                          <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-300">
+                            <label className="flex items-center gap-2 min-h-[36px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={constatValidatedDraft}
+                                onChange={(e) => setConstatValidatedDraft(e.target.checked)}
+                                className="accent-[#00D7FF]"
+                              />
+                              <span>Constat validé</span>
+                            </label>
+                            <label className="flex items-center gap-2 min-h-[36px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                disabled={quoteTermsLocked}
+                                checked={quoteAcceptedDraft}
+                                onChange={(e) => setQuoteAcceptedDraft(e.target.checked)}
+                                className="accent-[#00D7FF] disabled:opacity-60"
+                              />
+                              <span>Devis accepté</span>
+                            </label>
+                            <label className="flex items-center gap-2 min-h-[36px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={depositPaidDraft}
+                                onChange={(e) => setDepositPaidDraft(e.target.checked)}
+                                className="accent-[#00D7FF]"
+                              />
+                              <span>Acompte confirmé</span>
+                            </label>
+                            <span className="font-mono text-[#00D7FF]">
+                              Projet : {selectedOrder.convertedProjectCode || 'Non convertie'}
+                            </span>
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={savingCommercial}
+                            className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {savingCommercial ? 'Enregistrement...' : 'Mettre à jour commercial'}
+                          </button>
+                        </div>
+                      </form>
+
+                      {/* Structured payment recording (Decision D2 / D3) */}
+                      <form onSubmit={handleRecordPayment} className="space-y-3 pt-4 border-t border-white/10">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-display font-bold text-emerald-300">
+                            Enregistrer un paiement / acompte client
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                            {(selectedOrder.paymentHistory || []).length} encaissement(s) tracé(s)
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                          <input
+                            type="number"
+                            min={1}
+                            step="any"
+                            required
+                            placeholder={`Montant (${selectedOrder.currency || 'USD'}) *`}
+                            value={payAmount}
+                            onChange={(e) => setPayAmount(e.target.value)}
+                            className={ICDD_INPUT_CLASS}
+                          />
+                          <select
+                            value={payMethod}
+                            onChange={(e) => setPayMethod(e.target.value)}
+                            className={ICDD_SELECT_CLASS}
+                          >
+                            <option value="Mobile Money">Mobile Money</option>
+                            <option value="Cash">Espèces / Caisse</option>
+                            <option value="Virement">Virement bancaire</option>
+                            <option value="Autre">Autre</option>
+                          </select>
                           <input
                             type="text"
-                            value={quoteRefDraft}
-                            onChange={(e) => setQuoteRefDraft(e.target.value)}
-                            placeholder="DEV-2026-..."
-                            className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-mono"
+                            placeholder="Réf. reçu (optionnel)"
+                            value={payReference}
+                            onChange={(e) => setPayReference(e.target.value)}
+                            className={`${ICDD_INPUT_CLASS} font-mono`}
                           />
-                        </div>
-                        <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10">
-                          <label className="text-slate-400 block text-[10px] uppercase mb-1">Estimé ({selectedOrder.currency || 'USD'})</label>
-                          <input
-                            type="number"
-                            min={0}
-                            value={estimatedDraft}
-                            onChange={(e) => setEstimatedDraft(e.target.value)}
-                            className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-bold"
-                          />
-                        </div>
-                        <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10">
-                          <label className="text-slate-400 block text-[10px] uppercase mb-1">
-                            Devis accepté {quoteTermsLocked ? '🔒' : ''}
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            disabled={quoteTermsLocked}
-                            value={acceptedDraft}
-                            onChange={(e) => setAcceptedDraft(e.target.value)}
-                            className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-bold disabled:opacity-60"
-                          />
-                        </div>
-                        <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/10">
-                          <label className="text-slate-400 block text-[10px] uppercase mb-1">
-                            Total encaissé {canOverrideLockedTerms ? '' : '🔒'}
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            disabled={!canOverrideLockedTerms}
-                            value={depositDraft}
-                            onChange={(e) => setDepositDraft(e.target.value)}
-                            title={
-                              canOverrideLockedTerms
-                                ? 'Autorité DG/Propriétaire'
-                                : 'Utilisez « + Enregistrer paiement » ci-dessous (paiements traçables non modifiables).'
-                            }
-                            className="w-full px-2 py-1 rounded bg-slate-950 border border-white/15 text-white font-bold disabled:opacity-60"
-                          />
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-300">
-                          <label className="flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={constatValidatedDraft}
-                              onChange={(e) => setConstatValidatedDraft(e.target.checked)}
-                              className="accent-[#00D7FF]"
-                            />
-                            <span>Constat validé</span>
-                          </label>
-                          <label className="flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              disabled={quoteTermsLocked}
-                              checked={quoteAcceptedDraft}
-                              onChange={(e) => setQuoteAcceptedDraft(e.target.checked)}
-                              className="accent-[#00D7FF] disabled:opacity-60"
-                            />
-                            <span>Devis accepté</span>
-                          </label>
-                          <label className="flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={depositPaidDraft}
-                              onChange={(e) => setDepositPaidDraft(e.target.checked)}
-                              className="accent-[#00D7FF]"
-                            />
-                            <span>Acompte confirmé</span>
-                          </label>
-                          <span className="font-mono text-sky-300">
-                            Projet : {selectedOrder.convertedProjectCode || 'Non convertie'}
-                          </span>
-                        </div>
-                        <button
-                          type="submit"
-                          disabled={savingCommercial}
-                          className="px-3.5 py-1.5 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-bold cursor-pointer disabled:opacity-50"
-                        >
-                          {savingCommercial ? 'Enregistrement...' : 'Mettre à jour commercial'}
-                        </button>
-                      </div>
-                    </form>
-
-                    {/* Structured payment recording (Decision D2 / D3) */}
-                    <form onSubmit={handleRecordPayment} className="space-y-2.5 pt-3 border-t border-white/10 text-xs">
-                      <div className="font-bold text-emerald-300 flex items-center justify-between">
-                        <span>Enregistrer un paiement / acompte client</span>
-                        <span className="text-[10px] text-slate-400 font-normal">
-                          {(selectedOrder.paymentHistory || []).length} encaissement(s) tracé(s)
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                        <input
-                          type="number"
-                          min={1}
-                          step="any"
-                          required
-                          placeholder={`Montant (${selectedOrder.currency || 'USD'}) *`}
-                          value={payAmount}
-                          onChange={(e) => setPayAmount(e.target.value)}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white"
-                        />
-                        <select
-                          value={payMethod}
-                          onChange={(e) => setPayMethod(e.target.value)}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white"
-                        >
-                          <option value="Mobile Money">Mobile Money</option>
-                          <option value="Cash">Espèces / Caisse</option>
-                          <option value="Virement">Virement bancaire</option>
-                          <option value="Autre">Autre</option>
-                        </select>
-                        <input
-                          type="text"
-                          placeholder="Réf. reçu (optionnel)"
-                          value={payReference}
-                          onChange={(e) => setPayReference(e.target.value)}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white font-mono"
-                        />
-                        <button
-                          type="submit"
-                          disabled={recordingPayment}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
-                        >
-                          {recordingPayment ? 'Ajout...' : '+ Enregistrer paiement'}
-                        </button>
-                      </div>
-                      {selectedOrder.paymentHistory && selectedOrder.paymentHistory.length > 0 && (
-                        <div className="space-y-1 max-h-28 overflow-y-auto">
-                          {selectedOrder.paymentHistory.map((p) => (
-                            <div key={p.id} className="px-2.5 py-1.5 rounded-lg bg-slate-900/70 border border-white/5 flex flex-wrap justify-between gap-2 text-[11px]">
-                              <span className="text-slate-200">
-                                <strong className="text-emerald-300">{p.amount} {p.currency}</strong> · {p.method || 'Paiement'}
-                                {p.reference ? ` (${p.reference})` : ''}
-                              </span>
-                              <span className="text-slate-400">
-                                {p.date} {p.recordedByName ? `· par ${p.recordedByName}` : ''}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </form>
-                  </>
-                ) : (
-                  <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5" /> Données financières masquées (permission <code>orders.financials</code> requise).
-                  </div>
-                )}
-              </div>
-
-              {/* Site visit (Constat) proposal — Decision D1 (CM proposes date & brief -> PM assigns technician) */}
-              <form onSubmit={handleScheduleConstat} className="p-5 rounded-2xl bg-slate-950/85 border border-white/15 space-y-3 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-black text-white flex items-center gap-2">
-                    <Calendar className="w-4 h-4 text-sky-300" />
-                    <span>Proposer une visite de constat terrain (Mardi / Jeudi / Samedi)</span>
-                  </div>
-                  <StatusBadge tone="info">D1 : PM affecte le technicien</StatusBadge>
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  Le Responsable Client propose le créneau et le besoin technique ; le Project Manager sélectionne ensuite le technicien disponible (sans exposer au technicien les coordonnées client ni les montants).
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <select
-                    value={constatDate}
-                    onChange={(e) => setConstatDate(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-                  >
-                    {upcomingDates.map((d) => (
-                      <option key={d.date} value={d.date}>
-                        {d.dayLabel} {d.date}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="time"
-                    value={constatTime}
-                    onChange={(e) => setConstatTime(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-                  />
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={constatNotes}
-                    onChange={(e) => setConstatNotes(e.target.value)}
-                    placeholder="Brief technique pour le constat (dimensions à relever, accès, contraintes...)"
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-                  />
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-bold cursor-pointer"
-                  >
-                    Proposer au PM
-                  </button>
-                </div>
-
-                {selectedOrderConstats.length > 0 && (
-                  <div className="pt-3 space-y-2 border-t border-white/10">
-                    <div className="text-[10px] font-bold uppercase text-sky-300">
-                      Constats D1 suivis ({selectedOrderConstats.length}) :
-                    </div>
-                    {selectedOrderConstats.map((c) => (
-                      <div key={c.id} className="p-3 rounded-xl bg-slate-900/80 border border-white/10 space-y-1.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono font-bold text-sky-300">
-                            {c.constatCode} • {c.dayLabel} {c.proposedDate} ({c.timeSlot})
-                          </span>
-                          <StatusBadge
-                            tone={
-                              c.status === 'validated'
-                                ? 'success'
-                                : c.status === 'completed'
-                                ? 'info'
-                                : c.status === 'assigned'
-                                ? 'accent'
-                                : 'warning'
-                            }
+                          <button
+                            type="submit"
+                            disabled={recordingPayment}
+                            className="min-h-[44px] px-4 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
-                            {CONSTAT_STATUS_LABELS[c.status]}
-                          </StatusBadge>
+                            {recordingPayment ? 'Ajout...' : '+ Enregistrer paiement'}
+                          </button>
                         </div>
-                        <div className="text-[11px] text-slate-300">
-                          Technicien : <strong>{c.assignedWorkerName || 'En attente d’affectation par le PM'}</strong>
-                        </div>
-                        {c.measurements && (
-                          <div className="text-[11px] text-slate-200 bg-slate-950/70 p-2 rounded-lg">
-                            <strong>Mesures :</strong> {c.measurements}
+                        {selectedOrder.paymentHistory && selectedOrder.paymentHistory.length > 0 && (
+                          <div className="divide-y divide-white/10 rounded-2xl bg-white/[0.02] border border-white/10 max-h-36 overflow-y-auto custom-scrollbar">
+                            {selectedOrder.paymentHistory.map((p) => (
+                              <div key={p.id} className="px-3.5 py-2 flex flex-wrap justify-between gap-2 text-[11px]">
+                                <span className="text-slate-200">
+                                  <strong className="font-mono text-emerald-300 tabular-nums">{p.amount} {p.currency}</strong> · {p.method || 'Paiement'}
+                                  {p.reference ? ` (${p.reference})` : ''}
+                                </span>
+                                <span className="font-mono text-slate-400 tabular-nums">
+                                  {p.date} {p.recordedByName ? `· ${p.recordedByName}` : ''}
+                                </span>
+                              </div>
+                            ))}
                           </div>
                         )}
-                        {c.observations && (
-                          <div className="text-[11px] text-slate-300 bg-slate-950/70 p-2 rounded-lg">
-                            <strong>Observations :</strong> {c.observations}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {selectedOrder.constatAppointments && selectedOrder.constatAppointments.length > 0 && (
-                  <div className="pt-2 space-y-1.5 border-t border-white/10">
-                    <div className="text-[10px] font-bold uppercase text-slate-400">Historique des rendez-vous :</div>
-                    {selectedOrder.constatAppointments.map((a) => (
-                      <div key={a.id} className="p-2 rounded-lg bg-slate-900/70 flex flex-wrap justify-between gap-2 text-[11px]">
-                        <span className="text-white font-semibold">
-                          {a.dayLabel} {a.date} à {a.timeSlot} {a.workerName ? `• ${a.workerName}` : ''}
-                        </span>
-                        <span className="text-sky-300 font-bold uppercase">{a.status}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </form>
-
-              {/* Secret Token Management */}
-              {canManageAccess && (
-                <div className="p-5 rounded-2xl bg-slate-950/85 border border-white/15 space-y-3 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-black text-white flex items-center gap-2">
-                      <KeyRound className="w-4 h-4 text-sky-300" />
-                      <span>Accès portail client (<code className="text-sky-300">/musala/client</code>)</span>
+                      </form>
+                    </>
+                  ) : (
+                    <div className="text-xs text-slate-400 flex items-center gap-2">
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span>Données financières masquées (permission <code>orders.financials</code> requise).</span>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded font-bold text-[10px] uppercase ${
-                        selectedOrder.activeAccessTokenHash
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {selectedOrder.activeAccessTokenHash ? 'Accès actif' : 'Aucun accès actif'}
-                    </span>
+                  )}
+                </div>
+              </SectionCard>
+
+              {/* 03 · SITE VISIT (CONSTAT) PROPOSAL — DECISION D1 */}
+              <SectionCard
+                kicker="03 · Constat terrain (D1)"
+                title="Proposer une visite de constat"
+                subtitle="Le Responsable Client propose le créneau (Mardi, Jeudi ou Samedi) et le brief technique ; le Project Manager sélectionne le technicien."
+                accent="sky"
+                action={<StatusBadge tone="info">PM affecte le technicien</StatusBadge>}
+              >
+                <form onSubmit={handleScheduleConstat} className="space-y-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Jour de visite</label>
+                      <select
+                        value={constatDate}
+                        onChange={(e) => setConstatDate(e.target.value)}
+                        className={ICDD_SELECT_CLASS}
+                      >
+                        {upcomingDates.map((d) => (
+                          <option key={d.date} value={d.date}>
+                            {d.dayLabel} {d.date}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Heure souhaitée</label>
+                      <input
+                        type="time"
+                        value={constatTime}
+                        onChange={(e) => setConstatTime(e.target.value)}
+                        className={ICDD_INPUT_CLASS}
+                      />
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="text-slate-400">Validité (jours) :</label>
+                  <div className="flex flex-col sm:flex-row gap-2.5">
                     <input
-                      type="number"
-                      min={1}
-                      max={365}
-                      value={validityDays}
-                      onChange={(e) => setValidityDays(Number(e.target.value) || 60)}
-                      className="w-20 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-white"
+                      type="text"
+                      value={constatNotes}
+                      onChange={(e) => setConstatNotes(e.target.value)}
+                      placeholder="Brief technique pour le constat (dimensions à relever, accès, contraintes...)"
+                      className={ICDD_INPUT_CLASS}
                     />
+                    <button
+                      type="submit"
+                      className="min-h-[44px] px-5 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-bold cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Proposer au PM
+                    </button>
+                  </div>
+
+                  {selectedOrderConstats.length > 0 && (
+                    <div className="pt-3 space-y-2.5 border-t border-white/10">
+                      <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#00D7FF]">
+                        Constats D1 suivis ({selectedOrderConstats.length})
+                      </div>
+                      <div className="divide-y divide-white/10 rounded-2xl bg-white/[0.02] border border-white/10">
+                        {selectedOrderConstats.map((c) => (
+                          <div key={c.id} className="p-3.5 space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-[#00D7FF] tabular-nums">
+                                {c.constatCode} · {c.dayLabel} {c.proposedDate} ({c.timeSlot})
+                              </span>
+                              <StatusBadge
+                                tone={
+                                  c.status === 'validated'
+                                    ? 'success'
+                                    : c.status === 'completed'
+                                      ? 'info'
+                                      : c.status === 'assigned'
+                                        ? 'accent'
+                                        : 'warning'
+                                }
+                              >
+                                {CONSTAT_STATUS_LABELS[c.status]}
+                              </StatusBadge>
+                            </div>
+                            <div className="text-[11px] text-slate-300">
+                              Technicien : <strong className="text-white">{c.assignedWorkerName || 'En attente d’affectation par le PM'}</strong>
+                            </div>
+                            {c.measurements && (
+                              <div className="text-[11px] text-slate-200 bg-slate-950/70 p-2.5 rounded-xl border border-white/5">
+                                <strong>Mesures :</strong> {c.measurements}
+                              </div>
+                            )}
+                            {c.observations && (
+                              <div className="text-[11px] text-slate-300 bg-slate-950/70 p-2.5 rounded-xl border border-white/5">
+                                <strong>Observations :</strong> {c.observations}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedOrder.constatAppointments && selectedOrder.constatAppointments.length > 0 && (
+                    <div className="pt-2 space-y-1.5 border-t border-white/10">
+                      <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Historique des rendez-vous
+                      </div>
+                      <div className="divide-y divide-white/10 rounded-xl bg-white/[0.02] border border-white/10">
+                        {selectedOrder.constatAppointments.map((a) => (
+                          <div key={a.id} className="px-3 py-2 flex flex-wrap justify-between gap-2 text-[11px]">
+                            <span className="text-white font-semibold">
+                              {a.dayLabel} {a.date} à {a.timeSlot} {a.workerName ? `· ${a.workerName}` : ''}
+                            </span>
+                            <span className="font-mono text-[#00D7FF] font-bold uppercase">{a.status}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </form>
+              </SectionCard>
+
+              {/* 04 · SECRET TOKEN MANAGEMENT */}
+              {canManageAccess && (
+                <SectionCard
+                  kicker="04 · Accès sécurisé sans compte"
+                  title="Lien & code secret client"
+                  subtitle={`Le client ouvre ${window.location.origin}/musala/client?order=${selectedOrder.orderCode} puis saisit son code secret.`}
+                  accent="sky"
+                  action={
+                    <StatusBadge tone={selectedOrder.activeAccessTokenHash ? 'success' : 'neutral'}>
+                      {selectedOrder.activeAccessTokenHash ? 'Accès actif' : 'Aucun accès actif'}
+                    </StatusBadge>
+                  }
+                >
+                  <div className="flex flex-wrap items-end gap-3 text-xs">
+                    <div className="w-32">
+                      <label className={ICDD_LABEL_CLASS}>Validité (jours)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={validityDays}
+                        onChange={(e) => setValidityDays(Number(e.target.value) || 60)}
+                        className={`${ICDD_INPUT_CLASS} font-mono tabular-nums`}
+                      />
+                    </div>
                     <button
                       type="button"
                       onClick={() => handleIssueToken(selectedOrder)}
-                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" />
+                      <RefreshCw className="w-4 h-4" />
                       <span>{selectedOrder.activeAccessTokenHash ? 'Renouveler le code secret' : 'Générer lien & code secret'}</span>
                     </button>
                     {selectedOrder.activeAccessTokenHash && (
                       <button
                         type="button"
                         onClick={() => handleRevokeToken(selectedOrder)}
-                        className="px-3.5 py-2 rounded-xl bg-rose-600/85 hover:bg-rose-600 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                        className="min-h-[44px] px-4 py-2 rounded-2xl bg-rose-600/85 hover:bg-rose-600 text-white font-bold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
                       >
-                        <Ban className="w-3.5 h-3.5" />
+                        <Ban className="w-4 h-4" />
                         <span>Révoquer</span>
                       </button>
                     )}
                   </div>
-                </div>
+                </SectionCard>
               )}
 
-              {/* Controlled Publication to Client Portal */}
+              {/* 05 · CONTROLLED PUBLICATION TO CLIENT PORTAL (3-STEP WIZARD) */}
               {canPublish && selectedOrder.activeAccessTokenHash && (
-                <form onSubmit={handlePublishUpdate} className="p-5 rounded-2xl bg-slate-950/85 border border-white/15 space-y-4 text-xs">
-                  <div className="font-black text-white flex items-center gap-2">
-                    <Eye className="w-4 h-4 text-sky-300" />
-                    <span>Publication contrôlée vers le client (completed_internal ≠ published_to_client)</span>
-                  </div>
-
-                  {linkedProject && (
-                    <div className="space-y-2">
-                      <div className="text-[11px] font-bold text-slate-300">
-                        Sélectionner les étapes autorisées à être visibles par le client :
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {linkedProject.stages.map((st) => (
-                          <button
-                            key={st.id}
-                            type="button"
-                            onClick={() => handleToggleStagePublished(st.id)}
-                            className={`p-2.5 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer ${
-                              st.publishedToClient
-                                ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
-                                : 'bg-slate-900/70 border-white/10 text-slate-300'
-                            }`}
-                          >
-                            <div>
-                              <div className="font-bold">{st.name}</div>
-                              <div className="text-[10px] opacity-80">Interne : {st.status}</div>
+                <SectionCard
+                  kicker="05 · Publication portail client"
+                  title="Diffuser l’avancement au client"
+                  subtitle="Seules les étapes autorisées et le message validé ci-dessous apparaissent sur la page client."
+                  accent="sky"
+                >
+                  <StepFormWizard
+                    steps={[
+                      { id: 'stages', label: 'Étapes visibles' },
+                      { id: 'media', label: 'Message & Photo' },
+                      { id: 'publish', label: 'Options & Publier' },
+                    ]}
+                    currentStep={pubStep}
+                    onStepChange={setPubStep}
+                    submitting={publishing}
+                    submitLabel="Publier sur le portail client"
+                    onSubmit={handlePublishUpdate}
+                  >
+                    {pubStep === 0 && (
+                      <div className="space-y-3 text-xs">
+                        {linkedProject ? (
+                          <>
+                            <p className="text-slate-300">
+                              Cliquez sur les étapes du chantier <strong>{linkedProject.name}</strong> à rendre visibles côté client :
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              {linkedProject.stages.map((st) => (
+                                <button
+                                  key={st.id}
+                                  type="button"
+                                  onClick={() => handleToggleStagePublished(st.id)}
+                                  className={`min-h-[48px] p-3 rounded-2xl border text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                                    st.publishedToClient
+                                      ? 'bg-emerald-950/35 border-emerald-400/40 text-emerald-100'
+                                      : 'bg-white/[0.03] border-white/10 text-slate-300 hover:bg-white/[0.06]'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-bold truncate">{st.order}. {st.name}</div>
+                                    <div className="text-[10px] opacity-80">Interne : {st.status}</div>
+                                  </div>
+                                  <StatusBadge tone={st.publishedToClient ? 'success' : 'neutral'}>
+                                    {st.publishedToClient ? 'Publiée' : 'Interne'}
+                                  </StatusBadge>
+                                </button>
+                              ))}
                             </div>
-                            <span className="text-[10px] font-extrabold uppercase">
-                              {st.publishedToClient ? 'Publiée ✓' : 'Interne'}
-                            </span>
-                          </button>
-                        ))}
+                          </>
+                        ) : (
+                          <AlertBanner tone="info">
+                            Cette commande n’est pas encore convertie en projet technique. Vous pouvez tout de même publier un message ou une photo de suivi à l’étape suivante.
+                          </AlertBanner>
+                        )}
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      type="text"
-                      value={pubTitle}
-                      onChange={(e) => setPubTitle(e.target.value)}
-                      placeholder="Titre du message client (optionnel)"
-                      className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-                    />
-                    <select
-                      value={pubType}
-                      onChange={(e) => setPubType(e.target.value as PublishedClientMessage['type'])}
-                      className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-                    >
-                      <option value="update">Mise à jour d’avancement</option>
-                      <option value="constat">Information constat</option>
-                      <option value="planning">Changement de planning</option>
-                      <option value="attention">Point nécessitant attention</option>
-                    </select>
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={pubBody}
-                    onChange={(e) => setPubBody(e.target.value)}
-                    placeholder="Commentaire destiné au client..."
-                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-                  />
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      type="url"
-                      value={pubPhotoUrl}
-                      onChange={(e) => setPubPhotoUrl(e.target.value)}
-                      placeholder="URL photo autorisée (optionnel)"
-                      className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-                    />
-                    <input
-                      type="text"
-                      value={pubPhotoTitle}
-                      onChange={(e) => setPubPhotoTitle(e.target.value)}
-                      placeholder="Légende de la photo"
-                      className="px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-white"
-                    />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
-                    <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={pubShowFinancials}
-                        onChange={(e) => setPubShowFinancials(e.target.checked)}
-                        className="accent-[#00D7FF]"
-                      />
-                      <span>Inclure les montants commerciaux autorisés</span>
-                    </label>
-                    <button
-                      type="submit"
-                      className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-extrabold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>Publier sur le portail client</span>
-                    </button>
-                  </div>
-                </form>
+                    {pubStep === 1 && (
+                      <div className="space-y-3 text-xs">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className={ICDD_LABEL_CLASS}>Titre du message (optionnel)</label>
+                            <input
+                              type="text"
+                              value={pubTitle}
+                              onChange={(e) => setPubTitle(e.target.value)}
+                              placeholder="Ex. Démarrage des travaux"
+                              className={ICDD_INPUT_CLASS}
+                            />
+                          </div>
+                          <div>
+                            <label className={ICDD_LABEL_CLASS}>Catégorie</label>
+                            <select
+                              value={pubType}
+                              onChange={(e) => setPubType(e.target.value as PublishedClientMessage['type'])}
+                              className={ICDD_SELECT_CLASS}
+                            >
+                              <option value="update">Mise à jour d’avancement</option>
+                              <option value="constat">Information constat</option>
+                              <option value="planning">Changement de planning</option>
+                              <option value="attention">Point nécessitant attention</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div>
+                          <label className={ICDD_LABEL_CLASS}>Commentaire destiné au client</label>
+                          <textarea
+                            rows={3}
+                            value={pubBody}
+                            onChange={(e) => setPubBody(e.target.value)}
+                            placeholder="Message clair et rassurant pour le client..."
+                            className={ICDD_TEXTAREA_CLASS}
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className={ICDD_LABEL_CLASS}>URL photo autorisée (optionnel)</label>
+                            <input
+                              type="url"
+                              value={pubPhotoUrl}
+                              onChange={(e) => setPubPhotoUrl(e.target.value)}
+                              placeholder="https://..."
+                              className={ICDD_INPUT_CLASS}
+                            />
+                          </div>
+                          <div>
+                            <label className={ICDD_LABEL_CLASS}>Légende de la photo</label>
+                            <input
+                              type="text"
+                              value={pubPhotoTitle}
+                              onChange={(e) => setPubPhotoTitle(e.target.value)}
+                              placeholder="Ex. Finition mur principal"
+                              className={ICDD_INPUT_CLASS}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {pubStep === 2 && (
+                      <div className="space-y-4 text-xs">
+                        <label className="min-h-[48px] p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 flex items-center gap-3 text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={pubShowFinancials}
+                            onChange={(e) => setPubShowFinancials(e.target.checked)}
+                            className="accent-[#00D7FF]"
+                          />
+                          <span>Inclure les montants commerciaux autorisés (devis, acomptes reçus, reste à payer)</span>
+                        </label>
+                        <dl className="divide-y divide-white/10 rounded-2xl bg-white/[0.02] border border-white/10">
+                          <div className="px-4 py-2.5 flex justify-between gap-2">
+                            <dt className="text-slate-400">Commande / Client</dt>
+                            <dd className="font-semibold text-white">{selectedOrder.orderCode} · {selectedOrder.clientName}</dd>
+                          </div>
+                          <div className="px-4 py-2.5 flex justify-between gap-2">
+                            <dt className="text-slate-400">Étapes publiées</dt>
+                            <dd className="font-mono text-[#00D7FF] tabular-nums">
+                              {linkedProject ? linkedProject.stages.filter((s) => s.publishedToClient).length : 0}
+                            </dd>
+                          </div>
+                          <div className="px-4 py-2.5 flex justify-between gap-2">
+                            <dt className="text-slate-400">Nouveau message</dt>
+                            <dd className="text-slate-200 truncate max-w-[60%]">{pubTitle.trim() || 'Aucun'}</dd>
+                          </div>
+                        </dl>
+                      </div>
+                    )}
+                  </StepFormWizard>
+                </SectionCard>
               )}
             </>
           )}
         </div>
       </div>
 
-      {/* CREATE ORDER MODAL */}
+      {/* CREATE ORDER MODAL (3-STEP WIZARD) */}
       {isCreateOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <form onSubmit={handleCreateOrder} className="bg-slate-950 border border-white/20 rounded-3xl p-6 max-w-lg w-full space-y-4 shadow-2xl text-white text-xs max-h-[90vh] overflow-y-auto">
-            <h3 className="text-lg font-black">Enregistrer une commande client</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                required
-                placeholder="Nom complet du client *"
-                value={clientName}
-                onChange={(e) => setClientName(e.target.value)}
-                className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/20 text-white"
-              />
-              <input
-                required
-                placeholder="Téléphone / WhatsApp *"
-                value={clientPhone}
-                onChange={(e) => setClientPhone(e.target.value)}
-                className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/20 text-white"
-              />
-              <input
-                type="email"
-                placeholder="Email (si disponible)"
-                value={clientEmail}
-                onChange={(e) => setClientEmail(e.target.value)}
-                className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/20 text-white"
-              />
-              <input
-                placeholder="Localisation du chantier *"
-                value={siteLocation}
-                onChange={(e) => setSiteLocation(e.target.value)}
-                className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/20 text-white"
-              />
-              <select
-                value={preferredContact}
-                onChange={(e) => setPreferredContact(e.target.value as PreferredContactChannel)}
-                className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/20 text-white"
-              >
-                <option value="whatsapp">Contact préféré : WhatsApp</option>
-                <option value="phone">Contact préféré : Téléphone</option>
-                <option value="email">Contact préféré : Email</option>
-                <option value="other">Autre canal</option>
-              </select>
-              <input
-                placeholder="Type de service"
-                value={serviceType}
-                onChange={(e) => setServiceType(e.target.value)}
-                className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/20 text-white"
-              />
-              <input
-                placeholder="Catégorie (Salon, Cuisine...)"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/20 text-white"
-              />
-              {canFinancials && (
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="Montant estimé (USD)"
-                  value={estimatedAmount}
-                  onChange={(e) => setEstimatedAmount(e.target.value)}
-                  className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/20 text-white"
-                />
-              )}
-            </div>
-            <textarea
-              rows={3}
-              placeholder="Description du besoin client..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/20 text-white"
-            />
-            <div className="flex justify-end gap-2 pt-3 border-t border-white/10">
-              <button
-                type="button"
-                onClick={() => setIsCreateOpen(false)}
-                className="px-4 py-2 rounded-xl bg-slate-900 text-slate-300 font-bold cursor-pointer"
-              >
-                Annuler
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0077c8] text-white font-extrabold flex items-center gap-1.5 cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4" /> Créer la commande
-              </button>
-            </div>
-          </form>
-        </div>
+        <ModalShell
+          kicker="Nouvelle demande · Réception client"
+          title="Enregistrer une commande client"
+          subtitle="Renseignez les coordonnées, le lieu du chantier et le besoin initial."
+          onClose={closeCreateModal}
+          maxWidth="lg"
+        >
+          <StepFormWizard
+            steps={[
+              { id: 'client', label: 'Client & Contacts' },
+              { id: 'site', label: 'Chantier & Prestation' },
+              { id: 'details', label: 'Estimation & Besoin' },
+            ]}
+            currentStep={createStep}
+            onStepChange={setCreateStep}
+            canProceed={createCanProceed}
+            validationMessage={createValidationMessage}
+            submitting={creatingOrder}
+            submitLabel="Créer la commande"
+            onSubmit={handleCreateOrder}
+            onCancel={closeCreateModal}
+          >
+            {createStep === 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Nom complet du client *</label>
+                  <input
+                    required
+                    placeholder="Ex. M. Jean Mukendi"
+                    value={clientName}
+                    onChange={(e) => setClientName(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Téléphone / WhatsApp *</label>
+                  <input
+                    required
+                    placeholder="+243 ..."
+                    value={clientPhone}
+                    onChange={(e) => setClientPhone(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Email (si disponible)</label>
+                  <input
+                    type="email"
+                    placeholder="client@exemple.com"
+                    value={clientEmail}
+                    onChange={(e) => setClientEmail(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Canal de contact préféré</label>
+                  <select
+                    value={preferredContact}
+                    onChange={(e) => setPreferredContact(e.target.value as PreferredContactChannel)}
+                    className={ICDD_SELECT_CLASS}
+                  >
+                    <option value="whatsapp">WhatsApp</option>
+                    <option value="phone">Téléphone</option>
+                    <option value="email">Email</option>
+                    <option value="other">Autre canal</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {createStep === 1 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="sm:col-span-2">
+                  <label className={ICDD_LABEL_CLASS}>Localisation du chantier *</label>
+                  <input
+                    placeholder="Ex. Gombe, Avenue..."
+                    value={siteLocation}
+                    onChange={(e) => setSiteLocation(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Type de service</label>
+                  <input
+                    placeholder="Décoration & Aménagement"
+                    value={serviceType}
+                    onChange={(e) => setServiceType(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Catégorie (Salon, Cuisine...)</label>
+                  <input
+                    placeholder="Appartement, Bureau..."
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+              </div>
+            )}
+
+            {createStep === 2 && (
+              <div className="space-y-3 text-xs">
+                {canFinancials && (
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Montant estimé initial (USD, optionnel)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="Ex. 2500"
+                      value={estimatedAmount}
+                      onChange={(e) => setEstimatedAmount(e.target.value)}
+                      className={`${ICDD_INPUT_CLASS} font-mono tabular-nums`}
+                    />
+                  </div>
+                )}
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Description du besoin client</label>
+                  <textarea
+                    rows={4}
+                    placeholder="Détails demandés, dimensions approximatives, délais souhaités..."
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className={ICDD_TEXTAREA_CLASS}
+                  />
+                </div>
+                <dl className="divide-y divide-white/10 rounded-2xl bg-white/[0.02] border border-white/10">
+                  <div className="px-3.5 py-2 flex justify-between gap-2">
+                    <dt className="text-slate-400">Client</dt>
+                    <dd className="font-semibold text-white">{clientName} · {clientPhone}</dd>
+                  </div>
+                  <div className="px-3.5 py-2 flex justify-between gap-2">
+                    <dt className="text-slate-400">Prestation</dt>
+                    <dd className="text-slate-200">{serviceType} ({category}) · {siteLocation || 'Kinshasa'}</dd>
+                  </div>
+                </dl>
+              </div>
+            )}
+          </StepFormWizard>
+        </ModalShell>
       )}
     </div>
   );

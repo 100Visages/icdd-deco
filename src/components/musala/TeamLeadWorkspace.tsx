@@ -45,15 +45,20 @@ import {
   WORKER_AVAILABILITY_LABELS,
 } from '../../utils/musalaHelpers';
 import {
-  AlertBanner,
   BadgeTone,
   EmptyState,
   HorizontalBarRow,
+  ICDD_INPUT_CLASS,
+  ICDD_LABEL_CLASS,
+  ICDD_SELECT_CLASS,
+  ICDD_TEXTAREA_CLASS,
+  ModalShell,
   PaginationBar,
   SearchFilterBar,
   SectionCard,
   StatCard,
   StatusBadge,
+  StepFormWizard,
   TabStrip,
 } from '../shared/ui';
 
@@ -112,7 +117,9 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
   const [statusFilter, setStatusFilter] = useState('all');
   const [historyPage, setHistoryPage] = useState(1);
 
-  // Task distribution form
+  // Task distribution wizard modal
+  const [showTaskModal, setShowTaskModal] = useState(false);
+  const [taskStep, setTaskStep] = useState(0);
   const [title, setTitle] = useState('');
   const [instructions, setInstructions] = useState('');
   const [projectId, setProjectId] = useState('');
@@ -129,8 +136,9 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
   // Verification observation notes
   const [notes, setNotes] = useState<Record<string, string>>({});
 
-  // Team Lead's own field report form
+  // Team Lead's own field report wizard modal
   const [showOwnReportForm, setShowOwnReportForm] = useState(false);
+  const [ownReportStep, setOwnReportStep] = useState(0);
   const [ownMissionId, setOwnMissionId] = useState('');
   const [ownText, setOwnText] = useState('');
   const [ownProgress, setOwnProgress] = useState(50);
@@ -140,7 +148,8 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [submittingReport, setSubmittingReport] = useState(false);
 
-  // Team Lead -> PM requests (help/resources, add worker, replace worker)
+  // Team Lead -> PM requests wizard (help/resources, add worker, replace worker)
+  const [reqStep, setReqStep] = useState(0);
   const [reqType, setReqType] = useState<MusalaTeamRequestType>('help_resource');
   const [reqProjectId, setReqProjectId] = useState('');
   const [reqTeamId, setReqTeamId] = useState('');
@@ -151,7 +160,8 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
   const [submittingReq, setSubmittingReq] = useState(false);
   const [workerSearch, setWorkerSearch] = useState('');
 
-  // Internal teammate evaluation form
+  // Internal teammate evaluation wizard
+  const [revStep, setRevStep] = useState(0);
   const [revProjectId, setRevProjectId] = useState('');
   const [revWorkerId, setRevWorkerId] = useState('');
   const [revOverall, setRevOverall] = useState(5);
@@ -298,8 +308,12 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
     setStageId(proj?.activeStageId || proj?.stages?.[0]?.id || '');
   };
 
-  const handleDistributeTask = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const openTaskDistributionModal = () => {
+    setTaskStep(0);
+    setShowTaskModal(true);
+  };
+
+  const handleDistributeTask = async () => {
     if (!user || !title.trim() || !projectId || !workerId) return;
     const worker = myWorkers.find((w) => w.id === workerId);
     if (!worker) return;
@@ -328,6 +342,8 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
       );
       setTitle('');
       setInstructions('');
+      setTaskStep(0);
+      setShowTaskModal(false);
       onNotify(`Tâche distribuée à ${worker.fullName}.`);
     } catch (err) {
       console.error(err);
@@ -357,8 +373,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
     }
   };
 
-  const handleSubmitOwnReport = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmitOwnReport = async () => {
     if (!user || !ownText.trim()) return;
     const mission = myAssignments.find((a) => a.id === ownMissionId);
     const resolvedProjectId = mission?.projectId || projects[0]?.id;
@@ -392,6 +407,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
       setOwnIssues('');
       setOwnPhotoUrls([]);
       setOwnPhotoInput('');
+      setOwnReportStep(0);
       setShowOwnReportForm(false);
       onNotify('Rapport chef d’équipe transmis au Project Manager.');
     } catch (err) {
@@ -408,8 +424,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
     setStatusFilter('all');
   };
 
-  const handleSubmitTeamRequest = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmitTeamRequest = async () => {
     const proj = myProjects.find((p) => p.id === reqProjectId) || myProjects[0];
     if (!proj) {
       onNotify('Aucun projet actif rattaché à votre équipe.');
@@ -432,6 +447,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
       setReqReason('');
       setReqSuggestedWorkerId('');
       setReqTargetWorkerId('');
+      setReqStep(0);
       onNotify('Demande transmise au Project Manager.');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de l’envoi de la demande.');
@@ -440,8 +456,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
     }
   };
 
-  const handleSubmitInternalReview = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmitInternalReview = async () => {
     const proj = myProjects.find((p) => p.id === revProjectId) || myProjects[0];
     const worker = myWorkers.find((w) => w.id === revWorkerId);
     if (!proj || !worker) {
@@ -468,6 +483,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
       });
       setRevComment('');
       setRevWorkerId('');
+      setRevStep(0);
       onNotify(`Évaluation interne enregistrée pour ${worker.fullName}.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de l’évaluation.');
@@ -476,36 +492,72 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
     }
   };
 
+  const resolvedReqProject = myProjects.find((p) => p.id === reqProjectId) || myProjects[0];
+  const canProceedReqStep =
+    reqStep === 0
+      ? Boolean(resolvedReqProject)
+      : reqStep === 1
+        ? reqType === 'help_resource' ||
+          (reqType === 'add_worker' && Boolean(reqSuggestedWorkerId)) ||
+          (reqType === 'replace_worker' && Boolean(reqTargetWorkerId) && Boolean(reqSuggestedWorkerId))
+        : reqReason.trim().length >= 5 && Boolean(resolvedReqProject);
+
+  const canProceedTaskStep =
+    taskStep === 0
+      ? Boolean(title.trim() && projectId)
+      : taskStep === 1
+        ? Boolean(workerId)
+        : Boolean(title.trim() && projectId && workerId);
+
+  const canProceedOwnReport =
+    ownReportStep === 0
+      ? true
+      : ownReportStep === 1
+        ? ownText.trim().length >= 3
+        : ownText.trim().length >= 3;
+
+  const resolvedRevProject = myProjects.find((p) => p.id === revProjectId) || myProjects[0];
+  const canProceedRevStep =
+    revStep === 0
+      ? Boolean(resolvedRevProject && revWorkerId)
+      : revStep === 1
+        ? true
+        : Boolean(resolvedRevProject && revWorkerId && revComment.trim().length >= 2);
+
   return (
     <div className="space-y-5 text-xs">
-      {/* Field-Command Operational Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-amber-950/20 border border-amber-400/25">
-        <div className="min-w-0 space-y-0.5">
+      {/* Field-Command Operational Header (Frosted Editorial Surface) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 rounded-[24px] bg-slate-950/75 backdrop-blur-2xl border border-amber-400/25 shadow-[0_14px_38px_rgba(0,0,0,0.35)]">
+        <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-bold text-amber-300 inline-flex items-center gap-1.5">
-              <Shield className="w-3.5 h-3.5" /> Commandement Terrain
+              <Shield className="w-4 h-4" /> Commandement Terrain
             </span>
             <span className="text-slate-600" aria-hidden="true">·</span>
-            <span className="text-slate-200 tabular-nums">{myTeams.length} équipe(s) affectée(s)</span>
+            <span className="text-slate-200 tabular-nums">{myTeams.length} équipe(s)</span>
             <span className="text-slate-600" aria-hidden="true">·</span>
             <span className="text-slate-300 tabular-nums">{myProjects.length} projet(s)</span>
           </div>
-          <p className="text-slate-300">
-            Répartissez les tâches, vérifiez les comptes-rendus avant validation PM et sollicitez du renfort si besoin.
+          <p className="text-slate-400 leading-relaxed">
+            Répartissez les tâches, vérifiez les comptes-rendus avant validation PM et sollicitez du renfort en 3 étapes.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => handleTabChange('tasks')}
-            className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            onClick={() => {
+              handleTabChange('tasks');
+              openTaskDistributionModal();
+            }}
+            className="min-h-[44px] px-4 py-2 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors shadow-[0_10px_25px_rgba(245,158,11,0.25)]"
           >
-            Distribuer une tâche
+            <Plus className="w-4 h-4" />
+            <span>Distribuer une tâche</span>
           </button>
           <button
             type="button"
             onClick={() => handleTabChange('verify')}
-            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/15 text-white font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[44px] px-4 py-2 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
             Vérifier rapports ({reportsToVerify.length})
           </button>
@@ -561,7 +613,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
         accent="amber"
         onSelect={handleTabChange}
         items={[
-          { id: 'teams', label: 'Équipes, Projets & Demandes', icon: Users, badge: myProjects.length || myTeams.length },
+          { id: 'teams', label: 'Équipes & Demandes', icon: Users, badge: myProjects.length || myTeams.length },
           { id: 'missions', label: 'Missions', icon: Compass, badge: myAssignments.length },
           { id: 'tasks', label: 'Tâches', icon: CheckSquare, badge: myTasks.length },
           { id: 'verify', label: 'Rapports & PM', icon: FileSearch, badge: reportsToVerify.length },
@@ -569,49 +621,44 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
         ]}
       />
 
-      {/* TAB 1: TEAMS, TEAM PROJECTS (CLIENT-VISIBLE INFO) & PM REQUESTS */}
+      {/* TAB 1: TEAMS, TEAM PROJECTS & PM REQUESTS */}
       {tab === 'teams' && (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <SectionCard
+              kicker="Périmètre"
+              accent="amber"
               title={`Équipes autorisées (${myTeams.length})`}
-              subtitle="Permanentes et temporaires (modèle BOTH)"
+              subtitle="Permanentes et temporaires"
             >
               {myTeams.length === 0 ? (
                 <EmptyState
                   icon={<Users className="w-5 h-5" />}
                   title="Aucune équipe rattachée"
-                  description="Les équipes que vous dirigez apparaîtront automatiquement ici dès affectation par le Project Manager."
+                  description="Les équipes que vous dirigez apparaîtront ici dès affectation par le Project Manager."
                 />
               ) : (
-                <div className="space-y-3">
+                <div className="divide-y divide-white/[0.08]">
                   {myTeams.map((team) => {
                     const members = workers.filter((w) => (team.memberIds || []).includes(w.id));
                     return (
-                      <div key={team.id} className="p-3.5 rounded-xl bg-slate-950/80 border border-white/10 space-y-2">
+                      <div key={team.id} className="py-3.5 first:pt-0 last:pb-0 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
                             <StatusBadge tone="accent" mono>{team.teamCode}</StatusBadge>
-                            <span className="font-bold text-white text-sm">{team.name}</span>
+                            <span className="font-bold text-white text-sm truncate">{team.name}</span>
                           </div>
                           <StatusBadge tone={team.type === 'permanent' ? 'info' : 'warning'}>
                             {team.type === 'permanent' ? 'Permanente' : 'Temporaire'}
                           </StatusBadge>
                         </div>
                         <p className="text-slate-400 text-[11px]">
-                          Spécialité : <strong className="text-slate-200">{team.department || '—'}</strong> · {members.length} membre(s)
+                          {team.department || 'Général'} · <span className="tabular-nums">{members.length}</span> membre(s)
                         </p>
                         {members.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 pt-1">
-                            {members.map((m) => (
-                              <span
-                                key={m.id}
-                                className="px-2 py-0.5 rounded-md bg-slate-900 border border-white/10 text-[11px] text-slate-200"
-                              >
-                                {m.fullName}
-                              </span>
-                            ))}
-                          </div>
+                          <p className="text-[11px] text-slate-300 leading-relaxed">
+                            {members.map((m) => m.fullName).join(' · ')}
+                          </p>
                         )}
                       </div>
                     );
@@ -621,6 +668,8 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
             </SectionCard>
 
             <SectionCard
+              kicker="Effectifs"
+              accent="amber"
               title={`Membres de mon périmètre (${myWorkers.length})`}
               subtitle="Travailleurs affectés à vos équipes ou missions"
             >
@@ -630,7 +679,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                   title="Aucun travailleur dans votre périmètre"
                 />
               ) : (
-                <div className="space-y-2.5">
+                <div className="divide-y divide-white/[0.08]">
                   {myWorkers.map((w) => {
                     const activeCount = myTasks.filter((t) => t.assigneeId === w.id && t.status !== 'approved').length;
                     const availability = w.availability || (w.status === 'on_leave' ? 'on_leave' : 'available');
@@ -644,20 +693,19 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                     return (
                       <div
                         key={w.id}
-                        className="p-3 rounded-xl bg-slate-950/75 border border-white/[0.08] flex items-center justify-between gap-3"
+                        className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-white truncate">{w.fullName}</span>
                             {w.professionalId && (
-                              <StatusBadge tone="info" mono>{w.professionalId}</StatusBadge>
+                              <span className="font-mono text-[10px] text-[#00D7FF]">{w.professionalId}</span>
                             )}
                             <StatusBadge tone={availTone}>{availabilityLabel}</StatusBadge>
                           </div>
                           <p className="text-[11px] text-slate-400 truncate mt-0.5">
                             {w.primaryTradeCode ? `[${w.primaryTradeCode}] ` : ''}
                             {w.primaryTradeName || w.functionTitle} · {w.primaryTeamName || 'Sans équipe fixe'}
-                            {(w.verifiedSkills || []).length > 0 ? ` · ${w.verifiedSkills!.length} comp. validée(s)` : ''}
                           </p>
                         </div>
                         <div className="text-right shrink-0 space-y-1">
@@ -685,10 +733,12 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
             </SectionCard>
           </div>
 
-          {/* Projets auxquels l'équipe participe + infos visibles client */}
+          {/* Projets auxquels l'équipe participe */}
           <SectionCard
+            kicker="Chantiers"
+            accent="amber"
             title={`Projets suivis par mon équipe (${myProjects.length})`}
-            subtitle="Étapes du chantier, informations visibles par le client et échéances de livraison (lecture seule)"
+            subtitle="Étapes du chantier, informations visibles client et livraisons prévues"
           >
             {myProjects.length === 0 ? (
               <EmptyState
@@ -696,18 +746,18 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                 title="Aucun projet rattaché pour le moment"
               />
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {myProjects.map((p) => (
                   <div
                     key={p.id}
-                    className="p-4 rounded-xl bg-slate-950/80 border border-white/10 space-y-2.5"
+                    className="p-4 rounded-[20px] bg-white/[0.03] border border-white/10 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="font-mono text-sky-300 font-bold text-[11px]">
+                      <div className="min-w-0">
+                        <span className="font-mono text-[#00D7FF] font-bold text-[11px]">
                           {p.projectCode || p.id}
                         </span>
-                        <h4 className="font-bold text-white text-sm">{p.name}</h4>
+                        <h4 className="font-display font-bold text-white text-sm truncate">{p.name}</h4>
                         <p className="text-[11px] text-slate-400">
                           {p.clientName} · {p.location} · PM : {p.managerName}
                         </p>
@@ -715,19 +765,19 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                       <StatusBadge tone="accent" mono>{p.progressPercentage}%</StatusBadge>
                     </div>
                     {p.deliveryInfo && (
-                      <div className="p-2.5 rounded-lg bg-slate-900/75 border border-white/10 text-[11px] text-slate-300 flex items-center gap-2">
-                        <Truck className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                      <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 text-[11px] text-slate-300 flex items-center gap-2">
+                        <Truck className="w-3.5 h-3.5 text-[#00D7FF] shrink-0" />
                         <span>
                           Livraison prévue : <strong className="text-white">{p.deliveryInfo.targetDate}</strong> ({p.deliveryInfo.location})
                           {p.deliveryInfo.notes ? ` — ${p.deliveryInfo.notes}` : ''}
                         </span>
                       </div>
                     )}
-                    <div className="space-y-1">
+                    <div className="divide-y divide-white/[0.06]">
                       {p.stages.map((st) => (
                         <div
                           key={st.id}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-900/60 border border-white/5 flex items-center justify-between gap-2 text-[11px]"
+                          className="py-1.5 flex items-center justify-between gap-2 text-[11px]"
                         >
                           <span className="text-slate-200 truncate">
                             {st.order}. {st.name}
@@ -747,178 +797,233 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
             )}
           </SectionCard>
 
-          {/* Demandes au PM + consultation des travailleurs ICDD */}
+          {/* Demandes au PM (3-step wizard) + consultation des travailleurs ICDD */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <SectionCard
-              title="Demander de l’aide ou proposer un travailleur au PM"
-              subtitle="Ressources supplémentaires, ajout ou remplacement dans l’équipe"
+              kicker="Renforts & Besoins"
+              accent="amber"
+              title="Demander de l’aide ou proposer un travailleur"
+              subtitle="Processus guidé en 3 étapes vers votre Project Manager"
             >
-              <form onSubmit={handleSubmitTeamRequest} className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <select
-                    value={reqType}
-                    onChange={(e) => setReqType(e.target.value as MusalaTeamRequestType)}
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                  >
-                    <option value="help_resource">Demande d’aide / ressources</option>
-                    <option value="add_worker">Proposer l’ajout d’un travailleur</option>
-                    <option value="replace_worker">Proposer un remplacement</option>
-                  </select>
-                  <select
-                    required
-                    value={reqProjectId || myProjects[0]?.id || ''}
-                    onChange={(e) => setReqProjectId(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                  >
-                    <option value="">-- Projet concerné * --</option>
-                    {myProjects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.projectCode || p.id} · {p.name}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={reqTeamId}
-                    onChange={(e) => setReqTeamId(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                  >
-                    <option value="">-- Équipe (optionnel) --</option>
-                    {myTeams.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.teamCode} · {t.name}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={reqUrgency}
-                    onChange={(e) => setReqUrgency(e.target.value as 'normal' | 'high' | 'urgent')}
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                  >
-                    <option value="normal">Urgence : Normale</option>
-                    <option value="high">Urgence : Haute</option>
-                    <option value="urgent">Urgence : Critique</option>
-                  </select>
-                </div>
-
-                {reqType === 'replace_worker' && (
-                  <select
-                    required
-                    value={reqTargetWorkerId}
-                    onChange={(e) => setReqTargetWorkerId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                  >
-                    <option value="">-- Travailleur à remplacer * --</option>
-                    {myWorkers.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.professionalId} · {w.fullName}
-                      </option>
-                    ))}
-                  </select>
+              <StepFormWizard
+                steps={[
+                  { id: 'type', label: 'Type & Projet' },
+                  { id: 'target', label: 'Ressource' },
+                  { id: 'reason', label: 'Motif & Envoi' },
+                ]}
+                currentStep={reqStep}
+                onStepChange={setReqStep}
+                canProceed={canProceedReqStep}
+                submitting={submittingReq}
+                submitLabel="Envoyer au PM"
+                onSubmit={handleSubmitTeamRequest}
+                validationMessage={
+                  !resolvedReqProject
+                    ? 'Aucun projet actif rattaché à votre équipe.'
+                    : reqStep === 1 && reqType === 'add_worker' && !reqSuggestedWorkerId
+                      ? 'Sélectionnez le candidat ICDD proposé ci-dessous ou via l’annuaire.'
+                      : reqStep === 1 && reqType === 'replace_worker' && (!reqTargetWorkerId || !reqSuggestedWorkerId)
+                        ? 'Sélectionnez le travailleur à remplacer et le remplaçant proposé.'
+                        : null
+                }
+              >
+                {reqStep === 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Nature de la demande *</label>
+                      <select
+                        value={reqType}
+                        onChange={(e) => setReqType(e.target.value as MusalaTeamRequestType)}
+                        className={ICDD_SELECT_CLASS}
+                      >
+                        <option value="help_resource">Demande d’aide / ressources</option>
+                        <option value="add_worker">Proposer l’ajout d’un travailleur</option>
+                        <option value="replace_worker">Proposer un remplacement</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Projet concerné *</label>
+                      <select
+                        required
+                        value={reqProjectId || myProjects[0]?.id || ''}
+                        onChange={(e) => setReqProjectId(e.target.value)}
+                        className={ICDD_SELECT_CLASS}
+                      >
+                        <option value="">-- Projet concerné * --</option>
+                        {myProjects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.projectCode || p.id} · {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Équipe concernée (optionnel)</label>
+                      <select
+                        value={reqTeamId}
+                        onChange={(e) => setReqTeamId(e.target.value)}
+                        className={ICDD_SELECT_CLASS}
+                      >
+                        <option value="">-- Équipe (optionnel) --</option>
+                        {myTeams.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.teamCode} · {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Niveau d’urgence</label>
+                      <select
+                        value={reqUrgency}
+                        onChange={(e) => setReqUrgency(e.target.value as 'normal' | 'high' | 'urgent')}
+                        className={ICDD_SELECT_CLASS}
+                      >
+                        <option value="normal">Urgence : Normale</option>
+                        <option value="high">Urgence : Haute</option>
+                        <option value="urgent">Urgence : Critique</option>
+                      </select>
+                    </div>
+                  </div>
                 )}
 
-                {(reqType === 'add_worker' || reqType === 'replace_worker') && (
-                  <select
-                    required
-                    value={reqSuggestedWorkerId}
-                    onChange={(e) => setReqSuggestedWorkerId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                  >
-                    <option value="">-- Candidat ICDD proposé * --</option>
-                    {activeDirectoryWorkers.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.professionalId} · {w.fullName} ({w.primaryTradeName || w.functionTitle} —{' '}
-                        {WORKER_AVAILABILITY_LABELS[w.availability || 'available']})
-                      </option>
-                    ))}
-                  </select>
+                {reqStep === 1 && (
+                  <div className="space-y-3">
+                    {reqType === 'help_resource' && (
+                      <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 text-xs text-slate-300 leading-relaxed">
+                        Demande d’aide matérielle, logistique ou d’appui technique sur{' '}
+                        <strong className="text-white">{resolvedReqProject?.name}</strong>. Vous pourrez détailler votre besoin à l’étape suivante.
+                      </div>
+                    )}
+
+                    {reqType === 'replace_worker' && (
+                      <div>
+                        <label className={ICDD_LABEL_CLASS}>Travailleur à remplacer *</label>
+                        <select
+                          required
+                          value={reqTargetWorkerId}
+                          onChange={(e) => setReqTargetWorkerId(e.target.value)}
+                          className={ICDD_SELECT_CLASS}
+                        >
+                          <option value="">-- Travailleur à remplacer * --</option>
+                          {myWorkers.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.professionalId} · {w.fullName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {(reqType === 'add_worker' || reqType === 'replace_worker') && (
+                      <div>
+                        <label className={ICDD_LABEL_CLASS}>Candidat ICDD proposé *</label>
+                        <select
+                          required
+                          value={reqSuggestedWorkerId}
+                          onChange={(e) => setReqSuggestedWorkerId(e.target.value)}
+                          className={ICDD_SELECT_CLASS}
+                        >
+                          <option value="">-- Candidat ICDD proposé * --</option>
+                          {activeDirectoryWorkers.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.professionalId} · {w.fullName} ({w.primaryTradeName || w.functionTitle} —{' '}
+                              {WORKER_AVAILABILITY_LABELS[w.availability || 'available']})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
                 )}
 
-                <textarea
-                  required
-                  minLength={5}
-                  rows={2}
-                  value={reqReason}
-                  onChange={(e) => setReqReason(e.target.value)}
-                  placeholder="Expliquez le besoin terrain, absence constatée ou compétence recherchée... *"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                />
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={submittingReq || myProjects.length === 0}
-                    className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {submittingReq ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" />}
-                    <span>Envoyer au PM</span>
-                  </button>
-                </div>
-              </form>
+                {reqStep === 2 && (
+                  <div className="space-y-3">
+                    <div>
+                      <label className={ICDD_LABEL_CLASS}>Motif et précisions terrain *</label>
+                      <textarea
+                        required
+                        minLength={5}
+                        rows={3}
+                        value={reqReason}
+                        onChange={(e) => setReqReason(e.target.value)}
+                        placeholder="Expliquez le besoin terrain, absence constatée ou compétence recherchée (min. 5 caractères)..."
+                        className={ICDD_TEXTAREA_CLASS}
+                      />
+                    </div>
+                  </div>
+                )}
+              </StepFormWizard>
 
               {teamRequests.length > 0 && (
-                <div className="mt-4 pt-3 border-t border-white/10 space-y-2 max-h-52 overflow-y-auto">
-                  <div className="text-[10px] font-bold uppercase text-slate-400">
+                <div className="mt-5 pt-4 border-t border-white/10 space-y-2 max-h-56 overflow-y-auto custom-scrollbar">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
                     Mes demandes envoyées ({teamRequests.length})
                   </div>
-                  {teamRequests.map((r) => (
-                    <div key={r.id} className="p-2.5 rounded-lg bg-slate-950/70 border border-white/10 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-white">
-                          {r.projectCode || r.projectName} ·{' '}
-                          {r.type === 'help_resource'
-                            ? 'Aide/ressources'
-                            : r.type === 'add_worker'
-                              ? 'Ajout'
-                              : 'Remplacement'}
-                        </span>
-                        <StatusBadge
-                          tone={
-                            r.status === 'approved'
-                              ? 'success'
+                  <div className="divide-y divide-white/[0.08]">
+                    {teamRequests.map((r) => (
+                      <div key={r.id} className="py-2.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-white">
+                            {r.projectCode || r.projectName} ·{' '}
+                            {r.type === 'help_resource'
+                              ? 'Aide/ressources'
+                              : r.type === 'add_worker'
+                                ? 'Ajout'
+                                : 'Remplacement'}
+                          </span>
+                          <StatusBadge
+                            tone={
+                              r.status === 'approved'
+                                ? 'success'
+                                : r.status === 'rejected'
+                                  ? 'danger'
+                                  : 'warning'
+                            }
+                          >
+                            {r.status === 'approved'
+                              ? 'Approuvée'
                               : r.status === 'rejected'
-                                ? 'danger'
-                                : 'warning'
-                          }
-                        >
-                          {r.status === 'approved'
-                            ? 'Approuvée'
-                            : r.status === 'rejected'
-                              ? 'Refusée'
-                              : 'En attente'}
-                        </StatusBadge>
+                                ? 'Refusée'
+                                : 'En attente'}
+                          </StatusBadge>
+                        </div>
+                        <p className="text-slate-300 text-[11px]">{r.reason}</p>
+                        {r.pmNote && (
+                          <p className="text-[#00D7FF] text-[11px]">Réponse PM : {r.pmNote}</p>
+                        )}
                       </div>
-                      <p className="text-slate-300 text-[11px]">{r.reason}</p>
-                      {r.pmNote && (
-                        <p className="text-sky-300 text-[11px]">Réponse PM : {r.pmNote}</p>
-                      )}
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               )}
             </SectionCard>
 
             {/* Consultation annuaire travailleurs ICDD pour proposition */}
             <SectionCard
+              kicker="Annuaire"
+              accent="amber"
               title={`Travailleurs ICDD disponibles (${activeDirectoryWorkers.length})`}
-              subtitle="Consultation en lecture seule pour identifier des profils à proposer au PM"
+              subtitle="Lecture seule pour identifier des renforts à proposer au PM"
             >
               <input
                 value={workerSearch}
                 onChange={(e) => setWorkerSearch(e.target.value)}
                 placeholder="Filtrer par nom, métier ou compétence..."
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white mb-3"
+                className={`${ICDD_INPUT_CLASS} mb-3`}
               />
-              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              <div className="divide-y divide-white/[0.08] max-h-80 overflow-y-auto pr-1 custom-scrollbar">
                 {activeDirectoryWorkers.slice(0, 30).map((w) => {
                   const avail = w.availability || 'available';
                   return (
                     <div
                       key={w.id}
-                      className="p-2.5 rounded-xl bg-slate-950/75 border border-white/10 flex items-center justify-between gap-2"
+                      className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
                         <div className="font-bold text-white truncate">
                           {w.fullName}{' '}
-                          <span className="font-mono text-[10px] text-sky-300">{w.professionalId}</span>
+                          <span className="font-mono text-[10px] text-[#00D7FF]">{w.professionalId}</span>
                         </div>
                         <div className="text-[11px] text-slate-400 truncate">
                           {w.primaryTradeName || w.functionTitle}
@@ -927,7 +1032,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                             : ''}
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0">
                         <StatusBadge
                           tone={avail === 'available' ? 'success' : avail === 'busy' ? 'warning' : 'danger'}
                         >
@@ -938,9 +1043,11 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                           onClick={() => {
                             if (reqType === 'help_resource') setReqType('add_worker');
                             setReqSuggestedWorkerId(w.id);
+                            setReqStep(1);
                           }}
-                          className="px-2 py-1 rounded-lg bg-[#005EA6]/70 hover:bg-[#0074cc] text-white text-[10px] font-bold cursor-pointer"
+                          className="min-h-[40px] px-3 rounded-xl bg-[#005EA6]/80 hover:bg-[#0074cc] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                         >
+                          <UserPlus className="w-3.5 h-3.5" />
                           Proposer
                         </button>
                       </div>
@@ -966,7 +1073,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
               aria-label="Filtrer les missions par statut"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-white/12 text-xs text-white"
+              className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-slate-950/90 border border-white/15 text-xs text-white"
             >
               <option value="all">Tous les statuts</option>
               {Object.entries(MISSION_STATUS_LABELS).map(([k, lbl]) => (
@@ -986,16 +1093,16 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
               {filteredMissions.map((a) => (
                 <div
                   key={a.id}
-                  className="p-4 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2.5 flex flex-col justify-between"
+                  className="p-4 sm:p-5 rounded-[22px] bg-slate-950/75 backdrop-blur-xl border border-white/12 space-y-2.5 flex flex-col justify-between"
                 >
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <StatusBadge tone="accent" mono>{a.missionCode}</StatusBadge>
                       <StatusBadge tone={MISSION_TONE[a.status] || 'neutral'}>
                         {MISSION_STATUS_LABELS[a.status]}
                       </StatusBadge>
                     </div>
-                    <h4 className="font-bold text-white text-sm">{a.title}</h4>
+                    <h4 className="font-display font-bold text-white text-sm">{a.title}</h4>
                     {(a.instructions || a.description) && (
                       <p className="text-slate-300 leading-relaxed line-clamp-2">
                         {a.instructions || a.description}
@@ -1010,7 +1117,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                   </div>
 
                   {!['validated', 'closed'].includes(a.status) && (
-                    <div className="flex flex-wrap gap-1.5 pt-2.5 border-t border-white/[0.08]">
+                    <div className="flex flex-wrap gap-2 pt-3 border-t border-white/[0.08]">
                       {a.status !== 'in_progress' && (
                         <button
                           type="button"
@@ -1019,9 +1126,9 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                               onNotify(`Mission ${a.missionCode} passée en cours.`)
                             )
                           }
-                          className="px-2.5 py-1.5 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                         >
-                          <Play className="w-3 h-3" /> En cours
+                          <Play className="w-3.5 h-3.5" /> En cours
                         </button>
                       )}
                       {a.status === 'submitted_for_verification' && (
@@ -1033,9 +1140,9 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                                 onNotify(`Mission ${a.missionCode} vérifiée (prête pour validation PM).`)
                               )
                             }
-                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                           >
-                            <CheckCircle2 className="w-3 h-3" /> Vérifier
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Vérifier
                           </button>
                           <button
                             type="button"
@@ -1044,9 +1151,9 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                                 onNotify(`Mission ${a.missionCode} retournée pour correction.`)
                               )
                             }
-                            className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                           >
-                            <RotateCcw className="w-3 h-3" /> Retourner
+                            <RotateCcw className="w-3.5 h-3.5" /> Retourner
                           </button>
                         </>
                       )}
@@ -1063,367 +1170,193 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
       {tab === 'tasks' && (
         <div className="space-y-4">
           <SectionCard
-            title="Distribuer une nouvelle tâche"
-            subtitle="Affectation directe à un travailleur de votre périmètre"
+            kicker="Répartition terrain"
+            accent="amber"
+            title={`Tâches du périmètre (${filteredTasks.length})`}
+            subtitle="Affectation directe aux travailleurs de vos équipes"
+            action={
+              <button
+                type="button"
+                onClick={openTaskDistributionModal}
+                className="min-h-[44px] px-4 py-2 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nouvelle tâche</span>
+              </button>
+            }
           >
-            <form onSubmit={handleDistributeTask} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-                <input
-                  required
-                  aria-label="Intitulé de la tâche"
-                  placeholder="Intitulé de la tâche *"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                />
+            <div className="space-y-4">
+              <SearchFilterBar
+                value={search}
+                onChange={setSearch}
+                placeholder="Rechercher une tâche ou un travailleur..."
+                ariaLabel="Rechercher une tâche"
+              >
                 <select
-                  required
-                  aria-label="Projet concerné"
-                  value={projectId}
-                  onChange={(e) => handleSelectTaskProject(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
+                  aria-label="Filtrer les tâches par statut"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-slate-950/90 border border-white/15 text-xs text-white"
                 >
-                  <option value="">-- Projet * --</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.projectCode ? `${p.projectCode} · ` : ''}{p.name}
-                    </option>
+                  <option value="all">Tous les statuts</option>
+                  {Object.entries(TASK_STATUS_LABELS).map(([k, lbl]) => (
+                    <option key={k} value={k}>{lbl}</option>
                   ))}
                 </select>
-                <select
-                  required
-                  aria-label="Étape du projet"
-                  value={stageId}
-                  onChange={(e) => setStageId(e.target.value)}
-                  disabled={!selectedTaskProject || selectedTaskProject.stages.length === 0}
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white disabled:opacity-50"
-                >
-                  <option value="">-- Étape du projet * --</option>
-                  {(selectedTaskProject?.stages || []).map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.order}. {st.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  required
-                  aria-label="Travailleur assigné"
-                  value={workerId}
-                  onChange={(e) => setWorkerId(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                >
-                  <option value="">-- Travailleur * --</option>
-                  {myWorkers
-                    .filter((w) => w.status === 'active')
-                    .map((w) => {
-                      const avail = w.availability || 'available';
-                      const availLabel = WORKER_AVAILABILITY_LABELS[avail] || avail;
-                      const blockedAvail = avail === 'unavailable' || avail === 'on_leave';
-                      return (
-                        <option key={w.id} value={w.id} disabled={blockedAvail}>
-                          {w.professionalId} · {w.fullName} ({w.primaryTradeName || w.functionTitle} — {availLabel})
-                        </option>
-                      );
-                    })}
-                </select>
-                <select
-                  aria-label="Priorité"
-                  value={priority}
-                  onChange={(e) => setPriority(e.target.value as MusalaTask['priority'])}
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                >
-                  <option value="low">Priorité basse</option>
-                  <option value="normal">Priorité normale</option>
-                  <option value="high">Haute</option>
-                  <option value="urgent">Urgente</option>
-                </select>
-                <input
-                  type="date"
-                  aria-label="Date d’échéance"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                />
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <input
-                  aria-label="Instructions terrain"
-                  placeholder="Instructions terrain / matériaux requis (optionnel)..."
-                  value={instructions}
-                  onChange={(e) => setInstructions(e.target.value)}
-                  className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                />
-                <button
-                  type="submit"
-                  disabled={savingTask}
-                  className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  {savingTask ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                  Distribuer
-                </button>
-              </div>
-            </form>
-          </SectionCard>
+              </SearchFilterBar>
 
-          <SearchFilterBar
-            value={search}
-            onChange={setSearch}
-            placeholder="Rechercher une tâche ou un travailleur..."
-            ariaLabel="Rechercher une tâche"
-          >
-            <select
-              aria-label="Filtrer les tâches par statut"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-white/12 text-xs text-white"
-            >
-              <option value="all">Tous les statuts</option>
-              {Object.entries(TASK_STATUS_LABELS).map(([k, lbl]) => (
-                <option key={k} value={k}>{lbl}</option>
-              ))}
-            </select>
-          </SearchFilterBar>
-
-          {filteredTasks.length === 0 ? (
-            <EmptyState
-              icon={<CheckSquare className="w-5 h-5" />}
-              title="Aucune tâche dans cette vue"
-            />
-          ) : (
-            <div className="space-y-2.5">
-              {filteredTasks.map((t) => {
-                const isOverdue = t.status !== 'approved' && t.dueDate && t.dueDate < today;
-                return (
-                  <div
-                    key={t.id}
-                    className={`p-4 rounded-2xl bg-slate-900/80 border space-y-2.5 ${
-                      isOverdue ? 'border-rose-500/40' : 'border-white/10'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-white text-sm">{t.title}</span>
-                          <StatusBadge tone={PRIORITY_TONE[t.priority] || 'neutral'}>{t.priority}</StatusBadge>
-                          {isOverdue && <StatusBadge tone="danger">En retard</StatusBadge>}
+              {filteredTasks.length === 0 ? (
+                <EmptyState
+                  icon={<CheckSquare className="w-5 h-5" />}
+                  title="Aucune tâche dans cette vue"
+                />
+              ) : (
+                <div className="divide-y divide-white/[0.08]">
+                  {filteredTasks.map((t) => {
+                    const isOverdue = t.status !== 'approved' && t.dueDate && t.dueDate < today;
+                    return (
+                      <div key={t.id} className="py-4 first:pt-0 last:pb-0 space-y-2.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-white text-sm">{t.title}</span>
+                              <StatusBadge tone={PRIORITY_TONE[t.priority] || 'neutral'}>{t.priority}</StatusBadge>
+                              {isOverdue && <StatusBadge tone="danger">En retard</StatusBadge>}
+                            </div>
+                            <p className="text-slate-400 text-[11px]">
+                              Assignée à <strong className="text-[#00D7FF]">{t.assigneeName}</strong> · Échéance : {t.dueDate || '—'}
+                            </p>
+                            {t.blockerReason && (
+                              <p className="text-rose-300 text-[11px] flex items-center gap-1">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Blocage : {t.blockerReason}
+                              </p>
+                            )}
+                          </div>
+                          <StatusBadge tone={TASK_TONE[t.status] || 'neutral'}>
+                            {TASK_STATUS_LABELS[t.status]}
+                          </StatusBadge>
                         </div>
-                        <p className="text-slate-400 text-[11px]">
-                          Assignée à <strong className="text-sky-300">{t.assigneeName}</strong> · Échéance : {t.dueDate || '—'}
-                        </p>
-                        {t.blockerReason && (
-                          <p className="text-rose-300 text-[11px] flex items-center gap-1">
-                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Blocage : {t.blockerReason}
-                          </p>
-                        )}
-                      </div>
-                      <StatusBadge tone={TASK_TONE[t.status] || 'neutral'}>
-                        {TASK_STATUS_LABELS[t.status]}
-                      </StatusBadge>
-                    </div>
 
-                    {t.status !== 'approved' && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/[0.07]">
-                        {t.status !== 'in_progress' && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateTaskStatus(t.id, 'in_progress').then(() =>
-                                onNotify(`Tâche "${t.title}" passée en cours.`)
-                              )
-                            }
-                            className="px-2.5 py-1 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] text-white font-semibold cursor-pointer"
-                          >
-                            En cours
-                          </button>
+                        {t.status !== 'approved' && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {t.status !== 'in_progress' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateTaskStatus(t.id, 'in_progress').then(() =>
+                                    onNotify(`Tâche "${t.title}" passée en cours.`)
+                                  )
+                                }
+                                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-semibold cursor-pointer"
+                              >
+                                En cours
+                              </button>
+                            )}
+                            {t.status !== 'blocked' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBlockingTaskId(t.id);
+                                  setBlockerInput(t.blockerReason || '');
+                                }}
+                                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-rose-600/80 hover:bg-rose-500 text-white font-semibold cursor-pointer"
+                              >
+                                Signaler blocage
+                              </button>
+                            )}
+                            {t.status !== 'pending_validation' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateTaskStatus(t.id, 'pending_validation').then(() =>
+                                    onNotify(`Tâche "${t.title}" soumise pour validation PM.`)
+                                  )
+                                }
+                                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
+                              >
+                                Transmettre au PM
+                              </button>
+                            )}
+                            {t.status === 'pending_validation' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateTaskStatus(t.id, 'rejected', 'Correction demandée par le chef d’équipe').then(() =>
+                                    onNotify(`Tâche "${t.title}" renvoyée pour correction.`)
+                                  )
+                                }
+                                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                              >
+                                Demander reprise
+                              </button>
+                            )}
+                          </div>
                         )}
-                        {t.status !== 'blocked' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setBlockingTaskId(t.id);
-                              setBlockerInput(t.blockerReason || '');
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white font-semibold cursor-pointer"
-                          >
-                            Signaler blocage
-                          </button>
-                        )}
-                        {t.status !== 'pending_validation' && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateTaskStatus(t.id, 'pending_validation').then(() =>
-                                onNotify(`Tâche "${t.title}" soumise pour validation PM.`)
-                              )
-                            }
-                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
-                          >
-                            Transmettre au PM
-                          </button>
-                        )}
-                        {t.status === 'pending_validation' && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateTaskStatus(t.id, 'rejected', 'Correction demandée par le chef d’équipe').then(() =>
-                                onNotify(`Tâche "${t.title}" renvoyée pour correction.`)
-                              )
-                            }
-                            className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
-                          >
-                            Demander reprise
-                          </button>
-                        )}
-                      </div>
-                    )}
 
-                    {blockingTaskId === t.id && (
-                      <div className="flex flex-col sm:flex-row gap-2 pt-2">
-                        <input
-                          autoFocus
-                          aria-label="Motif du blocage"
-                          placeholder="Décrivez la difficulté ou le blocage terrain *"
-                          value={blockerInput}
-                          onChange={(e) => setBlockerInput(e.target.value)}
-                          className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-rose-500/40 text-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await updateTaskStatus(
-                              t.id,
-                              'blocked',
-                              blockerInput.trim() || 'Blocage signalé par le chef d’équipe'
-                            );
-                            setBlockingTaskId(null);
-                            setBlockerInput('');
-                            onNotify('Blocage enregistré.');
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-semibold cursor-pointer"
-                        >
-                          Confirmer
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBlockingTaskId(null)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 cursor-pointer"
-                        >
-                          Annuler
-                        </button>
+                        {blockingTaskId === t.id && (
+                          <div className="flex flex-col sm:flex-row gap-2 pt-2">
+                            <input
+                              autoFocus
+                              aria-label="Motif du blocage"
+                              placeholder="Décrivez la difficulté ou le blocage terrain *"
+                              value={blockerInput}
+                              onChange={(e) => setBlockerInput(e.target.value)}
+                              className={ICDD_INPUT_CLASS}
+                            />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await updateTaskStatus(
+                                  t.id,
+                                  'blocked',
+                                  blockerInput.trim() || 'Blocage signalé par le chef d’équipe'
+                                );
+                                setBlockingTaskId(null);
+                                setBlockerInput('');
+                                onNotify('Blocage enregistré.');
+                              }}
+                              className="min-h-[44px] px-4 py-2 rounded-2xl bg-rose-600 text-white font-semibold cursor-pointer shrink-0"
+                            >
+                              Confirmer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setBlockingTaskId(null)}
+                              className="min-h-[44px] px-4 py-2 rounded-2xl bg-white/[0.06] border border-white/12 text-slate-300 cursor-pointer shrink-0"
+                            >
+                              Annuler
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
+          </SectionCard>
         </div>
       )}
 
       {/* TAB 4: VERIFY TEAM REPORTS + SUBMIT OWN REPORT */}
       {tab === 'verify' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-slate-300">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-[22px] bg-slate-950/70 backdrop-blur-xl border border-white/12">
+            <p className="text-slate-300 leading-relaxed">
               Vérifiez les rapports de votre équipe (étape 1). Vous ne pouvez jamais vérifier votre propre rapport.
             </p>
             <button
               type="button"
-              onClick={() => setShowOwnReportForm((v) => !v)}
-              className="px-3.5 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={() => {
+                setOwnReportStep(0);
+                setShowOwnReportForm(true);
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              <Send className="w-3.5 h-3.5" />
-              {showOwnReportForm ? 'Masquer le formulaire' : 'Transmettre un rapport terrain'}
+              <Send className="w-4 h-4" />
+              <span>Transmettre un rapport terrain</span>
             </button>
           </div>
-
-          {showOwnReportForm && (
-            <SectionCard
-              title="Nouveau rapport du chef d’équipe"
-              subtitle="Transmis directement pour validation au Project Manager"
-            >
-              <form onSubmit={handleSubmitOwnReport} className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <select
-                    aria-label="Mission concernée"
-                    value={ownMissionId}
-                    onChange={(e) => setOwnMissionId(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                  >
-                    <option value="">-- Mission concernée (optionnel) --</option>
-                    {myAssignments.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.missionCode} · {a.title}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-white/12">
-                    <span className="text-slate-400 shrink-0">Avancement :</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={ownProgress}
-                      onChange={(e) => setOwnProgress(Number(e.target.value))}
-                      className="flex-1"
-                    />
-                    <span className="font-mono font-bold text-[#00D7FF] w-10 text-right">{ownProgress}%</span>
-                  </div>
-                </div>
-                <textarea
-                  required
-                  rows={3}
-                  value={ownText}
-                  onChange={(e) => setOwnText(e.target.value)}
-                  placeholder="Synthèse terrain, travaux effectués, contrôle qualité... *"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                />
-                <input
-                  value={ownIssues}
-                  onChange={(e) => setOwnIssues(e.target.value)}
-                  placeholder="Difficultés ou besoins urgents à signaler au PM (optionnel)"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                />
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="url"
-                    value={ownPhotoInput}
-                    onChange={(e) => setOwnPhotoInput(e.target.value)}
-                    placeholder="URL d’une photo terrain (optionnel)"
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                  />
-                  <label className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
-                    {uploadingPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                    Joindre photo
-                    <input type="file" accept="image/*" className="hidden" onChange={handleUploadOwnPhoto} />
-                  </label>
-                </div>
-                {ownPhotoUrls.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {ownPhotoUrls.map((u, i) => (
-                      <img
-                        key={`${u}-${i}`}
-                        src={u}
-                        alt={`Pièce jointe ${i + 1}`}
-                        loading="lazy"
-                        className="w-16 h-16 rounded-lg object-cover border border-white/15"
-                      />
-                    ))}
-                  </div>
-                )}
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={submittingReport}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {submittingReport ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                    Envoyer au PM
-                  </button>
-                </div>
-              </form>
-            </SectionCard>
-          )}
 
           {reportsToVerify.length === 0 ? (
             <EmptyState
@@ -1434,7 +1367,10 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
           ) : (
             <div className="space-y-3">
               {reportsToVerify.map((rep) => (
-                <div key={rep.id} className="p-4 rounded-2xl bg-slate-900/85 border border-white/12 space-y-3">
+                <div
+                  key={rep.id}
+                  className="p-4 sm:p-5 rounded-[22px] bg-slate-950/75 backdrop-blur-xl border border-white/12 space-y-3"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="font-bold text-white text-sm">{rep.workerName}</span>
@@ -1470,7 +1406,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                             src={url}
                             alt={`Preuve terrain ${idx + 1}`}
                             loading="lazy"
-                            className="w-20 h-16 rounded-lg object-cover border border-white/15 group-hover:border-sky-400 transition"
+                            className="w-20 h-16 rounded-xl object-cover border border-white/15 group-hover:border-[#00D7FF] transition"
                           />
                           <ImageIcon className="w-3 h-3 text-white absolute bottom-1 right-1 drop-shadow" />
                         </a>
@@ -1483,7 +1419,7 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                       placeholder="Observation pour le travailleur / PM..."
                       value={notes[rep.id] || ''}
                       onChange={(e) => setNotes({ ...notes, [rep.id]: e.target.value })}
-                      className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-white"
+                      className={`${ICDD_INPUT_CLASS} flex-1 min-w-[180px]`}
                     />
                     <button
                       type="button"
@@ -1492,9 +1428,9 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                           onNotify('Rapport vérifié et transmis au Project Manager.')
                         )
                       }
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Approuver vérification
+                      <CheckCircle2 className="w-4 h-4" /> Approuver vérification
                     </button>
                     <button
                       type="button"
@@ -1506,9 +1442,9 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                           notes[rep.id]
                         ).then(() => onNotify('Rapport retourné pour correction.'))
                       }
-                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" /> Demander correction
+                      <RotateCcw className="w-4 h-4" /> Demander correction
                     </button>
                   </div>
                 </div>
@@ -1522,102 +1458,137 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
       {tab === 'history' && (
         <div className="space-y-4">
           <SectionCard
-            title="Évaluer le travail de mes équipiers (évaluation interne)"
-            subtitle="Contribue au suivi qualité et à l’évolution des responsabilités des travailleurs"
+            kicker="Qualité interne"
+            accent="amber"
+            title="Évaluer le travail de mes équipiers"
+            subtitle="Évaluation guidée en 3 étapes pour le suivi qualité et l’évolution des responsabilités"
           >
-            <form onSubmit={handleSubmitInternalReview} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <select
-                  required
-                  value={revProjectId || myProjects[0]?.id || ''}
-                  onChange={(e) => setRevProjectId(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                >
-                  <option value="">-- Projet * --</option>
-                  {myProjects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.projectCode || p.id} · {p.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  required
-                  value={revWorkerId}
-                  onChange={(e) => setRevWorkerId(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-                >
-                  <option value="">-- Travailleur à évaluer * --</option>
-                  {myWorkers
-                    .filter((w) => !w.userId || w.userId !== user?.uid)
-                    .map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.professionalId} · {w.fullName}
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {[
-                  { label: 'Note globale', val: revOverall, set: setRevOverall },
-                  { label: 'Qualité exécution', val: revQuality, set: setRevQuality },
-                  { label: 'Ponctualité', val: revPunctuality, set: setRevPunctuality },
-                  { label: 'Esprit d’équipe', val: revTeamwork, set: setRevTeamwork },
-                ].map((item) => (
-                  <label key={item.label} className="p-2.5 rounded-xl bg-slate-950 border border-white/10 block">
-                    <span className="text-[10px] text-slate-400 block mb-1">{item.label}</span>
+            <StepFormWizard
+              steps={[
+                { id: 'worker', label: 'Projet & Équipier' },
+                { id: 'scores', label: 'Notes terrain' },
+                { id: 'comment', label: 'Appréciation' },
+              ]}
+              currentStep={revStep}
+              onStepChange={setRevStep}
+              canProceed={canProceedRevStep}
+              submitting={submittingRev || myProjects.length === 0}
+              submitLabel="Publier l’évaluation interne"
+              onSubmit={handleSubmitInternalReview}
+              validationMessage={
+                revStep === 0 && (!resolvedRevProject || !revWorkerId)
+                  ? 'Sélectionnez le projet et le travailleur à évaluer.'
+                  : revStep === 2 && revComment.trim().length < 2
+                    ? 'Saisissez une appréciation détaillée avant de publier.'
+                    : null
+              }
+            >
+              {revStep === 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Projet *</label>
                     <select
-                      value={item.val}
-                      onChange={(e) => item.set(Number(e.target.value))}
-                      className="w-full bg-slate-900 text-amber-300 font-bold rounded-lg px-2 py-1 border border-white/10"
+                      required
+                      value={revProjectId || myProjects[0]?.id || ''}
+                      onChange={(e) => setRevProjectId(e.target.value)}
+                      className={ICDD_SELECT_CLASS}
                     >
-                      {[5, 4, 3, 2, 1].map((n) => (
-                        <option key={n} value={n}>{n} / 5 ★</option>
+                      <option value="">-- Projet * --</option>
+                      {myProjects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.projectCode || p.id} · {p.name}
+                        </option>
                       ))}
                     </select>
-                  </label>
-                ))}
-              </div>
-              <textarea
-                required
-                rows={2}
-                value={revComment}
-                onChange={(e) => setRevComment(e.target.value)}
-                placeholder="Appréciation détaillée (qualité, autonomie, points d’amélioration)..."
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/12 text-white"
-              />
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={submittingRev || myProjects.length === 0}
-                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  {submittingRev ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Star className="w-3.5 h-3.5" />}
-                  <span>Publier l’évaluation interne</span>
-                </button>
-              </div>
-            </form>
+                  </div>
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Travailleur à évaluer *</label>
+                    <select
+                      required
+                      value={revWorkerId}
+                      onChange={(e) => setRevWorkerId(e.target.value)}
+                      className={ICDD_SELECT_CLASS}
+                    >
+                      <option value="">-- Travailleur à évaluer * --</option>
+                      {myWorkers
+                        .filter((w) => !w.userId || w.userId !== user?.uid)
+                        .map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.professionalId} · {w.fullName}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {revStep === 1 && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {[
+                    { label: 'Note globale', val: revOverall, set: setRevOverall },
+                    { label: 'Qualité exécution', val: revQuality, set: setRevQuality },
+                    { label: 'Ponctualité', val: revPunctuality, set: setRevPunctuality },
+                    { label: 'Esprit d’équipe', val: revTeamwork, set: setRevTeamwork },
+                  ].map((item) => (
+                    <label key={item.label} className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 block">
+                      <span className="text-[11px] font-semibold text-slate-300 block mb-1.5">{item.label}</span>
+                      <select
+                        value={item.val}
+                        onChange={(e) => item.set(Number(e.target.value))}
+                        className="w-full min-h-[40px] bg-slate-950 text-amber-300 font-bold rounded-xl px-2.5 py-1.5 border border-white/15"
+                      >
+                        {[5, 4, 3, 2, 1].map((n) => (
+                          <option key={n} value={n}>{n} / 5 ★</option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              {revStep === 2 && (
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Appréciation détaillée *</label>
+                  <textarea
+                    required
+                    rows={3}
+                    value={revComment}
+                    onChange={(e) => setRevComment(e.target.value)}
+                    placeholder="Qualité, autonomie, points d’amélioration..."
+                    className={ICDD_TEXTAREA_CLASS}
+                  />
+                </div>
+              )}
+            </StepFormWizard>
 
             {myInternalReviews.length > 0 && (
-              <div className="mt-4 pt-3 border-t border-white/10 space-y-2 max-h-48 overflow-y-auto">
-                <div className="text-[10px] font-bold uppercase text-slate-400">
+              <div className="mt-5 pt-4 border-t border-white/10 space-y-2 max-h-52 overflow-y-auto custom-scrollbar">
+                <div className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
                   Évaluations internes récentes ({myInternalReviews.length})
                 </div>
-                {myInternalReviews.map((rv) => (
-                  <div key={rv.id} className="p-2.5 rounded-xl bg-slate-950/75 border border-white/10 space-y-1">
-                    <div className="flex justify-between gap-2">
-                      <span className="font-bold text-white">
-                        {rv.workerName} <span className="font-mono text-sky-300 text-[10px]">· {rv.orderCode || rv.missionCode}</span>
-                      </span>
-                      <span className="text-amber-300 font-bold">{rv.ratings.overall} / 5 ★</span>
+                <div className="divide-y divide-white/[0.08]">
+                  {myInternalReviews.map((rv) => (
+                    <div key={rv.id} className="py-2.5 space-y-1">
+                      <div className="flex justify-between gap-2">
+                        <span className="font-bold text-white">
+                          {rv.workerName} <span className="font-mono text-[#00D7FF] text-[10px]">· {rv.orderCode || rv.missionCode}</span>
+                        </span>
+                        <span className="text-amber-300 font-bold inline-flex items-center gap-1 tabular-nums">
+                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                          {rv.ratings.overall} / 5
+                        </span>
+                      </div>
+                      {rv.comment && <p className="text-slate-300 italic text-[11px]">“{rv.comment}”</p>}
                     </div>
-                    {rv.comment && <p className="text-slate-300 italic text-[11px]">“{rv.comment}”</p>}
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             )}
           </SectionCard>
 
           <SectionCard
+            kicker="Traçabilité"
+            accent="amber"
             title={`Historique des validations (${reportHistory.length})`}
             subtitle="Rapports déjà vérifiés, approuvés, retournés ou soumis par vous"
           >
@@ -1627,12 +1598,9 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
                 title="Aucun historique disponible"
               />
             ) : (
-              <div className="space-y-2.5">
+              <div className="divide-y divide-white/[0.08]">
                 {pagedHistory.map((rep) => (
-                  <div
-                    key={rep.id}
-                    className="p-3.5 rounded-xl bg-slate-950/75 border border-white/[0.08] space-y-1.5"
-                  >
+                  <div key={rep.id} className="py-3.5 first:pt-0 last:pb-0 space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="font-semibold text-white">
                         {rep.workerName} · <span className="text-slate-400 font-normal">{rep.projectName}</span>
@@ -1674,6 +1642,283 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
             )}
           </SectionCard>
         </div>
+      )}
+
+      {/* MODAL 3 ÉTAPES : DISTRIBUER UNE TÂCHE */}
+      {showTaskModal && (
+        <ModalShell
+          kicker="Affectation directe"
+          title="Distribuer une nouvelle tâche"
+          subtitle="Rattachement au projet, choix de l’exécutant et consignes"
+          onClose={() => !savingTask && setShowTaskModal(false)}
+          maxWidth="xl"
+        >
+          <StepFormWizard
+            steps={[
+              { id: 'task_project', label: 'Tâche & Projet' },
+              { id: 'task_worker', label: 'Travailleur & Délai' },
+              { id: 'task_notes', label: 'Instructions' },
+            ]}
+            currentStep={taskStep}
+            onStepChange={setTaskStep}
+            canProceed={canProceedTaskStep}
+            submitting={savingTask}
+            submitLabel="Distribuer la tâche"
+            onSubmit={handleDistributeTask}
+            onCancel={() => !savingTask && setShowTaskModal(false)}
+            validationMessage={
+              taskStep === 0 && (!title.trim() || !projectId)
+                ? 'Renseignez l’intitulé de la tâche et sélectionnez un projet.'
+                : taskStep === 1 && !workerId
+                  ? 'Sélectionnez le travailleur assigné.'
+                  : null
+            }
+          >
+            {taskStep === 0 && (
+              <div className="space-y-3">
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Intitulé de la tâche *</label>
+                  <input
+                    required
+                    aria-label="Intitulé de la tâche"
+                    placeholder="Ex. Pose corniches salon principal..."
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Projet concerné *</label>
+                    <select
+                      required
+                      aria-label="Projet concerné"
+                      value={projectId}
+                      onChange={(e) => handleSelectTaskProject(e.target.value)}
+                      className={ICDD_SELECT_CLASS}
+                    >
+                      <option value="">-- Projet * --</option>
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.projectCode ? `${p.projectCode} · ` : ''}{p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Étape du projet</label>
+                    <select
+                      aria-label="Étape du projet"
+                      value={stageId}
+                      onChange={(e) => setStageId(e.target.value)}
+                      disabled={!selectedTaskProject || selectedTaskProject.stages.length === 0}
+                      className={ICDD_SELECT_CLASS}
+                    >
+                      <option value="">-- Étape du projet --</option>
+                      {(selectedTaskProject?.stages || []).map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.order}. {st.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {taskStep === 1 && (
+              <div className="space-y-3">
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Travailleur assigné *</label>
+                  <select
+                    required
+                    aria-label="Travailleur assigné"
+                    value={workerId}
+                    onChange={(e) => setWorkerId(e.target.value)}
+                    className={ICDD_SELECT_CLASS}
+                  >
+                    <option value="">-- Travailleur * --</option>
+                    {myWorkers
+                      .filter((w) => w.status === 'active')
+                      .map((w) => {
+                        const avail = w.availability || 'available';
+                        const availLabel = WORKER_AVAILABILITY_LABELS[avail] || avail;
+                        const blockedAvail = avail === 'unavailable' || avail === 'on_leave';
+                        return (
+                          <option key={w.id} value={w.id} disabled={blockedAvail}>
+                            {w.professionalId} · {w.fullName} ({w.primaryTradeName || w.functionTitle} — {availLabel})
+                          </option>
+                        );
+                      })}
+                  </select>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Priorité</label>
+                    <select
+                      aria-label="Priorité"
+                      value={priority}
+                      onChange={(e) => setPriority(e.target.value as MusalaTask['priority'])}
+                      className={ICDD_SELECT_CLASS}
+                    >
+                      <option value="low">Priorité basse</option>
+                      <option value="normal">Priorité normale</option>
+                      <option value="high">Haute</option>
+                      <option value="urgent">Urgente</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className={ICDD_LABEL_CLASS}>Date d’échéance</label>
+                    <input
+                      type="date"
+                      aria-label="Date d’échéance"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className={ICDD_INPUT_CLASS}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {taskStep === 2 && (
+              <div>
+                <label className={ICDD_LABEL_CLASS}>Instructions terrain / matériaux (optionnel)</label>
+                <textarea
+                  rows={3}
+                  aria-label="Instructions terrain"
+                  placeholder="Précisions techniques, côtes ou matériaux requis..."
+                  value={instructions}
+                  onChange={(e) => setInstructions(e.target.value)}
+                  className={ICDD_TEXTAREA_CLASS}
+                />
+              </div>
+            )}
+          </StepFormWizard>
+        </ModalShell>
+      )}
+
+      {/* MODAL 3 ÉTAPES : RAPPORT CHEF D'ÉQUIPE */}
+      {showOwnReportForm && (
+        <ModalShell
+          kicker="Compte-rendu Chef d’équipe"
+          title="Transmettre un rapport terrain au PM"
+          subtitle="Synthèse d’avancement, difficultés et photos justificatives"
+          onClose={() => !submittingReport && setShowOwnReportForm(false)}
+          maxWidth="xl"
+        >
+          <StepFormWizard
+            steps={[
+              { id: 'own_mission', label: 'Mission & %' },
+              { id: 'own_text', label: 'Synthèse' },
+              { id: 'own_photos', label: 'Photos & Envoi' },
+            ]}
+            currentStep={ownReportStep}
+            onStepChange={setOwnReportStep}
+            canProceed={canProceedOwnReport}
+            submitting={submittingReport}
+            submitLabel="Envoyer au PM"
+            onSubmit={handleSubmitOwnReport}
+            onCancel={() => !submittingReport && setShowOwnReportForm(false)}
+            validationMessage={
+              ownReportStep === 1 && ownText.trim().length < 3
+                ? 'Saisissez la synthèse terrain (min. 3 caractères).'
+                : null
+            }
+          >
+            {ownReportStep === 0 && (
+              <div className="space-y-3">
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Mission concernée (optionnel)</label>
+                  <select
+                    aria-label="Mission concernée"
+                    value={ownMissionId}
+                    onChange={(e) => setOwnMissionId(e.target.value)}
+                    className={ICDD_SELECT_CLASS}
+                  >
+                    <option value="">-- Mission concernée (optionnel) --</option>
+                    {myAssignments.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.missionCode} · {a.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-300 font-semibold">Avancement constaté</span>
+                    <span className="font-mono font-bold text-[#00D7FF] tabular-nums">{ownProgress}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={ownProgress}
+                    onChange={(e) => setOwnProgress(Number(e.target.value))}
+                    className="w-full accent-[#00D7FF]"
+                  />
+                </div>
+              </div>
+            )}
+
+            {ownReportStep === 1 && (
+              <div className="space-y-3">
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Synthèse terrain, travaux & contrôle qualité *</label>
+                  <textarea
+                    required
+                    rows={3}
+                    value={ownText}
+                    onChange={(e) => setOwnText(e.target.value)}
+                    placeholder="Synthèse terrain, travaux effectués, contrôle qualité... *"
+                    className={ICDD_TEXTAREA_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={ICDD_LABEL_CLASS}>Difficultés ou besoins urgents (optionnel)</label>
+                  <input
+                    value={ownIssues}
+                    onChange={(e) => setOwnIssues(e.target.value)}
+                    placeholder="Difficultés ou besoins urgents à signaler au PM..."
+                    className={ICDD_INPUT_CLASS}
+                  />
+                </div>
+              </div>
+            )}
+
+            {ownReportStep === 2 && (
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    value={ownPhotoInput}
+                    onChange={(e) => setOwnPhotoInput(e.target.value)}
+                    placeholder="URL d’une photo terrain (optionnel)"
+                    className={ICDD_INPUT_CLASS}
+                  />
+                  <label className="min-h-[44px] px-4 py-2 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap">
+                    {uploadingPhoto ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                    Joindre photo
+                    <input type="file" accept="image/*" className="hidden" onChange={handleUploadOwnPhoto} />
+                  </label>
+                </div>
+                {ownPhotoUrls.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {ownPhotoUrls.map((u, i) => (
+                      <img
+                        key={`${u}-${i}`}
+                        src={u}
+                        alt={`Pièce jointe ${i + 1}`}
+                        loading="lazy"
+                        className="w-16 h-16 rounded-xl object-cover border border-white/15"
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </StepFormWizard>
+        </ModalShell>
       )}
     </div>
   );

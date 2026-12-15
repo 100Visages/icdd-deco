@@ -1,77 +1,75 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useEffect } from 'react';
 import {
   AlertCircle,
-  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Info,
+  Loader2,
   Search,
   X,
+  XCircle,
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+
+export type AccentTheme = 'sky' | 'indigo' | 'amber' | 'emerald' | 'violet' | 'client';
+export type RoleAccent = AccentTheme;
 
 export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'accent';
-export type AccentTheme = 'sky' | 'indigo' | 'amber' | 'emerald' | 'violet';
 
-const ACCENT_ACTIVE_TAB: Record<AccentTheme, string> = {
-  sky: 'bg-[#005EA6] text-white border-sky-400/55 shadow-sm shadow-sky-950/50',
-  indigo: 'bg-indigo-600 text-white border-indigo-400/55 shadow-sm shadow-indigo-950/50',
-  amber: 'bg-amber-500 text-slate-950 border-amber-300/70 shadow-sm shadow-amber-950/40',
-  emerald: 'bg-emerald-600 text-white border-emerald-400/55 shadow-sm shadow-emerald-950/50',
-  violet: 'bg-violet-600 text-white border-violet-400/55 shadow-sm shadow-violet-950/50',
+const BADGE_STYLES: Record<BadgeTone, string> = {
+  neutral: 'bg-white/[0.06] text-slate-300 border-white/12',
+  info: 'bg-[#005EA6]/25 text-sky-200 border-[#00D7FF]/25',
+  success: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/30',
+  warning: 'bg-amber-500/15 text-amber-200 border-amber-400/30',
+  danger: 'bg-rose-500/15 text-rose-200 border-rose-400/30',
+  accent: 'bg-[#00D7FF]/12 text-[#00D7FF] border-[#00D7FF]/30',
 };
 
-const ACCENT_ICON_IDLE: Record<AccentTheme, string> = {
-  sky: 'text-sky-400',
-  indigo: 'text-indigo-400',
-  amber: 'text-amber-400',
-  emerald: 'text-emerald-400',
-  violet: 'text-violet-400',
+const TAB_ACCENT_STYLES: Record<RoleAccent, string> = {
+  sky: 'bg-[#005EA6] text-white border-[#00D7FF]/45 shadow-[0_8px_24px_rgba(0,94,166,0.35)]',
+  indigo: 'bg-indigo-600 text-white border-indigo-400/45 shadow-[0_8px_24px_rgba(79,70,229,0.3)]',
+  amber: 'bg-amber-500 text-slate-950 border-amber-300/60 shadow-[0_8px_24px_rgba(245,158,11,0.28)]',
+  emerald: 'bg-emerald-600 text-white border-emerald-400/45 shadow-[0_8px_24px_rgba(16,185,129,0.28)]',
+  violet: 'bg-violet-600 text-white border-violet-400/45 shadow-[0_8px_24px_rgba(124,58,237,0.3)]',
+  client: 'bg-[#005EA6] text-white border-[#00D7FF]/45 shadow-[0_8px_24px_rgba(0,94,166,0.35)]',
 };
 
-const ACCENT_ICON_ACTIVE: Record<AccentTheme, string> = {
+const STAT_ACCENT_STYLES: Record<RoleAccent, string> = {
   sky: 'text-[#00D7FF]',
-  indigo: 'text-indigo-100',
-  amber: 'text-slate-950',
-  emerald: 'text-emerald-100',
-  violet: 'text-violet-100',
+  indigo: 'text-indigo-300',
+  amber: 'text-amber-300',
+  emerald: 'text-emerald-300',
+  violet: 'text-violet-300',
+  client: 'text-[#00D7FF]',
 };
 
-const ACCENT_HOVER_BORDER: Record<AccentTheme, string> = {
-  sky: 'hover:border-sky-400/45 hover:bg-slate-800/85',
-  indigo: 'hover:border-indigo-400/45 hover:bg-slate-800/85',
-  amber: 'hover:border-amber-400/45 hover:bg-slate-800/85',
-  emerald: 'hover:border-emerald-400/45 hover:bg-slate-800/85',
-  violet: 'hover:border-violet-400/45 hover:bg-slate-800/85',
-};
+// Shared ICDD form field classes matching homepage crisp editorial design
+export const ICDD_INPUT_CLASS =
+  'w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-slate-950/90 border border-white/15 text-white placeholder:text-slate-500 text-xs sm:text-[13px] focus:outline-none focus:border-[#00D7FF]/65 focus:ring-2 focus:ring-[#00D7FF]/15 transition-colors disabled:opacity-55';
 
-const ACCENT_CARD_TOP: Record<AccentTheme, string> = {
-  sky: 'border-t-sky-400/35',
-  indigo: 'border-t-indigo-400/35',
-  amber: 'border-t-amber-400/35',
-  emerald: 'border-t-emerald-400/35',
-  violet: 'border-t-violet-400/35',
-};
+export const ICDD_SELECT_CLASS =
+  'w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-slate-950/90 border border-white/15 text-white text-xs sm:text-[13px] focus:outline-none focus:border-[#00D7FF]/65 focus:ring-2 focus:ring-[#00D7FF]/15 transition-colors disabled:opacity-55';
 
-const TONE_STYLES: Record<BadgeTone, string> = {
-  neutral: 'bg-slate-800/80 text-slate-300 border-slate-700/70',
-  info: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  success: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  warning: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  danger: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-  accent: 'bg-[#005EA6]/25 text-[#00D7FF] border-[#00D7FF]/35',
-};
+export const ICDD_TEXTAREA_CLASS =
+  'w-full px-3.5 py-3 rounded-2xl bg-slate-950/90 border border-white/15 text-white placeholder:text-slate-500 text-xs sm:text-[13px] focus:outline-none focus:border-[#00D7FF]/65 focus:ring-2 focus:ring-[#00D7FF]/15 transition-colors resize-y disabled:opacity-55';
+
+export const ICDD_LABEL_CLASS =
+  'block text-[11px] font-semibold tracking-wide text-slate-300 mb-1.5';
 
 export const StatusBadge: React.FC<{
-  children: React.ReactNode;
   tone?: BadgeTone;
-  mono?: boolean;
+  children: React.ReactNode;
   className?: string;
-}> = ({ children, tone = 'neutral', mono = false, className = '' }) => (
+  mono?: boolean;
+}> = ({ tone = 'neutral', children, className = '', mono = false }) => (
   <span
-    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold tracking-wide ${
-      mono ? 'font-mono' : ''
-    } ${TONE_STYLES[tone]} ${className}`}
+    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg border text-[10px] font-bold tracking-wide uppercase whitespace-nowrap ${
+      BADGE_STYLES[tone]
+    } ${mono ? 'font-mono tabular-nums' : ''} ${className}`}
   >
     {children}
   </span>
@@ -80,79 +78,103 @@ export const StatusBadge: React.FC<{
 export const SectionCard: React.FC<{
   title?: string;
   subtitle?: string;
+  kicker?: string;
+  accent?: RoleAccent;
   action?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
   bodyClassName?: string;
-  accent?: AccentTheme;
-}> = ({ title, subtitle, action, children, className = '', bodyClassName = 'p-4 sm:p-5', accent }) => (
-  <section
-    className={`rounded-2xl bg-slate-900/80 border border-white/10 ${
-      accent ? ACCENT_CARD_TOP[accent] : ''
-    } ${className}`}
-  >
-    {(title || action) && (
-      <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          {title && <h3 className="text-sm font-bold text-white tracking-tight">{title}</h3>}
-          {subtitle && <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">{subtitle}</p>}
+}> = ({ title, subtitle, kicker, accent = 'sky', action, children, className = '', bodyClassName = '' }) => {
+  const kickerTone = STAT_ACCENT_STYLES[accent] || 'text-[#00D7FF]';
+  return (
+    <section
+      className={`rounded-[24px] bg-slate-950/78 backdrop-blur-2xl border border-white/12 shadow-[0_18px_45px_rgba(0,0,0,0.38)] p-4 sm:p-6 ${className} ${bodyClassName}`}
+    >
+      {(title || subtitle || kicker || action) && (
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 mb-5 border-b border-white/10">
+          <div className="min-w-0 space-y-1">
+            {kicker && (
+              <div className={`font-mono tabular-nums text-[10px] font-bold uppercase tracking-[0.16em] ${kickerTone}`}>
+                {kicker}
+              </div>
+            )}
+            {title && (
+              <h3 className="font-display text-base sm:text-lg font-extrabold text-white tracking-tight leading-snug">
+                {title}
+              </h3>
+            )}
+            {subtitle && (
+              <p className="text-xs text-slate-400 leading-relaxed">{subtitle}</p>
+            )}
+          </div>
+          {action && <div className="shrink-0 flex flex-wrap items-center gap-2">{action}</div>}
         </div>
-        {action}
-      </div>
-    )}
-    <div className={bodyClassName}>{children}</div>
-  </section>
-);
+      )}
+      {children}
+    </section>
+  );
+};
 
 export const StatCard: React.FC<{
   label: string;
   value: string | number;
   sub?: string;
+  hint?: string;
   icon?: React.ReactNode;
-  tone?: 'default' | 'success' | 'warning' | 'danger' | 'info';
-  accent?: AccentTheme;
+  tone?: 'default' | 'accent' | 'success' | 'warning' | 'danger';
+  accent?: RoleAccent;
   onClick?: () => void;
-}> = ({ label, value, sub, icon, tone = 'default', accent = 'sky', onClick }) => {
-  const borderTone =
-    tone === 'danger'
-      ? 'border-rose-500/35 bg-rose-950/25'
-      : tone === 'warning'
-      ? 'border-amber-500/30 bg-amber-950/20'
+}> = ({ label, value, sub, hint, icon, tone = 'default', accent = 'sky', onClick }) => {
+  const toneBorder =
+    tone === 'accent'
+      ? 'border-[#00D7FF]/30 bg-slate-950/80'
       : tone === 'success'
-      ? 'border-emerald-500/25 bg-slate-900/80'
-      : tone === 'info'
-      ? 'border-sky-500/25 bg-slate-900/80'
-      : 'border-white/10 bg-slate-900/80';
+        ? 'border-emerald-400/25 bg-slate-950/80'
+        : tone === 'warning'
+          ? 'border-amber-400/30 bg-slate-950/80'
+          : tone === 'danger'
+            ? 'border-rose-400/30 bg-slate-950/80'
+            : 'border-white/12 bg-slate-950/75';
 
-  const valueTone =
-    tone === 'success'
-      ? 'text-emerald-400'
-      : tone === 'danger'
-      ? 'text-rose-300'
-      : tone === 'warning'
-      ? 'text-amber-300'
-      : tone === 'info'
-      ? 'text-sky-300'
-      : 'text-white';
+  const subtitleText = sub || hint;
 
-  const Tag = onClick ? 'button' : 'div';
-  return (
-    <Tag
-      type={onClick ? 'button' : undefined}
-      onClick={onClick}
-      className={`text-left w-full rounded-2xl border p-4 sm:p-5 transition-colors duration-150 ${borderTone} ${
-        onClick ? `${ACCENT_HOVER_BORDER[accent]} cursor-pointer` : ''
-      }`}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-[11px] font-medium text-slate-300 leading-snug">{label}</span>
-        {icon}
+  const content = (
+    <>
+      <div className="flex items-center justify-between gap-2 text-slate-400">
+        <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] truncate">
+          {label}
+        </span>
+        {icon && (
+          <span className={`shrink-0 ${STAT_ACCENT_STYLES[accent]}`}>
+            {icon}
+          </span>
+        )}
       </div>
-      <div className={`text-2xl font-extrabold tracking-tight mt-2 tabular-nums ${valueTone}`}>
+      <div className="font-display text-2xl sm:text-[26px] font-extrabold text-white mt-2 tracking-tight tabular-nums leading-none">
         {value}
       </div>
-      {sub && <p className="text-[11px] text-slate-400 mt-1 leading-snug">{sub}</p>}
-    </Tag>
+      {subtitleText && (
+        <div className="text-[11px] text-slate-400 mt-2 truncate">{subtitleText}</div>
+      )}
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`w-full text-left p-4 sm:p-4.5 rounded-[20px] border backdrop-blur-xl ${toneBorder} hover:border-white/25 hover:bg-slate-900/80 transition-all cursor-pointer min-h-[88px]`}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div className={`p-4 sm:p-4.5 rounded-[20px] border backdrop-blur-xl ${toneBorder}`}>
+      {content}
+    </div>
   );
 };
 
@@ -162,56 +184,51 @@ export const EmptyState: React.FC<{
   description?: string;
   action?: React.ReactNode;
 }> = ({ icon, title, description, action }) => (
-  <div className="rounded-2xl bg-slate-900/50 border border-dashed border-white/10 p-8 sm:p-10 text-center space-y-2.5">
+  <div className="rounded-[24px] border border-dashed border-white/14 bg-slate-950/55 px-6 py-10 text-center flex flex-col items-center justify-center gap-3">
     {icon && (
-      <div className="mx-auto w-10 h-10 rounded-xl bg-slate-800/80 flex items-center justify-center text-slate-400">
+      <div className="w-11 h-11 rounded-2xl bg-white/[0.04] border border-white/12 flex items-center justify-center text-[#00D7FF]">
         {icon}
       </div>
     )}
-    <p className="text-sm font-semibold text-slate-200">{title}</p>
-    {description && <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">{description}</p>}
-    {action && <div className="pt-2">{action}</div>}
+    <div className="space-y-1 max-w-sm">
+      <div className="font-display text-sm font-bold text-white">{title}</div>
+      {description && <p className="text-xs text-slate-400 leading-relaxed">{description}</p>}
+    </div>
+    {action && <div className="pt-1">{action}</div>}
   </div>
 );
 
 export const AlertBanner: React.FC<{
-  tone?: 'info' | 'warning' | 'danger' | 'success';
+  tone?: 'info' | 'success' | 'warning' | 'danger';
   title?: string;
   children: React.ReactNode;
   action?: React.ReactNode;
   className?: string;
 }> = ({ tone = 'info', title, children, action, className = '' }) => {
   const styles = {
-    info: 'bg-sky-500/10 border-sky-500/30 text-sky-100',
-    warning: 'bg-amber-500/10 border-amber-500/35 text-amber-100',
-    danger: 'bg-rose-500/10 border-rose-500/35 text-rose-100',
-    success: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-100',
+    info: 'bg-[#005EA6]/18 border-[#00D7FF]/25 text-sky-100',
+    success: 'bg-emerald-950/45 border-emerald-400/25 text-emerald-100',
+    warning: 'bg-amber-950/45 border-amber-400/28 text-amber-100',
+    danger: 'bg-rose-950/50 border-rose-400/30 text-rose-100',
   }[tone];
 
   const Icon = {
     info: Info,
-    warning: AlertTriangle,
-    danger: AlertCircle,
     success: CheckCircle2,
-  }[tone];
-
-  const iconColor = {
-    info: 'text-sky-400',
-    warning: 'text-amber-400',
-    danger: 'text-rose-400',
-    success: 'text-emerald-400',
+    warning: AlertCircle,
+    danger: XCircle,
   }[tone];
 
   return (
     <div
       role={tone === 'danger' || tone === 'warning' ? 'alert' : 'status'}
-      className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${styles} ${className}`}
+      className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${styles} ${className}`}
     >
       <div className="flex items-start gap-2.5 min-w-0">
-        <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${iconColor}`} aria-hidden="true" />
-        <div className="text-xs leading-relaxed space-y-0.5 min-w-0">
-          {title && <p className="font-bold text-white">{title}</p>}
-          <div className="opacity-95">{children}</div>
+        <Icon className="w-4 h-4 shrink-0 mt-0.5 opacity-90" />
+        <div className="min-w-0 space-y-0.5 leading-relaxed">
+          {title && <div className="font-bold">{title}</div>}
+          <div>{children}</div>
         </div>
       </div>
       {action && <div className="shrink-0">{action}</div>}
@@ -222,86 +239,222 @@ export const AlertBanner: React.FC<{
 export const ModalShell: React.FC<{
   title: string;
   subtitle?: string;
+  kicker?: string;
   onClose: () => void;
   maxWidth?: 'md' | 'lg' | 'xl' | '2xl' | '3xl';
   children: React.ReactNode;
-}> = ({ title, subtitle, onClose, maxWidth = 'xl', children }) => {
-  const titleId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
-
+}> = ({ title, subtitle, kicker, onClose, maxWidth = '2xl', children }) => {
   useEffect(() => {
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    dialogRef.current?.focus();
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-        return;
-      }
-      if (e.key === 'Tab' && dialogRef.current) {
-        const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
     };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      previouslyFocused?.focus?.();
-    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const widthMap = {
+  const widthClass = {
     md: 'max-w-md',
     lg: 'max-w-lg',
     xl: 'max-w-xl',
     '2xl': 'max-w-2xl',
     '3xl': 'max-w-3xl',
-  };
+  }[maxWidth];
 
   return (
     <div
-      className="fixed inset-0 z-[115] flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-xl flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        className={`w-full ${widthMap[maxWidth]} max-h-[90vh] flex flex-col rounded-2xl bg-slate-900 border border-white/15 shadow-2xl text-slate-100 overflow-hidden outline-none`}
         onClick={(e) => e.stopPropagation()}
+        className={`w-full ${widthClass} bg-slate-950 border border-white/15 rounded-t-[28px] sm:rounded-[28px] shadow-[0_24px_70px_rgba(0,0,0,0.7)] overflow-hidden flex flex-col max-h-[92dvh]`}
       >
-        <div className="shrink-0 px-4 sm:px-6 py-4 bg-slate-900 border-b border-white/10 flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h3 id={titleId} className="text-base font-bold text-white truncate">
+        <div className="flex items-start justify-between gap-3 px-5 sm:px-6 py-4 border-b border-white/10 shrink-0 bg-slate-950/95">
+          <div className="min-w-0 space-y-0.5">
+            {kicker && (
+              <div className="font-mono tabular-nums text-[10px] font-bold uppercase tracking-[0.16em] text-[#00D7FF]">
+                {kicker}
+              </div>
+            )}
+            <h2 className="font-display text-base sm:text-lg font-extrabold text-white tracking-tight truncate">
               {title}
-            </h3>
-            {subtitle && <p className="text-xs text-slate-400 mt-0.5 truncate">{subtitle}</p>}
+            </h2>
+            {subtitle && <p className="text-xs text-slate-400 truncate">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
             aria-label="Fermer la fenêtre"
+            className="w-10 h-10 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 flex items-center justify-center text-slate-300 hover:text-white transition-colors shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-6">{children}</div>
+        <div className="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex-1 min-h-0">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export interface StepItem {
+  id: string;
+  label: string;
+  hint?: string;
+}
+
+export const StepFormWizard: React.FC<{
+  steps: StepItem[];
+  currentStep: number;
+  onStepChange: (stepIndex: number) => void;
+  canProceed?: boolean;
+  validationMessage?: string | null;
+  submitting?: boolean;
+  submitLabel?: string;
+  onSubmit?: () => void;
+  onCancel?: () => void;
+  children: React.ReactNode;
+}> = ({
+  steps,
+  currentStep,
+  onStepChange,
+  canProceed = true,
+  validationMessage,
+  submitting = false,
+  submitLabel = 'Enregistrer',
+  onSubmit,
+  onCancel,
+  children,
+}) => {
+  const safeIndex = Math.max(0, Math.min(steps.length - 1, currentStep));
+  const isFirst = safeIndex === 0;
+  const isLast = safeIndex === steps.length - 1;
+  const progressPct = Math.round(((safeIndex + 1) / Math.max(1, steps.length)) * 100);
+
+  return (
+    <div className="space-y-5">
+      {/* Compact numbered progress header */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-mono tabular-nums font-bold uppercase tracking-[0.14em] text-[#00D7FF]">
+            Étape 0{safeIndex + 1} / 0{steps.length} · {steps[safeIndex]?.label}
+          </span>
+          <span className="font-mono tabular-nums text-slate-400">{progressPct}%</span>
+        </div>
+
+        <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-[#005EA6] to-[#00D7FF] transition-all duration-300"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-0.5" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
+          {steps.map((st, idx) => {
+            const done = idx < safeIndex;
+            const active = idx === safeIndex;
+            const clickable = idx <= safeIndex || canProceed;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                disabled={!clickable}
+                onClick={() => clickable && onStepChange(idx)}
+                className={`text-left px-2.5 py-2 rounded-xl border transition-all min-h-[40px] ${
+                  active
+                    ? 'bg-[#005EA6]/25 border-[#00D7FF]/45 text-white'
+                    : done
+                      ? 'bg-emerald-950/35 border-emerald-400/25 text-emerald-200 hover:bg-emerald-950/50 cursor-pointer'
+                      : 'bg-white/[0.03] border-white/[0.08] text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-[10px] font-bold shrink-0">
+                    {done ? <Check className="w-3 h-3 text-emerald-400 inline" /> : `0${idx + 1}`}
+                  </span>
+                  <span className="text-[11px] font-semibold truncate">{st.label}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Step Content */}
+      <div className="min-h-[140px] space-y-4">{children}</div>
+
+      {validationMessage && (
+        <AlertBanner tone="warning">{validationMessage}</AlertBanner>
+      )}
+
+      {/* Footer Actions */}
+      <div className="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2.5">
+        <div>
+          {isFirst ? (
+            onCancel && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={onCancel}
+                className="min-h-[44px] px-4 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-slate-300 text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-45"
+              >
+                Annuler
+              </button>
+            )
+          ) : (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => onStepChange(safeIndex - 1)}
+              className="min-h-[44px] px-4 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-45"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Précédent</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {!isFirst && onCancel && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onCancel}
+              className="min-h-[44px] px-3.5 py-2 rounded-2xl text-slate-400 hover:text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+            >
+              Annuler
+            </button>
+          )}
+          {!isLast ? (
+            <button
+              type="button"
+              disabled={!canProceed}
+              onClick={() => canProceed && onStepChange(safeIndex + 1)}
+              className="min-h-[44px] px-5 py-2 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] disabled:opacity-40 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-[0_10px_25px_rgba(0,94,166,0.35)]"
+            >
+              <span>Suivant</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <button
+              type={onSubmit ? 'button' : 'submit'}
+              disabled={submitting || !canProceed}
+              onClick={onSubmit}
+              className="min-h-[44px] px-5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-[0_10px_25px_rgba(16,185,129,0.28)]"
+            >
+              {submitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" />
+              )}
+              <span>{submitLabel}</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -311,27 +464,20 @@ export const HorizontalBarRow: React.FC<{
   label: string;
   value: number;
   max: number;
-  colorClass?: string;
   valueSuffix?: string;
-}> = ({ label, value, max, colorClass = 'bg-sky-500', valueSuffix = '' }) => {
+  colorClass?: string;
+}> = ({ label, value, max, valueSuffix = '', colorClass = 'bg-[#00D7FF]' }) => {
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
   return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between text-xs">
-        <span className="text-slate-300 truncate pr-2">{label}</span>
-        <span className="font-semibold text-white tabular-nums shrink-0">
-          {value.toLocaleString('fr-FR')}
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="text-slate-300 truncate">{label}</span>
+        <span className="font-mono font-bold text-white tabular-nums shrink-0">
+          {value}
           {valueSuffix}
         </span>
       </div>
-      <div
-        className="w-full h-2 rounded-full bg-slate-800 overflow-hidden"
-        role="progressbar"
-        aria-valuenow={pct}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label={label}
-      >
+      <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
         <div
           className={`h-full rounded-full transition-all duration-500 ${colorClass}`}
           style={{ width: `${pct}%` }}
@@ -343,82 +489,68 @@ export const HorizontalBarRow: React.FC<{
 
 export const SearchFilterBar: React.FC<{
   value: string;
-  onChange: (next: string) => void;
+  onChange: (value: string) => void;
   placeholder?: string;
-  ariaLabel?: string;
   children?: React.ReactNode;
-}> = ({ value, onChange, placeholder = 'Rechercher...', ariaLabel = 'Rechercher', children }) => (
-  <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
-    <div className="relative flex-1 min-w-[200px]">
-      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+  ariaLabel?: string;
+}> = ({ value, onChange, placeholder = 'Rechercher...', children, ariaLabel = 'Rechercher' }) => (
+  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+    <div className="relative flex-1 min-w-0">
+      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
       <input
         type="search"
         value={value}
+        aria-label={ariaLabel}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        aria-label={ariaLabel}
-        className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-900 border border-white/12 text-xs text-white placeholder:text-slate-400 focus:border-sky-400"
+        className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-2xl bg-slate-950/85 border border-white/15 text-xs sm:text-[13px] text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00D7FF]/60"
       />
-      {value && (
-        <button
-          type="button"
-          onClick={() => onChange('')}
-          aria-label="Effacer la recherche"
-          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white cursor-pointer"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      )}
     </div>
-    {children}
+    {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
   </div>
 );
 
+export interface TabStripItem {
+  id: string;
+  label: string;
+  icon?: LucideIcon;
+  badge?: number;
+}
+
 export const TabStrip: React.FC<{
-  items: { id: string; label: string; icon?: React.ElementType; badge?: number }[];
+  items: TabStripItem[];
   activeId: string;
   onSelect: (id: string) => void;
-  ariaLabel?: string;
-  accent?: AccentTheme;
-}> = ({ items, activeId, onSelect, ariaLabel = 'Navigation des onglets', accent = 'sky' }) => (
-  <div
-    role="tablist"
+  ariaLabel: string;
+  accent?: RoleAccent;
+}> = ({ items, activeId, onSelect, ariaLabel, accent = 'sky' }) => (
+  <nav
     aria-label={ariaLabel}
-    className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar p-1.5 rounded-2xl bg-slate-950/75 border border-white/10"
+    className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none"
   >
     {items.map((item) => {
       const Icon = item.icon;
-      const active = activeId === item.id;
-      const isAmberActive = active && accent === 'amber';
+      const active = item.id === activeId;
       return (
         <button
           key={item.id}
-          role="tab"
           type="button"
-          aria-selected={active}
           onClick={() => onSelect(item.id)}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors duration-150 cursor-pointer ${
+          className={`min-h-[44px] px-3.5 py-2 rounded-2xl border text-xs font-bold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-all ${
             active
-              ? ACCENT_ACTIVE_TAB[accent]
-              : 'bg-transparent text-slate-300 border-transparent hover:bg-slate-800/80 hover:text-white'
+              ? TAB_ACCENT_STYLES[accent]
+              : 'bg-slate-950/70 border-white/12 text-slate-300 hover:bg-slate-900 hover:text-white'
           }`}
         >
-          {Icon && (
-            <Icon
-              className={`w-3.5 h-3.5 shrink-0 ${
-                active ? ACCENT_ICON_ACTIVE[accent] : ACCENT_ICON_IDLE[accent]
-              }`}
-              aria-hidden="true"
-            />
-          )}
+          {Icon && <Icon className="w-3.5 h-3.5 shrink-0" />}
           <span>{item.label}</span>
           {typeof item.badge === 'number' && item.badge > 0 && (
             <span
-              className={`ml-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
-                isAmberActive
-                  ? 'bg-slate-950/20 text-slate-950'
-                  : active
-                  ? 'bg-white/20 text-white'
+              className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold tabular-nums ${
+                active
+                  ? accent === 'amber'
+                    ? 'bg-slate-950/20 text-slate-950'
+                    : 'bg-white/20 text-white'
                   : 'bg-white/10 text-slate-200'
               }`}
             >
@@ -428,29 +560,26 @@ export const TabStrip: React.FC<{
         </button>
       );
     })}
-  </div>
+  </nav>
 );
 
 export const PaginationBar: React.FC<{
   page: number;
   pageSize: number;
   totalItems: number;
-  onPageChange: (nextPage: number) => void;
+  onPageChange: (page: number) => void;
   label?: string;
 }> = ({ page, pageSize, totalItems, onPageChange, label = 'éléments' }) => {
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   if (totalItems <= pageSize) return null;
-  const start = (page - 1) * pageSize + 1;
-  const end = Math.min(totalItems, page * pageSize);
+
+  const from = (page - 1) * pageSize + 1;
+  const to = Math.min(totalItems, page * pageSize);
 
   return (
-    <nav
-      aria-label="Pagination"
-      className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/[0.08] text-xs text-slate-300"
-    >
-      <span className="tabular-nums text-[11px] text-slate-400">
-        Affichage <strong className="text-white">{start}–{end}</strong> sur{' '}
-        <strong className="text-white">{totalItems}</strong> {label}
+    <div className="flex flex-wrap items-center justify-between gap-2 pt-4 mt-2 border-t border-white/10 text-xs text-slate-400">
+      <span className="font-mono tabular-nums text-[11px]">
+        {from}–{to} sur <strong className="text-white">{totalItems}</strong> {label}
       </span>
       <div className="flex items-center gap-1.5">
         <button
@@ -458,12 +587,11 @@ export const PaginationBar: React.FC<{
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
           aria-label="Page précédente"
-          className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer"
+          className="min-h-[40px] min-w-[40px] p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/12 text-slate-200 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center"
         >
-          <ChevronLeft className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Précédent</span>
+          <ChevronLeft className="w-4 h-4" />
         </button>
-        <span className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/10 font-mono text-[11px] tabular-nums text-white">
+        <span className="px-2.5 font-mono text-white font-semibold tabular-nums text-[11px]">
           {page} / {totalPages}
         </span>
         <button
@@ -471,12 +599,11 @@ export const PaginationBar: React.FC<{
           disabled={page >= totalPages}
           onClick={() => onPageChange(page + 1)}
           aria-label="Page suivante"
-          className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer"
+          className="min-h-[40px] min-w-[40px] p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/12 text-slate-200 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center"
         >
-          <span className="hidden sm:inline">Suivant</span>
-          <ChevronRight className="w-3.5 h-3.5" />
+          <ChevronRight className="w-4 h-4" />
         </button>
       </div>
-    </nav>
+    </div>
   );
 };
