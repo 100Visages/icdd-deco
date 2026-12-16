@@ -109,6 +109,7 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
     orders,
     convertOrderToProjectAtomic,
     updateOrderTermsAsPm,
+    authorizeOrderDeletion,
     issueClientAccessToken,
     revokeClientAccessToken,
   } = useMusalaOrders(true);
@@ -188,6 +189,8 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
   const [constatReasonInput, setConstatReasonInput] = useState<Record<string, string>>({});
   const [constatOverrideInput, setConstatOverrideInput] = useState<Record<string, string>>({});
   const [constatValNote, setConstatValNote] = useState<Record<string, string>>({});
+  const [deletionNoteInput, setDeletionNoteInput] = useState<Record<string, string>>({});
+  const [processingDeletionId, setProcessingDeletionId] = useState<string | null>(null);
 
   const [editingProject, setEditingProject] = useState<MusalaProject | null>(null);
   const [portalProject, setPortalProject] = useState<MusalaProject | null>(null);
@@ -384,6 +387,13 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
 
   const convertibleOrders = orders.filter(
     (o) => !o.convertedProjectId && o.status !== 'cancelled' && o.status !== 'project_created'
+  );
+  const deletionPendingOrders = orders.filter(
+    (o) =>
+      Boolean(o.deletionRequested) &&
+      !o.deletionAuthorizedByPm &&
+      !o.convertedProjectId &&
+      o.status !== 'project_created'
   );
 
   const handleConvertOrder = async (ord: MusalaOrder) => {
@@ -789,6 +799,96 @@ export const ProjectManagerWorkspace: React.FC<ProjectManagerWorkspaceProps> = (
             >
               <strong>{pendingTeamRequestsCount} demande(s) de chef d’équipe</strong> en attente (renfort, ressources, ajout ou remplacement de travailleur).
             </AlertBanner>
+          )}
+
+          {deletionPendingOrders.length > 0 && (
+            <SectionCard
+              kicker="Autorisation PM requise · Suppression commande"
+              title={`Demandes de suppression commerciale (${deletionPendingOrders.length})`}
+              subtitle="Le Responsable Commercial ne peut supprimer une commande qu’après votre autorisation explicite."
+              accent="indigo"
+            >
+              <div className="divide-y divide-white/10 rounded-2xl bg-white/[0.02] border border-white/10 text-xs">
+                {deletionPendingOrders.map((ord) => (
+                  <div key={ord.id} className="p-4 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-[#00D7FF] font-bold">{ord.orderCode}</span>
+                          <StatusBadge tone="warning">Demande en attente</StatusBadge>
+                        </div>
+                        <div className="font-display font-bold text-white text-sm mt-1">
+                          {ord.clientName} · {ord.serviceType}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          Demandée par <strong className="text-slate-200">{ord.deletionRequestedByName || ord.ownerName || 'Commercial'}</strong>
+                          {ord.siteLocation ? ` · ${ord.siteLocation}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    {ord.deletionReason && (
+                      <p className="p-3 rounded-xl bg-slate-950/70 border border-white/10 text-slate-200">
+                        <span className="font-mono text-[10px] uppercase text-slate-400 block mb-0.5">
+                          Motif du commercial
+                        </span>
+                        {ord.deletionReason}
+                      </p>
+                    )}
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        placeholder="Note PM (optionnel pour accord, recommandé si refus)..."
+                        value={deletionNoteInput[ord.id] || ''}
+                        onChange={(e) =>
+                          setDeletionNoteInput((prev) => ({ ...prev, [ord.id]: e.target.value }))
+                        }
+                        className={ICDD_INPUT_CLASS}
+                      />
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={processingDeletionId === ord.id}
+                          onClick={async () => {
+                            setProcessingDeletionId(ord.id);
+                            try {
+                              await authorizeOrderDeletion(ord, false, deletionNoteInput[ord.id]);
+                              onNotify(`Suppression refusée pour ${ord.orderCode}.`);
+                            } catch (err) {
+                              onNotify(err instanceof Error ? err.message : 'Erreur lors du refus.');
+                            } finally {
+                              setProcessingDeletionId(null);
+                            }
+                          }}
+                          className="min-h-[44px] px-4 py-2 rounded-2xl bg-rose-600/85 hover:bg-rose-600 disabled:opacity-45 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <XCircle className="w-4 h-4" />
+                          <span>Refuser</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={processingDeletionId === ord.id}
+                          onClick={async () => {
+                            setProcessingDeletionId(ord.id);
+                            try {
+                              await authorizeOrderDeletion(ord, true, deletionNoteInput[ord.id]);
+                              onNotify(`Suppression autorisée pour ${ord.orderCode}.`);
+                            } catch (err) {
+                              onNotify(err instanceof Error ? err.message : 'Erreur lors de l’autorisation.');
+                            } finally {
+                              setProcessingDeletionId(null);
+                            }
+                          }}
+                          className="min-h-[44px] px-4 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Autoriser suppression</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </SectionCard>
           )}
 
           {/* Manual Order -> Project Conversion */}

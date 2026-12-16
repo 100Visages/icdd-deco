@@ -1,6 +1,17 @@
 import { Project, ShopProduct, ServiceItem, DecorOffer } from '../types';
 import { ICDD_PROJECTS, RealisationPhotoItem } from '../data/projects';
 
+export {
+  normalizePhoneForWhatsApp,
+  isValidContactEmail,
+  buildQuoteAppointmentMessage,
+  buildQuoteAppointmentWhatsAppUrl,
+  buildQuoteAppointmentGmailUrl,
+  buildOrderAppointmentMessage,
+  buildOrderAppointmentWhatsAppUrl,
+  buildOrderAppointmentGmailUrl,
+} from './contactLinks';
+
 export const ICDD_WHATSAPP_PHONE = '243897504570';
 
 /**

@@ -221,6 +221,7 @@ export interface ClientQuote {
   internalNotes?: string;
   currency?: string;
   laborIncluded?: boolean;
+  preferredDate?: string;
   status: QuoteStatus;
   archived?: boolean;
   musalaOrderId?: string;

@@ -10,6 +10,16 @@
           "description": "User UID of authenticated user or 'guest'",
           "maxLength": 128
         },
+        "quoteCode": {
+          "type": "string",
+          "description": "Human-readable quote reference code",
+          "maxLength": 64
+        },
+        "siteLocation": {
+          "type": "string",
+          "description": "Commune or neighborhood in Kinshasa",
+          "maxLength": 150
+        },
         "clientName": {
           "type": "string",
           "description": "Full name of the requesting client",
@@ -67,9 +77,14 @@
           "type": "boolean",
           "description": "Whether labor is included"
         },
+        "preferredDate": {
+          "type": "string",
+          "description": "Preferred appointment or intervention date",
+          "maxLength": 40
+        },
         "status": {
           "type": "string",
-          "enum": ["pending", "in_review", "contacted"],
+          "enum": ["pending", "in_review", "contacted", "accepted", "archived"],
           "description": "Workflow processing status"
         },
         "createdAt": {
@@ -626,7 +641,12 @@
         "conversionDerogation": { "type": "boolean" },
         "conversionRequiredDepositPercent": { "type": "number" },
         "conversionRequiredDepositAmount": { "type": "number" },
-        "conversionRecordedPaymentTotal": { "type": "number" }
+        "conversionRecordedPaymentTotal": { "type": "number" },
+        "deletionRequested": { "type": "boolean" },
+        "deletionReason": { "type": "string", "maxLength": 500 },
+        "deletionAuthorizedByPm": { "type": "boolean" },
+        "deletionAuthorizedByUid": { "type": "string", "maxLength": 128 },
+        "deletionAuthorizedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["orderCode", "clientName", "clientPhone", "siteLocation", "serviceType", "status"]
     },

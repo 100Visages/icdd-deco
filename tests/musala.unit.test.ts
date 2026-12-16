@@ -19,10 +19,17 @@ import {
 import {
   checkOrderCommercialCompleteness,
   computeOrderPaymentSummary,
+  evaluateOrderDeletionEligibility,
   isValidatedQuoteTermsLocked,
   validateCmOrderFinancialUpdate,
   validateTeamRequestInput,
 } from '../src/utils/musalaCoreLogic.ts';
+import {
+  buildQuoteAppointmentGmailUrl,
+  buildQuoteAppointmentWhatsAppUrl,
+  isValidContactEmail,
+  normalizePhoneForWhatsApp,
+} from '../src/utils/contactLinks.ts';
 import type { MusalaConstat, MusalaOrder } from '../src/types/musala.ts';
 
 let passed = 0;
@@ -337,6 +344,128 @@ async function main() {
     const res2 = checkOrderCommercialCompleteness(completeOrder, constats);
     assert.equal(res2.complete, true);
     assert.equal(res2.missingItems.length, 0);
+  });
+
+  await test('15. Quote RDV WhatsApp & Gmail builders normalize DRC numbers and honor inserted contact fields only', () => {
+    assert.equal(normalizePhoneForWhatsApp('+243 897 504 570'), '243897504570');
+    assert.equal(normalizePhoneForWhatsApp('0897504570'), '243897504570');
+    assert.equal(normalizePhoneForWhatsApp('00243897504570'), '243897504570');
+    assert.equal(normalizePhoneForWhatsApp('+243'), null);
+    assert.equal(normalizePhoneForWhatsApp('123'), null);
+
+    assert.equal(isValidContactEmail('client@gmail.com'), true);
+    assert.equal(isValidContactEmail('Non spécifié'), false);
+    assert.equal(isValidContactEmail(''), false);
+
+    const waOnlyQuote = {
+      id: 'q_1',
+      quoteCode: 'ICDD-D-2026-001',
+      clientName: 'Mme Grace',
+      clientPhone: '0897504570',
+      clientEmail: '',
+      selectedOffer: 'Décoration Gold',
+      wallArea: 45,
+      roomType: 'Salon',
+      siteLocation: 'Gombe',
+      estimatedBudgetMin: 1200,
+      estimatedBudgetMax: 1800,
+    };
+    const waUrl = buildQuoteAppointmentWhatsAppUrl(waOnlyQuote);
+    assert.ok(waUrl && waUrl.startsWith('https://wa.me/243897504570?text='));
+    assert.ok(decodeURIComponent(waUrl).includes('rendez-vous'));
+    assert.equal(buildQuoteAppointmentGmailUrl(waOnlyQuote), null);
+
+    const emailOnlyQuote = {
+      ...waOnlyQuote,
+      clientPhone: '+243',
+      clientEmail: 'grace@gmail.com',
+    };
+    assert.equal(buildQuoteAppointmentWhatsAppUrl(emailOnlyQuote), null);
+    const gmailUrl = buildQuoteAppointmentGmailUrl(emailOnlyQuote);
+    assert.ok(gmailUrl && gmailUrl.startsWith('https://mail.google.com/mail/?view=cm&fs=1&to=grace%40gmail.com'));
+    assert.ok(decodeURIComponent(gmailUrl).includes('ICDD-D-2026-001'));
+  });
+
+  await test('16. evaluateOrderDeletionEligibility enforces CM ownership, PM authorization, and blocks converted projects', () => {
+    const baseOrder: MusalaOrder = {
+      id: 'ord_del',
+      orderCode: 'ICDD-C-2026-020',
+      clientName: 'Client D',
+      clientPhone: '+243812345678',
+      siteLocation: 'Ngaliema',
+      serviceType: 'Staff',
+      description: 'Plafond staff salon',
+      status: 'new_request',
+      receivedDate: '2026-12-10',
+      ownerUid: 'cm_creator',
+    };
+
+    // Creator CM before requesting deletion
+    const step0 = evaluateOrderDeletionEligibility({
+      order: baseOrder,
+      callerUid: 'cm_creator',
+      userRole: 'customer_manager',
+    });
+    assert.equal(step0.status, 'idle');
+    assert.equal(step0.canRequestDeletion, true);
+    assert.equal(step0.canDeleteNow, false);
+
+    // Another CM who did NOT create the order
+    const otherCm = evaluateOrderDeletionEligibility({
+      order: baseOrder,
+      callerUid: 'cm_other',
+      userRole: 'customer_manager',
+    });
+    assert.equal(otherCm.status, 'not_eligible');
+    assert.equal(otherCm.canRequestDeletion, false);
+    assert.equal(otherCm.canDeleteNow, false);
+
+    // After request sent -> pending_pm
+    const pendingOrder: MusalaOrder = { ...baseOrder, deletionRequested: true };
+    const cmPending = evaluateOrderDeletionEligibility({
+      order: pendingOrder,
+      callerUid: 'cm_creator',
+      userRole: 'customer_manager',
+    });
+    assert.equal(cmPending.status, 'pending_pm');
+    assert.equal(cmPending.canCancelRequest, true);
+    assert.equal(cmPending.canDeleteNow, false);
+
+    const pmPending = evaluateOrderDeletionEligibility({
+      order: pendingOrder,
+      callerUid: 'pm_1',
+      userRole: 'project_manager',
+    });
+    assert.equal(pmPending.canAuthorizeAsPm, true);
+
+    // After PM approves -> authorized_pm
+    const authorizedOrder: MusalaOrder = {
+      ...pendingOrder,
+      deletionAuthorizedByPm: true,
+      deletionAuthorizedByUid: 'pm_1',
+    };
+    const cmReady = evaluateOrderDeletionEligibility({
+      order: authorizedOrder,
+      callerUid: 'cm_creator',
+      userRole: 'customer_manager',
+    });
+    assert.equal(cmReady.status, 'authorized_pm');
+    assert.equal(cmReady.canDeleteNow, true);
+
+    // Once converted to project -> CM cannot delete even if flag existed
+    const convertedOrder: MusalaOrder = {
+      ...authorizedOrder,
+      status: 'project_created',
+      convertedProjectId: 'proj_99',
+    };
+    const cmConverted = evaluateOrderDeletionEligibility({
+      order: convertedOrder,
+      callerUid: 'cm_creator',
+      userRole: 'customer_manager',
+    });
+    assert.equal(cmConverted.status, 'not_eligible');
+    assert.equal(cmConverted.canRequestDeletion, false);
+    assert.equal(cmConverted.canDeleteNow, false);
   });
 
   console.log(`\n=== SUMMARY: ${passed} passed, ${failed} failed ===`);

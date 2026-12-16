@@ -612,6 +612,17 @@ export interface MusalaOrder {
   sourceDirectOrderId?: string;
   sourceQuoteId?: string;
   archived?: boolean;
+  // PM-authorized deletion workflow for orders created by Commercial
+  deletionRequested?: boolean;
+  deletionRequestedAt?: string;
+  deletionRequestedByUid?: string;
+  deletionRequestedByName?: string;
+  deletionReason?: string;
+  deletionAuthorizedByPm?: boolean;
+  deletionAuthorizedByUid?: string;
+  deletionAuthorizedByName?: string;
+  deletionAuthorizedAt?: string;
+  deletionRejectionNote?: string;
   // Exchange log
   exchangeHistory?: { date: string; author: string; note: string }[];
   createdAt?: unknown;

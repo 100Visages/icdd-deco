@@ -1915,5 +1915,96 @@ describe('ICDD + Musala Firestore Security Rules (32 Scenarios)', () => {
       )
     );
   });
+
+  it('42. Commercial can delete own musala_orders doc ONLY after PM authorization, and CANNOT self-authorize', async () => {
+    const cmDb = testEnv.authenticatedContext(CM_UID).firestore();
+    const pmDb = testEnv.authenticatedContext(PM_UID).firestore();
+    const otherCmUid = 'cm_other_uid';
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      const now = Timestamp.now();
+      await setDoc(doc(db, 'users', otherCmUid), {
+        uid: otherCmUid,
+        email: 'cm2@icdd.company',
+        displayName: 'Autre Commercial',
+        role: 'customer_manager',
+        status: 'active',
+        workerId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'musala_orders', 'ord_cm_del_test'), {
+        id: 'ord_cm_del_test',
+        orderCode: 'ICDD-C-2026-420',
+        clientName: 'Client Suppression',
+        clientPhone: '+243897504570',
+        siteLocation: 'Gombe',
+        serviceType: 'Décoration',
+        status: 'new_request',
+        ownerUid: CM_UID,
+        receivedDate: '2026-12-16',
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    const otherCmDb = testEnv.authenticatedContext(otherCmUid).firestore();
+
+    // CM cannot delete directly before PM authorization
+    await assertFails(deleteDoc(doc(cmDb, 'musala_orders', 'ord_cm_del_test')));
+
+    // CM cannot self-authorize deletion
+    await assertFails(
+      updateDoc(doc(cmDb, 'musala_orders', 'ord_cm_del_test'), {
+        deletionAuthorizedByPm: true,
+        deletionAuthorizedByUid: CM_UID,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Other CM (non-creator) cannot request deletion on someone else's order
+    await assertFails(
+      updateDoc(doc(otherCmDb, 'musala_orders', 'ord_cm_del_test'), {
+        deletionRequested: true,
+        deletionRequestedByUid: otherCmUid,
+        deletionReason: 'Tentative par un autre commercial',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Creator CM validly requests deletion
+    await assertSucceeds(
+      updateDoc(doc(cmDb, 'musala_orders', 'ord_cm_del_test'), {
+        deletionRequested: true,
+        deletionRequestedAt: '2026-12-16T10:00:00Z',
+        deletionRequestedByUid: CM_UID,
+        deletionRequestedByName: 'CM 1',
+        deletionReason: 'Commande annulée par le client avant constat.',
+        deletionAuthorizedByPm: false,
+        deletionRejectionNote: '',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // PM authorizes deletion
+    await assertSucceeds(
+      updateDoc(doc(pmDb, 'musala_orders', 'ord_cm_del_test'), {
+        deletionRequested: true,
+        deletionAuthorizedByPm: true,
+        deletionAuthorizedByUid: PM_UID,
+        deletionAuthorizedByName: 'PM 1',
+        deletionAuthorizedAt: '2026-12-16T10:05:00Z',
+        deletionRejectionNote: 'Accord PM',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Other CM still cannot delete creator's order
+    await assertFails(deleteDoc(doc(otherCmDb, 'musala_orders', 'ord_cm_del_test')));
+
+    // Creator CM now deletes the authorized order
+    await assertSucceeds(deleteDoc(doc(cmDb, 'musala_orders', 'ord_cm_del_test')));
+  });
 });
 

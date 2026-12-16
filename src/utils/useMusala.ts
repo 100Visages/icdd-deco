@@ -76,6 +76,7 @@ import {
   computeTeamMembersBidirectionalSync,
   computeUserWorkerBidirectionalLinkPlan,
   computeWorkerPermanentTeamSync,
+  evaluateOrderDeletionEligibility,
   isTestUserAccount,
   recomputeProjectAssignedUids,
   validateAndBuildTradePayload,
@@ -794,7 +795,195 @@ export function useMusalaOrders(enabled = true) {
       resourceType: 'musala_orders',
       resourceId: orderId,
       details: `Suppression commande ${orderId}`,
-      actorRole: 'admin',
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'admin',
+    });
+  };
+
+  /**
+   * Step 1 (Commercial): Requests deletion authorization from the Project Manager
+   * on an order created by the caller (not yet converted to a project).
+   */
+  const requestOrderDeletion = async (order: MusalaOrder, reason: string) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const trimmedReason = reason.trim();
+    if (trimmedReason.length < 5) {
+      throw new Error('Précisez un motif clair d’au moins 5 caractères pour le Project Manager.');
+    }
+    const eligibility = evaluateOrderDeletionEligibility({
+      order,
+      callerUid: currentUser.uid,
+      isAdmin,
+      isPrimaryOwner,
+      isDg: isDG,
+      userRole: userProfile?.role,
+    });
+    if (!eligibility.canRequestDeletion && !isAdmin && !isPrimaryOwner && !isDG) {
+      throw new Error(eligibility.reasonIfBlocked || 'Demande de suppression non autorisée.');
+    }
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Responsable Client'
+    ).slice(0, 120);
+    const nowIso = new Date().toISOString();
+    const todayIso = nowIso.slice(0, 10);
+
+    await updateDoc(doc(db, 'musala_orders', order.id), {
+      deletionRequested: true,
+      deletionRequestedAt: nowIso,
+      deletionRequestedByUid: currentUser.uid,
+      deletionRequestedByName: actorName,
+      deletionReason: trimmedReason.slice(0, 500),
+      deletionAuthorizedByPm: false,
+      deletionRejectionNote: '',
+      exchangeHistory: [
+        ...(order.exchangeHistory || []),
+        {
+          date: todayIso,
+          author: actorName,
+          note: `Demande d’autorisation de suppression envoyée au Project Manager : ${trimmedReason.slice(0, 300)}`,
+        },
+      ],
+      updatedAt: serverTimestamp(),
+    });
+
+    await logMusalaActivity({
+      action: 'order.deletion_requested',
+      resourceType: 'musala_orders',
+      resourceId: order.id,
+      details: `Demande de suppression pour ${order.orderCode} (${order.clientName}) — motif : ${trimmedReason.slice(0, 200)}`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'customer_manager',
+    });
+  };
+
+  /**
+   * Commercial cancels a pending deletion request before PM decision.
+   */
+  const cancelOrderDeletionRequest = async (order: MusalaOrder) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    if (order.ownerUid !== currentUser.uid && !isAdmin && !isPrimaryOwner) {
+      throw new Error('Seul le créateur de la commande peut annuler cette demande.');
+    }
+    await updateDoc(doc(db, 'musala_orders', order.id), {
+      deletionRequested: false,
+      deletionAuthorizedByPm: false,
+      updatedAt: serverTimestamp(),
+    });
+    await logMusalaActivity({
+      action: 'order.deletion_request_cancelled',
+      resourceType: 'musala_orders',
+      resourceId: order.id,
+      details: `Demande de suppression annulée pour ${order.orderCode}`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'customer_manager',
+    });
+  };
+
+  /**
+   * Step 2 (Project Manager / DG / Owner): Authorizes or refuses a Commercial order deletion request.
+   */
+  const authorizeOrderDeletion = async (
+    order: MusalaOrder,
+    approved: boolean,
+    note?: string
+  ) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    if (order.convertedProjectId || order.status === 'project_created') {
+      throw new Error('Impossible d’autoriser la suppression : cette commande est déjà convertie en projet.');
+    }
+    const actorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Project Manager'
+    ).slice(0, 120);
+    const nowIso = new Date().toISOString();
+    const todayIso = nowIso.slice(0, 10);
+    const cleanNote = (note || '').trim().slice(0, 500);
+
+    await updateDoc(doc(db, 'musala_orders', order.id), {
+      deletionRequested: approved ? true : false,
+      deletionAuthorizedByPm: approved,
+      deletionAuthorizedByUid: currentUser.uid,
+      deletionAuthorizedByName: actorName,
+      deletionAuthorizedAt: nowIso,
+      deletionRejectionNote: approved ? cleanNote : cleanNote || 'Suppression refusée par le Project Manager.',
+      exchangeHistory: [
+        ...(order.exchangeHistory || []),
+        {
+          date: todayIso,
+          author: actorName,
+          note: approved
+            ? `Suppression autorisée par le Project Manager${cleanNote ? ` (${cleanNote})` : ''}.`
+            : `Suppression refusée par le Project Manager${cleanNote ? ` (${cleanNote})` : ''}.`,
+        },
+      ],
+      updatedAt: serverTimestamp(),
+    });
+
+    await logMusalaActivity({
+      action: approved ? 'order.deletion_authorized' : 'order.deletion_rejected',
+      resourceType: 'musala_orders',
+      resourceId: order.id,
+      details: approved
+        ? `Suppression de ${order.orderCode} autorisée par ${actorName}`
+        : `Suppression de ${order.orderCode} refusée par ${actorName}`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'project_manager',
+    });
+
+    if (order.ownerUid && order.ownerUid !== currentUser.uid) {
+      await sendMusalaNotification({
+        userId: order.ownerUid,
+        title: approved
+          ? `Suppression autorisée (${order.orderCode})`
+          : `Suppression refusée (${order.orderCode})`,
+        message: approved
+          ? `${actorName} a autorisé la suppression de la commande ${order.orderCode}. Vous pouvez maintenant la supprimer.`
+          : `${actorName} a refusé la suppression de la commande ${order.orderCode}${cleanNote ? ` : ${cleanNote}` : '.'}`,
+        type: 'order',
+      });
+    }
+  };
+
+  /**
+   * Step 3 (Commercial): Deletes an order they created once authorized by the Project Manager.
+   */
+  const deleteAuthorizedOrder = async (order: MusalaOrder) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const eligibility = evaluateOrderDeletionEligibility({
+      order,
+      callerUid: currentUser.uid,
+      isAdmin,
+      isPrimaryOwner,
+      isDg: isDG,
+      userRole: userProfile?.role,
+    });
+    if (!eligibility.canDeleteNow) {
+      throw new Error(
+        eligibility.reasonIfBlocked ||
+          'Suppression refusée : l’autorisation du Project Manager est requise.'
+      );
+    }
+
+    if (order.activeAccessTokenHash) {
+      try {
+        await revokeClientAccessToken(order);
+      } catch (err) {
+        console.warn('Could not revoke token before order deletion:', err);
+      }
+    }
+
+    await deleteDoc(doc(db, 'musala_orders', order.id));
+    await logMusalaActivity({
+      action: 'order.delete_authorized',
+      resourceType: 'musala_orders',
+      resourceId: order.id,
+      details: `Commande ${order.orderCode} (${order.clientName}) supprimée après autorisation PM (${order.deletionAuthorizedByName || 'PM'}).`,
+      actorRole: isPrimaryOwner ? 'owner' : isDG ? 'dg' : userProfile?.role || 'customer_manager',
     });
   };
 
@@ -1146,6 +1335,10 @@ export function useMusalaOrders(enabled = true) {
     markOrderConverted,
     convertOrderToProjectAtomic,
     deleteOrder,
+    requestOrderDeletion,
+    cancelOrderDeletionRequest,
+    authorizeOrderDeletion,
+    deleteAuthorizedOrder,
     issueClientAccessToken,
     revokeClientAccessToken,
     publishToClientView,

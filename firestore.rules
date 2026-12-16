@@ -318,7 +318,7 @@ service cloud.firestore {
     function isValidQuote(data) {
       return (
         data.keys().hasAll(['userId', 'clientName', 'clientEmail', 'selectedOffer', 'wallArea', 'roomType', 'status', 'createdAt']) &&
-        data.keys().hasOnly(['userId', 'clientName', 'clientEmail', 'clientPhone', 'clientMessage', 'selectedOffer', 'wallArea', 'roomType', 'materialsIncluded', 'estimatedBudgetMin', 'estimatedBudgetMax', 'currency', 'laborIncluded', 'preferredDate', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'quoteCode', 'siteLocation', 'clientName', 'clientEmail', 'clientPhone', 'clientMessage', 'selectedOffer', 'wallArea', 'roomType', 'materialsIncluded', 'estimatedBudgetMin', 'estimatedBudgetMax', 'currency', 'laborIncluded', 'preferredDate', 'status', 'createdAt']) &&
         data.userId is string && data.userId.size() <= 128 &&
         (!isSignedIn() ? data.userId == 'guest' : (data.userId == request.auth.uid || data.userId == 'guest')) &&
         data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 100 &&
@@ -328,6 +328,8 @@ service cloud.firestore {
         data.roomType is string && data.roomType.size() <= 100 &&
         data.status == 'pending' &&
         data.createdAt == request.time &&
+        (!('quoteCode' in data) || (data.quoteCode is string && data.quoteCode.size() <= 64)) &&
+        (!('siteLocation' in data) || (data.siteLocation is string && data.siteLocation.size() <= 150)) &&
         (!('clientPhone' in data) || (data.clientPhone is string && data.clientPhone.size() <= 50)) &&
         (!('clientMessage' in data) || (data.clientMessage is string && data.clientMessage.size() <= 2000)) &&
         (!('materialsIncluded' in data) || (data.materialsIncluded is list && data.materialsIncluded.size() <= 30)) &&
@@ -528,7 +530,10 @@ service cloud.firestore {
           'conversionRequiredDepositPercent', 'conversionRequiredDepositAmount',
           'conversionRecordedPaymentTotal', 'activeAccessTokenHash',
           'accessIssuedAt', 'accessExpiresAt', 'accessRevokedAt', 'exchangeHistory',
-          'archived', 'createdAt', 'updatedAt'
+          'deletionRequested', 'deletionRequestedAt', 'deletionRequestedByUid',
+          'deletionRequestedByName', 'deletionReason', 'deletionAuthorizedByPm',
+          'deletionAuthorizedByUid', 'deletionAuthorizedByName', 'deletionAuthorizedAt',
+          'deletionRejectionNote', 'archived', 'createdAt', 'updatedAt'
         ]) &&
         data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 64 &&
         data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
@@ -560,7 +565,17 @@ service cloud.firestore {
         (!('conversionRuleApplied' in data) || data.conversionRuleApplied in ['manual_pm_only', 'deposit_required_manual']) &&
         (!('conversionRequiredDepositPercent' in data) || (data.conversionRequiredDepositPercent is number && data.conversionRequiredDepositPercent >= 0 && data.conversionRequiredDepositPercent <= 100)) &&
         (!('conversionRequiredDepositAmount' in data) || (data.conversionRequiredDepositAmount is number && data.conversionRequiredDepositAmount >= 0)) &&
-        (!('conversionRecordedPaymentTotal' in data) || (data.conversionRecordedPaymentTotal is number && data.conversionRecordedPaymentTotal >= 0))
+        (!('conversionRecordedPaymentTotal' in data) || (data.conversionRecordedPaymentTotal is number && data.conversionRecordedPaymentTotal >= 0)) &&
+        (!('deletionRequested' in data) || data.deletionRequested is bool) &&
+        (!('deletionRequestedAt' in data) || (data.deletionRequestedAt is string && data.deletionRequestedAt.size() <= 64)) &&
+        (!('deletionRequestedByUid' in data) || (data.deletionRequestedByUid is string && data.deletionRequestedByUid.size() <= 128)) &&
+        (!('deletionRequestedByName' in data) || (data.deletionRequestedByName is string && data.deletionRequestedByName.size() <= 120)) &&
+        (!('deletionReason' in data) || (data.deletionReason is string && data.deletionReason.size() <= 500)) &&
+        (!('deletionAuthorizedByPm' in data) || data.deletionAuthorizedByPm is bool) &&
+        (!('deletionAuthorizedByUid' in data) || (data.deletionAuthorizedByUid is string && data.deletionAuthorizedByUid.size() <= 128)) &&
+        (!('deletionAuthorizedByName' in data) || (data.deletionAuthorizedByName is string && data.deletionAuthorizedByName.size() <= 120)) &&
+        (!('deletionAuthorizedAt' in data) || (data.deletionAuthorizedAt is string && data.deletionAuthorizedAt.size() <= 64)) &&
+        (!('deletionRejectionNote' in data) || (data.deletionRejectionNote is string && data.deletionRejectionNote.size() <= 500))
       );
     }
 
@@ -574,6 +589,8 @@ service cloud.firestore {
         data.id == orderId &&
         data.status != 'project_created' &&
         (!('conversionDerogation' in data) || data.conversionDerogation == false) &&
+        (!('deletionRequested' in data) || data.deletionRequested == false) &&
+        (!('deletionAuthorizedByPm' in data) || data.deletionAuthorizedByPm == false) &&
         data.siteLocation.size() >= 1 &&
         data.serviceType.size() >= 1 &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
@@ -1120,7 +1137,10 @@ service cloud.firestore {
           'conversionRequiredDepositPercent', 'conversionRequiredDepositAmount',
           'conversionRecordedPaymentTotal', 'activeAccessTokenHash',
           'accessIssuedAt', 'accessExpiresAt', 'accessRevokedAt', 'exchangeHistory',
-          'archived', 'createdAt', 'updatedAt'
+          'deletionRequested', 'deletionRequestedAt', 'deletionRequestedByUid',
+          'deletionRequestedByName', 'deletionReason', 'deletionAuthorizedByPm',
+          'deletionAuthorizedByUid', 'deletionAuthorizedByName', 'deletionAuthorizedAt',
+          'deletionRejectionNote', 'archived', 'createdAt', 'updatedAt'
         ]) &&
         data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 64 &&
         data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
@@ -1146,7 +1166,17 @@ service cloud.firestore {
         (!('conversionRuleApplied' in data) || data.conversionRuleApplied in ['manual_pm_only', 'deposit_required_manual']) &&
         (!('conversionRequiredDepositPercent' in data) || (data.conversionRequiredDepositPercent is number && data.conversionRequiredDepositPercent >= 0 && data.conversionRequiredDepositPercent <= 100)) &&
         (!('conversionRequiredDepositAmount' in data) || (data.conversionRequiredDepositAmount is number && data.conversionRequiredDepositAmount >= 0)) &&
-        (!('conversionRecordedPaymentTotal' in data) || (data.conversionRecordedPaymentTotal is number && data.conversionRecordedPaymentTotal >= 0))
+        (!('conversionRecordedPaymentTotal' in data) || (data.conversionRecordedPaymentTotal is number && data.conversionRecordedPaymentTotal >= 0)) &&
+        (!('deletionRequested' in data) || data.deletionRequested is bool) &&
+        (!('deletionRequestedAt' in data) || (data.deletionRequestedAt is string && data.deletionRequestedAt.size() <= 64)) &&
+        (!('deletionRequestedByUid' in data) || (data.deletionRequestedByUid is string && data.deletionRequestedByUid.size() <= 128)) &&
+        (!('deletionRequestedByName' in data) || (data.deletionRequestedByName is string && data.deletionRequestedByName.size() <= 120)) &&
+        (!('deletionReason' in data) || (data.deletionReason is string && data.deletionReason.size() <= 500)) &&
+        (!('deletionAuthorizedByPm' in data) || data.deletionAuthorizedByPm is bool) &&
+        (!('deletionAuthorizedByUid' in data) || (data.deletionAuthorizedByUid is string && data.deletionAuthorizedByUid.size() <= 128)) &&
+        (!('deletionAuthorizedByName' in data) || (data.deletionAuthorizedByName is string && data.deletionAuthorizedByName.size() <= 120)) &&
+        (!('deletionAuthorizedAt' in data) || (data.deletionAuthorizedAt is string && data.deletionAuthorizedAt.size() <= 64)) &&
+        (!('deletionRejectionNote' in data) || (data.deletionRejectionNote is string && data.deletionRejectionNote.size() <= 500))
       );
     }
 
@@ -1192,6 +1222,49 @@ service cloud.firestore {
         && (!('quoteReference' in inc) || (inc.quoteReference is string && inc.quoteReference.size() <= 80))
         && (!('sourceQuoteId' in inc) || (inc.sourceQuoteId is string && inc.sourceQuoteId.size() <= 128))
         && (!('depositRequiredPercent' in inc) || (inc.depositRequiredPercent is number && inc.depositRequiredPercent >= 0 && inc.depositRequiredPercent <= 100));
+    }
+
+    function canPmAuthorizeOrderDeletionPatch(ex, inc) {
+      return ex.status != 'project_created'
+        && (!('convertedProjectId' in ex) || ex.convertedProjectId == null)
+        && inc.diff(ex).affectedKeys().hasOnly([
+          'deletionRequested',
+          'deletionAuthorizedByPm',
+          'deletionAuthorizedByUid',
+          'deletionAuthorizedByName',
+          'deletionAuthorizedAt',
+          'deletionRejectionNote',
+          'exchangeHistory',
+          'updatedAt'
+        ])
+        && inc.deletionRequested is bool
+        && inc.deletionAuthorizedByPm is bool
+        && inc.deletionAuthorizedByUid == request.auth.uid
+        && (!('deletionAuthorizedByName' in inc) || (inc.deletionAuthorizedByName is string && inc.deletionAuthorizedByName.size() <= 120))
+        && (!('deletionAuthorizedAt' in inc) || (inc.deletionAuthorizedAt is string && inc.deletionAuthorizedAt.size() <= 64))
+        && (!('deletionRejectionNote' in inc) || (inc.deletionRejectionNote is string && inc.deletionRejectionNote.size() <= 500))
+        && (
+          !('exchangeHistory' in ex)
+          || !(ex.exchangeHistory is list)
+          || (inc.exchangeHistory is list && inc.exchangeHistory.size() >= ex.exchangeHistory.size() && inc.exchangeHistory.size() <= 200)
+        );
+    }
+
+    function isCmDeletionIntegrityValid(ex, inc) {
+      let authFlagsPreserved =
+        (!('deletionAuthorizedByPm' in inc) || inc.deletionAuthorizedByPm == ('deletionAuthorizedByPm' in ex ? ex.deletionAuthorizedByPm : false))
+        && (!('deletionAuthorizedByUid' in inc) || (('deletionAuthorizedByUid' in ex) && inc.deletionAuthorizedByUid == ex.deletionAuthorizedByUid))
+        && (!('deletionAuthorizedByName' in inc) || (('deletionAuthorizedByName' in ex) && inc.deletionAuthorizedByName == ex.deletionAuthorizedByName))
+        && (!('deletionAuthorizedAt' in inc) || (('deletionAuthorizedAt' in ex) && inc.deletionAuthorizedAt == ex.deletionAuthorizedAt));
+      let validRequestIfChanged =
+        (!('deletionRequested' in inc) || inc.deletionRequested == ('deletionRequested' in ex ? ex.deletionRequested : false))
+        || (
+          ex.ownerUid == request.auth.uid
+          && (!('convertedProjectId' in ex) || ex.convertedProjectId == null)
+          && ex.status != 'project_created'
+          && (!('deletionRequestedByUid' in inc) || inc.deletionRequestedByUid == request.auth.uid)
+        );
+      return authFlagsPreserved && validRequestIfChanged;
     }
 
     function isCmFinancialIntegrityValid(ex, inc) {
@@ -1244,16 +1317,17 @@ service cloud.firestore {
             (
               isAdm
               || uRole == 'dg'
-              || (uRole == 'customer_manager' && isCmFinancialIntegrityValid(ex, inc))
+              || (uRole == 'customer_manager' && isCmFinancialIntegrityValid(ex, inc) && isCmDeletionIntegrityValid(ex, inc))
               || (
                 activeUsr
                 && hasPermOnly('orders.update')
                 && (
                   !inc.diff(ex).affectedKeys().hasAny([
                     'estimatedAmount', 'acceptedAmount', 'depositAmount',
-                    'depositRequiredPercent', 'depositPaid', 'paymentHistory', 'currency'
+                    'depositRequiredPercent', 'depositPaid', 'paymentHistory', 'currency',
+                    'deletionAuthorizedByPm', 'deletionAuthorizedByUid', 'deletionAuthorizedByName', 'deletionAuthorizedAt'
                   ])
-                  || (hasPermOnly('orders.financials') && isCmFinancialIntegrityValid(ex, inc))
+                  || (hasPermOnly('orders.financials') && isCmFinancialIntegrityValid(ex, inc) && isCmDeletionIntegrityValid(ex, inc))
                 )
               )
             )
@@ -1261,7 +1335,11 @@ service cloud.firestore {
           )
           || (
             (isAdm || uRole in ['project_manager', 'dg'])
-            && (canPmConvertOrderPatch(ex, inc) || canPmQuoteTermsPatch(ex, inc))
+            && (
+              canPmConvertOrderPatch(ex, inc)
+              || canPmQuoteTermsPatch(ex, inc)
+              || canPmAuthorizeOrderDeletionPatch(ex, inc)
+            )
           )
         );
     }
@@ -1292,7 +1370,17 @@ service cloud.firestore {
         && (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.create'))
         && isValidMusalaOrderCreate(incoming(), orderId);
       allow update: if isValidId(orderId) && isSignedIn() && resource != null && canUpdateMusalaOrder();
-      allow delete: if isValidId(orderId) && isAdmin();
+      allow delete: if isValidId(orderId) && (
+        isAdmin()
+        || (
+          isOperationalCM()
+          && existing().ownerUid == request.auth.uid
+          && 'deletionAuthorizedByPm' in existing()
+          && existing().deletionAuthorizedByPm == true
+          && existing().status != 'project_created'
+          && (!('convertedProjectId' in existing()) || existing().convertedProjectId == null)
+        )
+      );
     }
 
     // Decision D1 isolated site visits (Technicians read/report ONLY their assigned visits; zero PII/finances)

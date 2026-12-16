@@ -37,7 +37,12 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { ICDD_OFFERS_CONFIG, ICDD_PROJECTS } from '../data/projects';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
-import { buildQuoteWhatsAppMessage, openWhatsAppChat } from '../utils/whatsapp';
+import {
+  buildQuoteWhatsAppMessage,
+  isValidContactEmail,
+  normalizePhoneForWhatsApp,
+  openWhatsAppChat,
+} from '../utils/whatsapp';
 
 interface QuoteEstimatorModalProps {
   isOpen: boolean;
@@ -200,14 +205,27 @@ export const QuoteEstimatorModal: React.FC<QuoteEstimatorModalProps> = ({
     const trimmedName = formData.clientName.trim();
     const trimmedEmail = formData.clientEmail.trim();
     const trimmedPhone = formData.clientPhone.trim();
+    const normalizedWaDigits = normalizePhoneForWhatsApp(trimmedPhone);
+    const hasValidPhone = Boolean(normalizedWaDigits);
+    const hasValidEmail = isValidContactEmail(trimmedEmail);
 
-    if (!trimmedName) {
-      setSubmitError('Veuillez renseigner votre nom et prénom.');
+    if (!trimmedName || trimmedName.length < 2) {
+      setSubmitError('Veuillez renseigner votre nom et prénom (au moins 2 caractères).');
       return;
     }
 
-    if (!trimmedPhone || trimmedPhone === '+243' || trimmedPhone.length < 8) {
-      setSubmitError('Veuillez renseigner un numéro de téléphone WhatsApp valide.');
+    if (trimmedEmail && !hasValidEmail) {
+      setSubmitError("L'adresse email saisie semble invalide.");
+      return;
+    }
+
+    if (trimmedPhone && trimmedPhone !== '+243' && !hasValidPhone) {
+      setSubmitError('Veuillez vérifier votre numéro WhatsApp / téléphone (minimum 8 chiffres).');
+      return;
+    }
+
+    if (!hasValidPhone && !hasValidEmail) {
+      setSubmitError('Veuillez renseigner au moins un numéro WhatsApp / téléphone ou une adresse email.');
       return;
     }
 
@@ -219,6 +237,9 @@ export const QuoteEstimatorModal: React.FC<QuoteEstimatorModalProps> = ({
     const quoteDocId = 'q_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
     const quoteDocRef = doc(db, 'quotes', quoteDocId);
 
+    const cleanPhone = hasValidPhone ? trimmedPhone : '';
+    const cleanEmail = hasValidEmail ? trimmedEmail : '';
+
     const fullMessage = [
       `[Référence : ${refId}]`,
       `Commune / Lieu : ${selectedCommune}`,
@@ -229,9 +250,11 @@ export const QuoteEstimatorModal: React.FC<QuoteEstimatorModalProps> = ({
     try {
       await setDoc(quoteDocRef, {
         userId: user ? user.uid : 'guest',
+        quoteCode: refId,
+        siteLocation: selectedCommune,
         clientName: trimmedName,
-        clientEmail: trimmedEmail || 'Non spécifié',
-        clientPhone: trimmedPhone,
+        clientEmail: cleanEmail,
+        clientPhone: cleanPhone,
         clientMessage: fullMessage,
         selectedOffer: formData.selectedOffer,
         wallArea: Number(formData.wallArea),
@@ -241,6 +264,7 @@ export const QuoteEstimatorModal: React.FC<QuoteEstimatorModalProps> = ({
         estimatedBudgetMax: Number(formData.estimatedBudgetMax),
         currency: 'USD ($)',
         laborIncluded: false,
+        preferredDate: formData.preferredDate || '',
         status: 'pending',
         createdAt: serverTimestamp(),
       });
@@ -737,10 +761,10 @@ export const QuoteEstimatorModal: React.FC<QuoteEstimatorModalProps> = ({
                 {step === 3 && (
                   <form onSubmit={handleSubmit} noValidate className="space-y-3.5 sm:space-y-4 animate-in fade-in duration-150">
                     
-                    {/* Name & Phone are the 2 essentials */}
+                    {/* Name, WhatsApp Phone & Email */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                       {/* Name */}
-                      <div>
+                      <div className="sm:col-span-2">
                         <label className="text-xs font-bold text-slate-700 block mb-1 flex items-center gap-1.5">
                           <User className="w-3.5 h-3.5 text-[#005EA6]" />
                           <span>Nom et prénom *</span>
@@ -759,14 +783,28 @@ export const QuoteEstimatorModal: React.FC<QuoteEstimatorModalProps> = ({
                       <div>
                         <label className="text-xs font-bold text-slate-700 block mb-1 flex items-center gap-1.5">
                           <Phone className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Numéro WhatsApp *</span>
+                          <span>Numéro WhatsApp / Tél</span>
                         </label>
                         <input
                           type="tel"
-                          required
                           placeholder="+243 89 750 4570"
                           value={formData.clientPhone}
                           onChange={(e) => setFormData(prev => ({ ...prev, clientPhone: e.target.value }))}
+                          className="w-full px-3.5 py-2.5 sm:py-3 rounded-2xl bg-slate-50 text-slate-900 text-xs font-medium border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#005EA6]/30 focus:bg-white transition-all"
+                        />
+                      </div>
+
+                      {/* Email (Gmail) */}
+                      <div>
+                        <label className="text-xs font-bold text-slate-700 block mb-1 flex items-center gap-1.5">
+                          <Mail className="w-3.5 h-3.5 text-[#005EA6]" />
+                          <span>Adresse Email (Gmail)</span>
+                        </label>
+                        <input
+                          type="email"
+                          placeholder="votre.email@gmail.com"
+                          value={formData.clientEmail}
+                          onChange={(e) => setFormData(prev => ({ ...prev, clientEmail: e.target.value }))}
                           className="w-full px-3.5 py-2.5 sm:py-3 rounded-2xl bg-slate-50 text-slate-900 text-xs font-medium border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#005EA6]/30 focus:bg-white transition-all"
                         />
                       </div>
@@ -789,7 +827,7 @@ export const QuoteEstimatorModal: React.FC<QuoteEstimatorModalProps> = ({
                       </select>
                     </div>
 
-                    {/* Collapsible Optional Section (Email, Date, Notes) to keep mobile form ultra-short */}
+                    {/* Collapsible Optional Section (Date, Notes) */}
                     <div className="pt-1">
                       <button
                         type="button"
@@ -798,28 +836,13 @@ export const QuoteEstimatorModal: React.FC<QuoteEstimatorModalProps> = ({
                       >
                         <span className="flex items-center gap-2 text-slate-600">
                           <Info className="w-3.5 h-3.5 text-[#005EA6]" />
-                          <span>Précisions facultatives (Email, date, message...)</span>
+                          <span>Date de visite & précisions (optionnel)</span>
                         </span>
                         {showOptionalDetails ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                       </button>
 
                       {showOptionalDetails && (
                         <div className="space-y-3 pt-3 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 mt-2 animate-in fade-in duration-150">
-                          {/* Email (Optional) */}
-                          <div>
-                            <label className="text-xs font-semibold text-slate-700 block mb-1 flex items-center gap-1.5">
-                              <Mail className="w-3.5 h-3.5 text-slate-400" />
-                              <span>Adresse email (Optionnel)</span>
-                            </label>
-                            <input
-                              type="email"
-                              placeholder="votre.email@domaine.com"
-                              value={formData.clientEmail}
-                              onChange={(e) => setFormData(prev => ({ ...prev, clientEmail: e.target.value }))}
-                              className="w-full px-3.5 py-2 rounded-xl bg-white text-slate-900 text-xs font-medium border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#005EA6]/30"
-                            />
-                          </div>
-
                           {/* Date */}
                           <div>
                             <label className="text-xs font-semibold text-slate-700 block mb-1 flex items-center gap-1.5">
@@ -1050,7 +1073,12 @@ export const QuoteEstimatorModal: React.FC<QuoteEstimatorModalProps> = ({
                 Votre devis a bien été transmis à ICDD !
               </h3>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed font-normal">
-                Merci <strong>{formData.clientName}</strong>. Notre équipe technique analyse votre demande pour <strong>{formData.wallArea} m²</strong> en <strong>{formData.selectedOffer}</strong> et vous contactera au <strong>{formData.clientPhone}</strong>.
+                Merci <strong>{formData.clientName}</strong>. Notre équipe commerciale analyse votre demande pour <strong>{formData.wallArea} m²</strong> en <strong>{formData.selectedOffer}</strong> et vous contactera très rapidement{' '}
+                {normalizePhoneForWhatsApp(formData.clientPhone) ? (
+                  <>au <strong>{formData.clientPhone}</strong></>
+                ) : (
+                  <>à <strong>{formData.clientEmail}</strong></>
+                )}.
               </p>
             </div>
 

@@ -2483,4 +2483,85 @@ export function resolveTeamWorkerCandidates(params: {
   return [...workerDocCandidates, ...userCandidates];
 }
 
+export interface OrderDeletionEligibility {
+  canRequestDeletion: boolean;
+  canCancelRequest: boolean;
+  canAuthorizeAsPm: boolean;
+  canDeleteNow: boolean;
+  isConvertedToProject: boolean;
+  isCreatedByCaller: boolean;
+  status: 'not_eligible' | 'idle' | 'pending_pm' | 'authorized_pm';
+  reasonIfBlocked?: string;
+}
+
+/**
+ * Pure business logic evaluating whether a MusalaOrder can be deleted by its Commercial creator
+ * (strictly requiring Project Manager / DG / Owner authorization and non-converted state).
+ */
+export function evaluateOrderDeletionEligibility(params: {
+  order: MusalaOrder;
+  callerUid?: string | null;
+  isAdmin?: boolean;
+  isPrimaryOwner?: boolean;
+  isDg?: boolean;
+  userRole?: string | null;
+}): OrderDeletionEligibility {
+  const { order, callerUid, isAdmin, isPrimaryOwner, isDg, userRole } = params;
+  const isConvertedToProject = Boolean(order.convertedProjectId || order.status === 'project_created');
+  const isCreatedByCaller = Boolean(callerUid && order.ownerUid === callerUid);
+  const isPmAuthority = Boolean(
+    isPrimaryOwner || isDg || isAdmin || userRole === 'project_manager' || userRole === 'dg'
+  );
+  const isCmCreator = Boolean(userRole === 'customer_manager' && isCreatedByCaller);
+
+  if (isConvertedToProject) {
+    return {
+      canRequestDeletion: false,
+      canCancelRequest: false,
+      canAuthorizeAsPm: false,
+      canDeleteNow: Boolean(isPrimaryOwner || isAdmin),
+      isConvertedToProject: true,
+      isCreatedByCaller,
+      status: 'not_eligible',
+      reasonIfBlocked: 'Commande déjà convertie en projet : suppression bloquée pour préserver le chantier.',
+    };
+  }
+
+  const authorized = Boolean(order.deletionAuthorizedByPm);
+  const requested = Boolean(order.deletionRequested);
+
+  const canDeleteNow = Boolean(isPrimaryOwner || isAdmin || (isCmCreator && authorized));
+  const canRequestDeletion = Boolean(isCmCreator && !requested && !authorized);
+  const canCancelRequest = Boolean(isCmCreator && requested && !authorized);
+  const canAuthorizeAsPm = Boolean(isPmAuthority && requested && !authorized);
+
+  if (!isCmCreator && !isPmAuthority) {
+    return {
+      canRequestDeletion: false,
+      canCancelRequest: false,
+      canAuthorizeAsPm: false,
+      canDeleteNow: false,
+      isConvertedToProject: false,
+      isCreatedByCaller,
+      status: 'not_eligible',
+      reasonIfBlocked: 'Seul le responsable commercial ayant créé cette commande peut demander sa suppression.',
+    };
+  }
+
+  return {
+    canRequestDeletion,
+    canCancelRequest,
+    canAuthorizeAsPm,
+    canDeleteNow,
+    isConvertedToProject: false,
+    isCreatedByCaller,
+    status: authorized ? 'authorized_pm' : requested ? 'pending_pm' : 'idle',
+    reasonIfBlocked:
+      isCmCreator && !authorized
+        ? requested
+          ? 'En attente de l’autorisation du Project Manager.'
+          : 'La suppression nécessite une demande puis l’autorisation du Project Manager.'
+        : undefined,
+  };
+}
 
