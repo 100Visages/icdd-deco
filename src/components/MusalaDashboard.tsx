@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -12,17 +12,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { NavTab, UserRole } from '../types';
 import { ROLE_LABELS } from '../utils/musalaHelpers';
-import { getRoleVisualTheme } from '../utils/roleTheme';
-import {
-  MusalaInternalSpace,
-  resolveAuthorizedMusalaSpaces,
-} from '../utils/profileAccess';
-import { AlertBanner } from './shared/ui';
-import { AdminWorkspace } from './musala/AdminWorkspace';
+import { MusalaInternalSpace } from '../utils/profileAccess';
 import { ProjectManagerWorkspace } from './musala/ProjectManagerWorkspace';
-import { CustomerManagerWorkspace } from './musala/CustomerManagerWorkspace';
-import { TeamLeadWorkspace } from './musala/TeamLeadWorkspace';
-import { WorkerWorkspace } from './musala/WorkerWorkspace';
 
 interface MusalaDashboardProps {
   onNavigate: (tab: NavTab) => void;
@@ -35,43 +26,14 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
   requestedSpace = null,
   onSpaceChange,
 }) => {
-  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus, profileError, permissions } = useAuth();
-  const [selectedSpace, setSelectedSpace] = useState<MusalaInternalSpace>('worker');
-  const [deniedSpaceNotice, setDeniedSpaceNotice] = useState<string | null>(null);
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus, profileError } = useAuth();
   const [notification, setNotification] = useState<string | null>(null);
 
-  const access = useMemo(
-    () =>
-      resolveAuthorizedMusalaSpaces({
-        userProfile,
-        sessionStatus,
-        isAdmin,
-        isPrimaryOwner,
-        permissions,
-      }),
-    [userProfile, sessionStatus, isAdmin, isPrimaryOwner, permissions]
-  );
-
   useEffect(() => {
-    if (!access.canAccessMusala || !access.defaultSpace) return;
-    if (requestedSpace) {
-      if (access.spaces.some((s) => s.id === requestedSpace)) {
-        setSelectedSpace(requestedSpace);
-        setDeniedSpaceNotice(null);
-        onSpaceChange?.(requestedSpace, true);
-      } else {
-        setSelectedSpace(access.defaultSpace);
-        setDeniedSpaceNotice(
-          `L’espace « ${ROLE_LABELS[requestedSpace] || requestedSpace} » n’est pas autorisé pour votre compte. Redirection vers votre espace autorisé.`
-        );
-        onSpaceChange?.(access.defaultSpace, true);
-      }
-    } else if (!access.spaces.some((s) => s.id === selectedSpace)) {
-      setSelectedSpace(access.defaultSpace);
-      setDeniedSpaceNotice(null);
-      onSpaceChange?.(access.defaultSpace, true);
+    if (sessionStatus === 'active' && user && requestedSpace && requestedSpace !== 'project_manager') {
+      onSpaceChange?.('project_manager', true);
     }
-  }, [access, requestedSpace]);
+  }, [sessionStatus, user, requestedSpace, onSpaceChange]);
 
   const showNotification = (msg: string) => {
     setNotification(msg);
@@ -102,13 +64,13 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
           </div>
           <div className="space-y-2">
             <div className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-[#00D7FF]">
-              01 · ICDD · Musala
+              ICDD · Musala
             </div>
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-              Plateforme Musala
+              Espace Project Manager
             </h1>
             <p className="text-xs text-slate-300 leading-relaxed max-w-md mx-auto">
-              Accédez à votre espace de travail ICDD ou suivez l’évolution de votre chantier client sans compte.
+              Centralisez les commandes du site, vos projets &amp; mentors, la caisse multi-devises et les liens de suivi client.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -118,7 +80,7 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
               className="min-h-[48px] px-5 py-3 rounded-2xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-bold border border-[#00D7FF]/40 transition-colors cursor-pointer shadow-[0_12px_28px_rgba(0,94,166,0.35)] flex items-center justify-center gap-2"
             >
               <ShieldCheck className="w-4 h-4 text-[#00D7FF]" />
-              <span>Personnel ICDD</span>
+              <span>Connexion Project Manager</span>
             </button>
             <button
               type="button"
@@ -248,15 +210,10 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
     );
   }
 
-  const activeSpace: MusalaInternalSpace = access.spaces.some((s) => s.id === selectedSpace)
-    ? selectedSpace
-    : access.defaultSpace || (effectiveRole as MusalaInternalSpace);
-  const spaceTheme = getRoleVisualTheme(activeSpace);
-
+  // Only Project Manager workspace is exposed in Musala
   return (
     <div id="musala-view-container" className="w-full h-full pt-24 sm:pt-28 pb-24 sm:pb-16 px-3.5 sm:px-6 md:px-10 overflow-y-auto text-white custom-scrollbar">
       <div className="max-w-7xl mx-auto space-y-6">
-        {/* Clean Architectural Musala Header */}
         <header className="relative overflow-hidden rounded-[28px] bg-slate-950/82 backdrop-blur-2xl border border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.45)] p-5 sm:p-6">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-start sm:items-center gap-3.5 min-w-0">
@@ -275,18 +232,22 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
                     ICDD · Musala
                   </span>
                   <span className="text-slate-600" aria-hidden="true">·</span>
-                  <span className="text-slate-300 font-medium truncate">{spaceTheme.gradeTag}</span>
+                  <span className="text-slate-300 font-medium truncate">
+                    Poste unique · Project Manager
+                  </span>
                 </div>
                 <h1 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white">
-                  {spaceTheme.musalaTitle}
+                  Tour de Contrôle Project Manager
                 </h1>
-                <p className="text-xs text-slate-400">{spaceTheme.musalaSubtitle}</p>
+                <p className="text-xs text-slate-400">
+                  Commandes &amp; devis du site, projets &amp; mentors de rendez-vous, caisse &amp; devises, liens et codes clients.
+                </p>
               </div>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap shrink-0">
               <span className="px-3 py-2 rounded-2xl bg-white/[0.04] border border-white/10 text-xs font-bold text-slate-200 whitespace-nowrap">
-                {isPrimaryOwner ? 'Propriétaire principal' : ROLE_LABELS[effectiveRole]}
+                {isPrimaryOwner ? 'Propriétaire · PM' : effectiveRole === 'project_manager' ? 'Project Manager' : ROLE_LABELS[effectiveRole]}
               </span>
               <button
                 type="button"
@@ -319,53 +280,6 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
           </div>
         </header>
 
-        {/* Workspace Switcher — strictly lists ONLY spaces authorized by server-backed role/permissions */}
-        {access.spaces.length > 1 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto p-1.5 rounded-[22px] bg-slate-950/78 backdrop-blur-xl border border-white/12 text-xs scrollbar-none">
-            <span className="font-mono uppercase tracking-[0.14em] text-slate-400 font-bold text-[10px] px-3 whitespace-nowrap shrink-0">
-              Espace
-            </span>
-            {access.spaces.map((sp) => {
-              const isSelected = activeSpace === sp.id;
-              return (
-                <button
-                  key={sp.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedSpace(sp.id);
-                    setDeniedSpaceNotice(null);
-                    onSpaceChange?.(sp.id, false);
-                  }}
-                  className={`min-h-[40px] px-3.5 py-1.5 rounded-2xl font-bold cursor-pointer transition-all whitespace-nowrap shrink-0 border ${
-                    isSelected
-                      ? 'bg-[#005EA6] border-[#00D7FF]/45 text-white shadow-[0_8px_20px_rgba(0,94,166,0.35)]'
-                      : 'bg-transparent hover:bg-white/[0.06] text-slate-300 border-transparent'
-                  }`}
-                >
-                  {sp.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {deniedSpaceNotice && (
-          <AlertBanner
-            tone="warning"
-            action={
-              <button
-                type="button"
-                onClick={() => setDeniedSpaceNotice(null)}
-                className="text-amber-200 hover:text-white text-[11px] font-bold cursor-pointer shrink-0"
-              >
-                Fermer
-              </button>
-            }
-          >
-            {deniedSpaceNotice}
-          </AlertBanner>
-        )}
-
         {notification && (
           <div className="p-4 rounded-2xl bg-[#005EA6]/90 backdrop-blur-xl border border-[#00D7FF]/40 text-white text-xs font-bold shadow-[0_14px_34px_rgba(0,94,166,0.4)] flex items-center gap-3">
             <CheckCircle2 className="w-5 h-5 text-[#00D7FF] flex-shrink-0" />
@@ -373,12 +287,7 @@ export const MusalaDashboard: React.FC<MusalaDashboardProps> = ({
           </div>
         )}
 
-        {/* STRICT ROLE-BASED WORKSPACE DISPATCH */}
-        {activeSpace === 'admin' && <AdminWorkspace onNotify={showNotification} />}
-        {activeSpace === 'project_manager' && <ProjectManagerWorkspace onNotify={showNotification} />}
-        {activeSpace === 'customer_manager' && <CustomerManagerWorkspace onNotify={showNotification} />}
-        {activeSpace === 'team_lead' && <TeamLeadWorkspace onNotify={showNotification} />}
-        {activeSpace === 'worker' && <WorkerWorkspace onNotify={showNotification} />}
+        <ProjectManagerWorkspace onNotify={showNotification} />
       </div>
     </div>
   );

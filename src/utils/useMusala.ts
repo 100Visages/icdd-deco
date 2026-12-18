@@ -17,7 +17,7 @@ import {
   orderBy,
   limit,
 } from 'firebase/firestore';
-import { db, auth, OperationType } from '../lib/firebase';
+import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
 import { PRIMARY_OWNER_UID, useAuth } from '../context/AuthContext';
 import { UserProfile, UserProfileStatus, UserRole } from '../types';
 import {
@@ -25,9 +25,14 @@ import {
   EligibleReviewTarget,
   MusalaActivityLog,
   MusalaAssignment,
+  MusalaCashConfig,
+  MusalaCashEntry,
+  MusalaCashEntryType,
+  MusalaCashPaymentMethod,
   MusalaClientAccess,
   MusalaClientView,
   MusalaConstat,
+  MusalaCurrencyDef,
   MusalaNotification,
   MusalaOrder,
   MusalaOrderPaymentEntry,
@@ -1157,6 +1162,14 @@ export function useMusalaOrders(enabled = true) {
     reason: string;
     allowDerogation?: boolean;
     constatIds?: string[];
+    mentor?: {
+      mentorUid?: string;
+      mentorWorkerId?: string;
+      mentorName?: string;
+      mentorPhone?: string;
+      appointmentDate?: string;
+      appointmentTimeSlot?: string;
+    };
   }): Promise<{ projectId: string; projectCode: string; derogationUsed: boolean }> => {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Authentification requise.');
@@ -1254,6 +1267,7 @@ export function useMusalaOrders(enabled = true) {
           sessionStatus,
         },
         constatRecords: constats,
+        mentor: params.mentor,
         nowIso,
       });
 
@@ -4419,3 +4433,263 @@ export async function submitClientMissionReview(params: {
     createdAt: serverTimestamp(),
   });
 }
+
+// ============================================================================
+// CAISSE & DEVISES (Project Manager Cash Register & Currencies)
+// ============================================================================
+export const DEFAULT_CASH_CONFIG: MusalaCashConfig = {
+  baseCurrency: 'USD',
+  currencies: [
+    { code: 'USD', label: 'Dollar américain', symbol: '$', ratePerBase: 1, isBase: true },
+    { code: 'CDF', label: 'Franc congolais', symbol: 'FC', ratePerBase: 2850, isBase: false },
+  ],
+};
+
+export function useMusalaCashRegister(enabled = true) {
+  const { user, userProfile, isAdmin, isPrimaryOwner, isDG, sessionStatus } = useAuth();
+  const [entries, setEntries] = useState<MusalaCashEntry[]>([]);
+  const [config, setConfig] = useState<MusalaCashConfig>(DEFAULT_CASH_CONFIG);
+  const [loading, setLoading] = useState(enabled);
+  const [error, setError] = useState<string | null>(null);
+
+  const canAccess =
+    enabled &&
+    sessionStatus === 'active' &&
+    Boolean(user) &&
+    (isAdmin || isPrimaryOwner || isDG || userProfile?.role === 'project_manager' || userProfile?.role === 'dg');
+
+  useEffect(() => {
+    if (!canAccess) {
+      setEntries([]);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    const cfgRef = doc(db, 'app_settings', 'cash_config');
+    const unsubCfg = onSnapshot(
+      cfgRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as Partial<MusalaCashConfig>;
+          if (Array.isArray(data.currencies) && data.currencies.length > 0 && typeof data.baseCurrency === 'string') {
+            setConfig({
+              baseCurrency: data.baseCurrency,
+              currencies: data.currencies,
+              updatedByUid: data.updatedByUid,
+              updatedByName: data.updatedByName,
+              updatedAt: data.updatedAt,
+            });
+          }
+        }
+      },
+      (err) => {
+        const code = (err as { code?: string })?.code;
+        if (code === 'permission-denied') {
+          setError('Accès refusé à la configuration des devises. Vérifiez le déploiement des règles Firestore.');
+        }
+      }
+    );
+
+    const q = query(
+      collection(db, 'musala_cash_entries'),
+      orderBy('createdAt', 'desc'),
+      limit(200)
+    );
+    const unsubEntries = onSnapshot(
+      q,
+      (snapshot) => {
+        const list: MusalaCashEntry[] = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MusalaCashEntry, 'id'>),
+        }));
+        setEntries(list);
+        setLoading(false);
+      },
+      (err) => {
+        setLoading(false);
+        const code = (err as { code?: string })?.code;
+        if (code === 'permission-denied') {
+          setError('Accès refusé à la caisse Firestore. Déployez les règles Firestore mises à jour.');
+          return;
+        }
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'musala_cash_entries');
+        } catch (wrapped) {
+          setError(wrapped instanceof Error ? wrapped.message : 'Erreur lors du chargement de la caisse.');
+        }
+      }
+    );
+
+    return () => {
+      unsubCfg();
+      unsubEntries();
+    };
+  }, [canAccess]);
+
+  const addCashEntry = async (input: {
+    type: MusalaCashEntryType;
+    amount: number;
+    currency: string;
+    category: string;
+    paymentMethod: MusalaCashPaymentMethod;
+    date: string;
+    counterparty?: string;
+    note: string;
+    orderId?: string;
+    orderCode?: string;
+    projectId?: string;
+    projectCode?: string;
+  }): Promise<string> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const amount = Number(input.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error('Le montant doit être strictement supérieur à 0.');
+    }
+    const cleanCurrency = input.currency.trim().toUpperCase();
+    const curDef =
+      config.currencies.find((c) => c.code.toUpperCase() === cleanCurrency) ||
+      { code: cleanCurrency, label: cleanCurrency, symbol: cleanCurrency, ratePerBase: 1 };
+    const rate = curDef.ratePerBase > 0 ? curDef.ratePerBase : 1;
+    const baseAmount = Math.round((amount / rate) * 100) / 100;
+
+    const entryId = `cash_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const year = new Date().getFullYear();
+    const entryCode = `ICDD-CS-${year}-${String(entries.length + 1).padStart(3, '0')}`;
+    const authorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Project Manager'
+    ).slice(0, 120);
+
+    const payload: Record<string, unknown> = {
+      id: entryId,
+      entryCode,
+      type: input.type,
+      amount: Math.round(amount * 100) / 100,
+      currency: cleanCurrency,
+      baseAmount,
+      baseCurrency: config.baseCurrency || 'USD',
+      ratePerBaseUsed: rate,
+      category: (input.category || (input.type === 'in' ? 'Encaissement' : 'Dépense')).trim().slice(0, 100),
+      paymentMethod: input.paymentMethod,
+      date: (input.date || new Date().toISOString().slice(0, 10)).slice(0, 20),
+      note: (input.note || '').trim().slice(0, 500),
+      authorUid: currentUser.uid,
+      authorName,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (input.counterparty?.trim()) payload.counterparty = input.counterparty.trim().slice(0, 120);
+    if (input.orderId?.trim()) payload.orderId = input.orderId.trim().slice(0, 128);
+    if (input.orderCode?.trim()) payload.orderCode = input.orderCode.trim().slice(0, 64);
+    if (input.projectId?.trim()) payload.projectId = input.projectId.trim().slice(0, 128);
+    if (input.projectCode?.trim()) payload.projectCode = input.projectCode.trim().slice(0, 64);
+
+    try {
+      await setDoc(doc(db, 'musala_cash_entries', entryId), payload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `musala_cash_entries/${entryId}`);
+    }
+
+    await logMusalaActivity({
+      action: input.type === 'in' ? 'cash.entry_in' : 'cash.entry_out',
+      resourceType: 'musala_cash_entries',
+      resourceId: entryId,
+      details: `${input.type === 'in' ? 'Entrée' : 'Sortie'} caisse ${entryCode} : ${amount} ${cleanCurrency} (${payload.category})`,
+    });
+    return entryId;
+  };
+
+  const deleteCashEntry = async (entry: MusalaCashEntry) => {
+    try {
+      await deleteDoc(doc(db, 'musala_cash_entries', entry.id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `musala_cash_entries/${entry.id}`);
+    }
+    await logMusalaActivity({
+      action: 'cash.entry_delete',
+      resourceType: 'musala_cash_entries',
+      resourceId: entry.id,
+      details: `Suppression mouvement caisse ${entry.entryCode} (${entry.amount} ${entry.currency})`,
+    });
+  };
+
+  const saveCashConfig = async (next: { baseCurrency: string; currencies: MusalaCurrencyDef[] }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Authentification requise.');
+    const baseCode = next.baseCurrency.trim().toUpperCase();
+    if (!baseCode || next.currencies.length === 0) {
+      throw new Error('Configurez au moins une devise de référence.');
+    }
+    const normalized = next.currencies.map((c) => {
+      const code = c.code.trim().toUpperCase();
+      const isBase = code === baseCode;
+      return {
+        code,
+        label: (c.label || code).trim().slice(0, 60),
+        symbol: (c.symbol || code).trim().slice(0, 8),
+        ratePerBase: isBase ? 1 : Number(c.ratePerBase),
+        isBase,
+      };
+    });
+    const seen = new Set<string>();
+    for (const c of normalized) {
+      if (!/^[A-Z]{2,10}$/.test(c.code)) {
+        throw new Error(`Code devise invalide : "${c.code}" (2 à 10 lettres majuscules).`);
+      }
+      if (seen.has(c.code)) {
+        throw new Error(`La devise "${c.code}" est en double.`);
+      }
+      seen.add(c.code);
+      if (!Number.isFinite(c.ratePerBase) || c.ratePerBase <= 0) {
+        throw new Error(`Le taux de change pour ${c.code} doit être supérieur à 0.`);
+      }
+    }
+    if (!seen.has(baseCode)) {
+      throw new Error('La devise de référence doit figurer dans la liste.');
+    }
+
+    const authorName = (
+      userProfile?.displayName ||
+      currentUser.displayName ||
+      currentUser.email ||
+      'Project Manager'
+    ).slice(0, 120);
+
+    try {
+      await setDoc(doc(db, 'app_settings', 'cash_config'), {
+        baseCurrency: baseCode,
+        currencies: normalized,
+        updatedByUid: currentUser.uid,
+        updatedByName: authorName,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'app_settings/cash_config');
+    }
+
+    await logMusalaActivity({
+      action: 'cash.config_update',
+      resourceType: 'app_settings',
+      resourceId: 'cash_config',
+      details: `Devises mises à jour : base ${baseCode}, ${normalized.map((c) => `${c.code}=${c.ratePerBase}`).join(', ')}`,
+    });
+  };
+
+  return {
+    entries,
+    config,
+    loading,
+    error,
+    addCashEntry,
+    deleteCashEntry,
+    saveCashConfig,
+  };
+}
+

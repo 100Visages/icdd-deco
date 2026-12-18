@@ -751,22 +751,22 @@ service cloud.firestore {
     }
 
     match /messages/{messageId} {
-      allow get: if isValidId(messageId) && (isAdmin() || isCustomerManager());
-      allow list: if isAdmin() || isCustomerManager();
+      allow get: if isValidId(messageId) && (isAdmin() || isCustomerManager() || isProjectManager());
+      allow list: if isAdmin() || isCustomerManager() || isProjectManager();
       allow create: if isValidId(messageId) && isValidMessage(incoming());
-      allow update: if isValidId(messageId) && (isAdmin() || isCustomerManager());
+      allow update: if isValidId(messageId) && (isAdmin() || isCustomerManager() || isProjectManager());
       allow delete: if isValidId(messageId) && isAdmin();
     }
 
     match /direct_orders/{orderId} {
-      allow get: if isValidId(orderId) && (isAdmin() || isCustomerManager() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || isCustomerManager() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isValidId(orderId) && (isAdmin() || isCustomerManager() || isValidDirectOrder(incoming()));
+      allow get: if isValidId(orderId) && (isAdmin() || isCustomerManager() || isProjectManager() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isCustomerManager() || isProjectManager() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(orderId) && (isAdmin() || isCustomerManager() || isProjectManager() || isValidDirectOrder(incoming()));
       // Hardened anti-tamper update: clients can ONLY edit 'notes'; never status, estimatedPrice, or userId
       allow update: if isValidId(orderId) && (
         isAdmin()
         || (
-          isCustomerManager()
+          (isCustomerManager() || isProjectManager())
           && incoming().userId == existing().userId
           && incoming().createdAt == existing().createdAt
         )
@@ -800,18 +800,74 @@ service cloud.firestore {
       allow write: if isValidId(itemId) && isAdmin();
     }
 
+    function isValidCashConfig(data) {
+      return data.keys().hasAll(['baseCurrency', 'currencies', 'updatedAt'])
+        && data.keys().hasOnly(['baseCurrency', 'currencies', 'updatedByUid', 'updatedByName', 'updatedAt'])
+        && data.baseCurrency is string && data.baseCurrency.size() >= 2 && data.baseCurrency.size() <= 10
+        && data.currencies is list && data.currencies.size() >= 1 && data.currencies.size() <= 15
+        && data.currencies[0] is map
+        && (!('updatedByUid' in data) || data.updatedByUid == request.auth.uid)
+        && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCashEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'entryCode', 'type', 'amount', 'currency', 'baseAmount',
+          'baseCurrency', 'ratePerBaseUsed', 'category', 'paymentMethod',
+          'date', 'note', 'authorUid', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'entryCode', 'type', 'amount', 'currency', 'baseAmount',
+          'baseCurrency', 'ratePerBaseUsed', 'category', 'paymentMethod',
+          'date', 'counterparty', 'note', 'orderId', 'orderCode',
+          'projectId', 'projectCode', 'authorUid', 'authorName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == entryId
+        && data.entryCode is string && data.entryCode.size() >= 3 && data.entryCode.size() <= 64
+        && data.type in ['in', 'out']
+        && data.amount is number && data.amount > 0
+        && data.currency is string && data.currency.size() >= 2 && data.currency.size() <= 10
+        && data.baseAmount is number && data.baseAmount >= 0
+        && data.baseCurrency is string && data.baseCurrency.size() >= 2 && data.baseCurrency.size() <= 10
+        && data.ratePerBaseUsed is number && data.ratePerBaseUsed > 0
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 100
+        && data.paymentMethod in ['cash', 'mobile_money', 'bank_transfer', 'check', 'other']
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20
+        && data.note is string && data.note.size() <= 500
+        && (!('counterparty' in data) || (data.counterparty is string && data.counterparty.size() <= 120))
+        && (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128))
+        && (!('orderCode' in data) || (data.orderCode is string && data.orderCode.size() <= 64))
+        && (!('projectId' in data) || (data.projectId is string && data.projectId.size() <= 128))
+        && (!('projectCode' in data) || (data.projectCode is string && data.projectCode.size() <= 64))
+        && data.authorUid == request.auth.uid
+        && data.authorName is string && data.authorName.size() <= 120
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
     match /app_settings/{settingId} {
       allow get: if settingId == 'catalog_meta' || settingId == 'homepage_config' || isAdmin() || isActiveStaff();
       allow list: if isAdmin();
-      // Critical org settings strictly restricted to Primary Owner UID; homepage_config & catalog_meta writable by active Admins; counters allow CM & PM transactions
+      // Critical org settings strictly restricted to Primary Owner UID; cash_config writable by Admin/PM; homepage_config & catalog_meta writable by active Admins; counters allow CM & PM transactions
       allow create, update: if isValidId(settingId) && (
         (settingId == 'musala_config' && isSignedIn() && isPrimaryOwnerUid(request.auth.uid))
+        || (settingId == 'cash_config' && (isAdmin() || isProjectManager()) && isValidCashConfig(incoming()))
         || (settingId == 'catalog_meta' && isAdmin())
         || (settingId == 'homepage_config' && isAdmin() && isValidHomepageConfig(incoming()))
         || (settingId == 'counters' && (isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.create') || hasGrantedPermission('projects.create')))
-        || (settingId != 'musala_config' && settingId != 'catalog_meta' && settingId != 'homepage_config' && settingId != 'counters' && isSignedIn() && isPrimaryOwnerUid(request.auth.uid))
+        || (settingId != 'musala_config' && settingId != 'cash_config' && settingId != 'catalog_meta' && settingId != 'homepage_config' && settingId != 'counters' && isSignedIn() && isPrimaryOwnerUid(request.auth.uid))
       );
       allow delete: if false;
+    }
+
+    match /musala_cash_entries/{entryId} {
+      allow get: if isValidId(entryId) && (isAdmin() || isProjectManager());
+      allow list: if isAdmin() || isProjectManager();
+      allow create: if isValidId(entryId) && (isAdmin() || isProjectManager()) && isValidCashEntry(incoming(), entryId);
+      allow update: if false;
+      allow delete: if isValidId(entryId) && (isAdmin() || isProjectManager());
     }
 
     match /realisation_likes/{itemId} {
@@ -1317,6 +1373,7 @@ service cloud.firestore {
             (
               isAdm
               || uRole == 'dg'
+              || uRole == 'project_manager'
               || (uRole == 'customer_manager' && isCmFinancialIntegrityValid(ex, inc) && isCmDeletionIntegrityValid(ex, inc))
               || (
                 activeUsr
@@ -1367,16 +1424,13 @@ service cloud.firestore {
       allow get: if isValidId(orderId) && (isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.read'));
       allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.read');
       allow create: if isValidId(orderId)
-        && (isAdmin() || isCustomerManager() || hasGrantedPermission('orders.create'))
+        && (isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('orders.create'))
         && isValidMusalaOrderCreate(incoming(), orderId);
       allow update: if isValidId(orderId) && isSignedIn() && resource != null && canUpdateMusalaOrder();
       allow delete: if isValidId(orderId) && (
         isAdmin()
         || (
-          isOperationalCM()
-          && existing().ownerUid == request.auth.uid
-          && 'deletionAuthorizedByPm' in existing()
-          && existing().deletionAuthorizedByPm == true
+          (isOperationalPM() || (isOperationalCM() && existing().ownerUid == request.auth.uid && 'deletionAuthorizedByPm' in existing() && existing().deletionAuthorizedByPm == true))
           && existing().status != 'project_created'
           && (!('convertedProjectId' in existing()) || existing().convertedProjectId == null)
         )
@@ -1392,7 +1446,7 @@ service cloud.firestore {
       allow list: if isBusinessGovernance() || isOperationalPM() || isOperationalCM()
         || (isActiveStaff() && resource.data.assignedWorkerUid == request.auth.uid);
       allow create: if isValidId(constatId)
-        && (isBusinessGovernance() || isOperationalCM() || hasGrantedPermission('orders.update'))
+        && (isBusinessGovernance() || isOperationalPM() || isOperationalCM() || hasGrantedPermission('orders.update'))
         && isValidConstatCreate(incoming(), constatId);
       allow update: if isValidId(constatId) && (
         (
@@ -1729,10 +1783,11 @@ service cloud.firestore {
       allow get: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.manage')
         || (isValidSha256Hex(tokenHash) && existing().active == true && isClientTokenUnexpired(existing()));
       allow list: if isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.manage');
-      allow create: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || hasGrantedPermission('client_portal.manage'));
+      allow create: if isValidSha256Hex(tokenHash) && (isAdmin() || isCustomerManager() || isProjectManager() || hasGrantedPermission('client_portal.manage'));
       allow update: if isValidSha256Hex(tokenHash) && (
         isAdmin()
         || isCustomerManager()
+        || isProjectManager()
         || hasGrantedPermission('client_portal.manage')
         || (
           (isProjectManager() || hasGrantedPermission('projects.create'))

@@ -70,11 +70,21 @@ import {
 // ============================================================================
 // EDIT PROJECT MODAL (3-Step Wizard)
 // ============================================================================
+export interface MentorOption {
+  key: string; // unique selector key
+  uid?: string;
+  workerId?: string;
+  name: string;
+  phone?: string;
+  label: string;
+}
+
 export const EditProjectModal: React.FC<{
   project: MusalaProject;
+  mentorOptions?: MentorOption[];
   onSave: (updated: MusalaProject) => Promise<void>;
   onClose: () => void;
-}> = ({ project, onSave, onClose }) => {
+}> = ({ project, mentorOptions = [], onSave, onClose }) => {
   const [step, setStep] = useState(0);
   const [name, setName] = useState(project.name);
   const [clientName, setClientName] = useState(project.clientName);
@@ -84,6 +94,19 @@ export const EditProjectModal: React.FC<{
   const [priority, setPriority] = useState<ProjectPriority>(project.priority);
   const [progressPercentage, setProgressPercentage] = useState<number>(project.progressPercentage ?? 0);
   const [targetEndDate, setTargetEndDate] = useState(project.targetEndDate);
+  const initialMentorKey = useMemo(() => {
+    const match = mentorOptions.find(
+      (m) =>
+        (project.mentorUid && m.uid === project.mentorUid) ||
+        (project.mentorWorkerId && m.workerId === project.mentorWorkerId) ||
+        (project.mentorName && m.name === project.mentorName)
+    );
+    return match?.key || '';
+  }, [mentorOptions, project.mentorUid, project.mentorWorkerId, project.mentorName]);
+  const [mentorKey, setMentorKey] = useState(initialMentorKey);
+  const [customMentorName, setCustomMentorName] = useState(initialMentorKey ? '' : project.mentorName || '');
+  const [appointmentDate, setAppointmentDate] = useState(project.appointmentDate || '');
+  const [appointmentTimeSlot, setAppointmentTimeSlot] = useState(project.appointmentTimeSlot || '');
   const [quoteReference, setQuoteReference] = useState(project.quoteReference || '');
   const [depositRequiredPercent, setDepositRequiredPercent] = useState<string>(
     project.depositRequiredPercent != null ? String(project.depositRequiredPercent) : ''
@@ -106,6 +129,11 @@ export const EditProjectModal: React.FC<{
       const parsedPct = depositRequiredPercent.trim()
         ? Math.min(100, Math.max(0, Math.round(Number(depositRequiredPercent) || 0)))
         : undefined;
+      const chosenMentor = mentorOptions.find((m) => m.key === mentorKey);
+      const nextMentorName = chosenMentor?.name || customMentorName.trim() || undefined;
+      const nextAssignedUids = chosenMentor?.uid
+        ? Array.from(new Set([...(project.assignedUids || []), chosenMentor.uid]))
+        : project.assignedUids;
       await onSave({
         ...project,
         name: name.trim(),
@@ -116,6 +144,13 @@ export const EditProjectModal: React.FC<{
         priority,
         progressPercentage: Math.min(100, Math.max(0, Math.round(Number(progressPercentage) || 0))),
         targetEndDate,
+        mentorUid: chosenMentor?.uid || (customMentorName.trim() ? undefined : project.mentorUid),
+        mentorWorkerId: chosenMentor?.workerId || (customMentorName.trim() ? undefined : project.mentorWorkerId),
+        mentorName: nextMentorName,
+        mentorPhone: chosenMentor?.phone || (customMentorName.trim() ? undefined : project.mentorPhone),
+        appointmentDate: appointmentDate || undefined,
+        appointmentTimeSlot: appointmentTimeSlot.trim() || undefined,
+        ...(nextAssignedUids ? { assignedUids: nextAssignedUids } : {}),
         ...(quoteReference.trim() ? { quoteReference: quoteReference.trim() } : {}),
         ...(parsedPct !== undefined ? { depositRequiredPercent: parsedPct } : {}),
         ...(depositTerms.trim() ? { depositTerms: depositTerms.trim() } : {}),
@@ -192,6 +227,56 @@ export const EditProjectModal: React.FC<{
                 <option value="high">Haute</option>
                 <option value="urgent">Urgente</option>
               </select>
+            </div>
+            <div className="sm:col-span-2 pt-2 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={ICDD_LABEL_CLASS}>Mentor du projet (pour le rendez-vous)</label>
+                <select
+                  value={mentorKey}
+                  onChange={(e) => {
+                    setMentorKey(e.target.value);
+                    if (e.target.value) setCustomMentorName('');
+                  }}
+                  className={ICDD_SELECT_CLASS}
+                >
+                  <option value="">— Sélectionner un mentor —</option>
+                  {mentorOptions.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={ICDD_LABEL_CLASS}>Ou saisir un nom manuellement</label>
+                <input
+                  value={customMentorName}
+                  onChange={(e) => {
+                    setCustomMentorName(e.target.value);
+                    if (e.target.value) setMentorKey('');
+                  }}
+                  placeholder="Nom du mentor..."
+                  className={ICDD_INPUT_CLASS}
+                />
+              </div>
+              <div>
+                <label className={ICDD_LABEL_CLASS}>Date du rendez-vous</label>
+                <input
+                  type="date"
+                  value={appointmentDate}
+                  onChange={(e) => setAppointmentDate(e.target.value)}
+                  className={ICDD_INPUT_CLASS}
+                />
+              </div>
+              <div>
+                <label className={ICDD_LABEL_CLASS}>Créneau horaire</label>
+                <input
+                  value={appointmentTimeSlot}
+                  onChange={(e) => setAppointmentTimeSlot(e.target.value)}
+                  placeholder="Ex. 09:00 - 11:00"
+                  className={ICDD_INPUT_CLASS}
+                />
+              </div>
             </div>
           </div>
         )}
@@ -313,7 +398,21 @@ export const ProjectDetailModal: React.FC<{
               </div>
               <div className="p-3.5">
                 <dt className="text-[10px] font-mono uppercase text-slate-400">Statut</dt>
-                <dd className="font-bold text-white mt-1 uppercase text-[11px]">{project.status}</dd>
+                <dd className="font-bold text-white mt-1 text-xs">
+                  {
+                    (
+                      {
+                        planning: 'Planification',
+                        prep: 'Préparation',
+                        in_progress: 'En cours',
+                        inspection: 'Contrôle qualité',
+                        delayed: 'En retard',
+                        completed: 'Terminé',
+                        archived: 'Archivé',
+                      } as Record<ProjectStatus, string>
+                    )[project.status] || project.status
+                  }
+                </dd>
               </div>
               <div className="p-3.5">
                 <dt className="text-[10px] font-mono uppercase text-slate-400">Début</dt>
@@ -329,6 +428,18 @@ export const ProjectDetailModal: React.FC<{
               <p className="text-slate-200 leading-relaxed">{project.description || 'Aucune description.'}</p>
               <p className="text-slate-400 pt-1">
                 Chef de projet : <strong className="text-white">{project.managerName}</strong>
+                {project.mentorName && (
+                  <>
+                    {' '}· Mentor RDV : <strong className="text-emerald-300">{project.mentorName}</strong>
+                    {project.mentorPhone ? <span className="font-mono text-slate-300"> ({project.mentorPhone})</span> : null}
+                  </>
+                )}
+                {project.appointmentDate && (
+                  <>
+                    {' '}· Rendez-vous : <strong className="text-[#00D7FF] font-mono">{project.appointmentDate}</strong>
+                    {project.appointmentTimeSlot ? ` (${project.appointmentTimeSlot})` : ''}
+                  </>
+                )}
                 {project.sourceOrderCode && <> · Commande source : <strong className="text-[#00D7FF] font-mono">{project.sourceOrderCode}</strong></>}
                 {project.quoteReference && <> · Réf. devis : <strong className="text-slate-200 font-mono">{project.quoteReference}</strong></>}
               </p>
@@ -374,8 +485,14 @@ export const ProjectDetailModal: React.FC<{
                   <div className="text-[11px] text-slate-400">{st.description} · Échéance : {st.dueDate}</div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <StatusBadge tone={st.status === 'completed_internal' || st.status === 'completed' ? 'success' : 'warning'}>
-                    {st.status}
+                  <StatusBadge tone={st.status === 'completed_internal' || st.status === 'completed' ? 'success' : st.status === 'in_progress' ? 'info' : 'warning'}>
+                    {st.status === 'completed_internal'
+                      ? 'Terminée (interne)'
+                      : st.status === 'completed'
+                        ? 'Terminée'
+                        : st.status === 'in_progress'
+                          ? 'En cours'
+                          : 'À faire'}
                   </StatusBadge>
                   <StatusBadge tone={st.publishedToClient ? 'info' : 'neutral'}>
                     {st.publishedToClient ? 'Publié client' : 'Interne'}

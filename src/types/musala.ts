@@ -665,6 +665,12 @@ export interface MusalaProject {
   targetEndDate: string;
   managerId: string; // Project Manager UID
   managerName: string;
+  mentorUid?: string; // Assigned mentor responsible for attending client rendez-vous
+  mentorWorkerId?: string;
+  mentorName?: string;
+  mentorPhone?: string;
+  appointmentDate?: string;
+  appointmentTimeSlot?: string;
   teamIds: string[];
   assignedUids?: string[]; // Bounded helper for quick membership checks
   stages: MusalaStage[];
@@ -1148,3 +1154,51 @@ export interface MusalaSettings {
   updatedAt?: unknown;
 }
 
+// ----------------------------------------------------------------------------
+// CAISSE & DEVISES (Project Manager Cash Register & Multi-Currency Config)
+// ----------------------------------------------------------------------------
+export type MusalaCashEntryType = 'in' | 'out';
+
+export type MusalaCashPaymentMethod = 'cash' | 'mobile_money' | 'bank_transfer' | 'check' | 'other';
+
+export interface MusalaCurrencyDef {
+  code: string; // e.g. 'USD', 'CDF', 'EUR'
+  label: string; // e.g. 'Dollar américain', 'Franc congolais'
+  symbol: string; // e.g. '$', 'FC', '€'
+  /** Units of this currency equal to 1 unit of baseCurrency (e.g. USD=1, CDF=2850). */
+  ratePerBase: number;
+  isBase?: boolean;
+}
+
+export interface MusalaCashConfig {
+  baseCurrency: string; // default 'USD'
+  currencies: MusalaCurrencyDef[];
+  updatedByUid?: string;
+  updatedByName?: string;
+  updatedAt?: unknown;
+}
+
+export interface MusalaCashEntry {
+  id: string;
+  entryCode: string; // e.g. ICDD-CS-2026-001
+  type: MusalaCashEntryType;
+  amount: number;
+  currency: string;
+  /** Equivalent amount converted into baseCurrency (usually USD) at entry time. */
+  baseAmount: number;
+  baseCurrency: string;
+  ratePerBaseUsed: number;
+  category: string; // e.g. 'Acompte client', 'Solde chantier', 'Matériaux', 'Transport'
+  paymentMethod: MusalaCashPaymentMethod;
+  date: string; // YYYY-MM-DD
+  counterparty?: string; // Client / supplier / recipient
+  note: string;
+  orderId?: string;
+  orderCode?: string;
+  projectId?: string;
+  projectCode?: string;
+  authorUid: string;
+  authorName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

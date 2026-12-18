@@ -524,6 +524,12 @@
         "sourceOrderCode": { "type": "string", "maxLength": 64 },
         "quoteReference": { "type": "string", "maxLength": 64 },
         "status": { "type": "string", "enum": ["planning", "prep", "in_progress", "inspection", "completed", "delayed", "archived"] },
+        "mentorUid": { "type": "string", "maxLength": 128 },
+        "mentorWorkerId": { "type": "string", "maxLength": 128 },
+        "mentorName": { "type": "string", "maxLength": 120 },
+        "mentorPhone": { "type": "string", "maxLength": 50 },
+        "appointmentDate": { "type": "string", "maxLength": 32 },
+        "appointmentTimeSlot": { "type": "string", "maxLength": 40 },
         "assignedUids": { "type": "array" },
         "teamIds": { "type": "array" }
       },
@@ -723,6 +729,45 @@
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] }
       },
       "required": ["id", "type", "projectId", "requestedByUid", "reason", "status"]
+    },
+    "MusalaCashConfig": {
+      "title": "MusalaCashConfig",
+      "description": "Project Manager multi-currency configuration and exchange rates stored at app_settings/cash_config",
+      "type": "object",
+      "properties": {
+        "baseCurrency": { "type": "string", "maxLength": 10 },
+        "currencies": { "type": "array" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["baseCurrency", "currencies"]
+    },
+    "MusalaCashEntry": {
+      "title": "MusalaCashEntry",
+      "description": "Project Manager cash register entry (in/out) with multi-currency conversion snapshot",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "entryCode": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string", "enum": ["in", "out"] },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "baseAmount": { "type": "number" },
+        "baseCurrency": { "type": "string", "maxLength": 10 },
+        "ratePerBaseUsed": { "type": "number" },
+        "category": { "type": "string", "maxLength": 100 },
+        "paymentMethod": { "type": "string", "enum": ["cash", "mobile_money", "bank_transfer", "check", "other"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "counterparty": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 500 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderCode": { "type": "string", "maxLength": 64 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "projectCode": { "type": "string", "maxLength": 64 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "entryCode", "type", "amount", "currency", "baseAmount", "baseCurrency", "ratePerBaseUsed", "category", "paymentMethod", "date", "note", "authorUid", "authorName"]
     }
   },
   "firestore": {
@@ -842,9 +887,13 @@
       "schema": "object",
       "description": "Public ICDD.company portfolio realisations managed from central administration"
     },
+    "/musala_cash_entries/{entryId}": {
+      "schema": "MusalaCashEntry",
+      "description": "Project Manager cash register ledger entries with multi-currency conversion"
+    },
     "/app_settings/{settingId}": {
       "schema": "object",
-      "description": "Application settings (catalog_meta migration sentinels, homepage_config public homepage media overrides, and musala_config operational rules)"
+      "description": "Application settings (catalog_meta migration sentinels, homepage_config public homepage media overrides, musala_config operational rules, and cash_config currencies)"
     }
   }
 }

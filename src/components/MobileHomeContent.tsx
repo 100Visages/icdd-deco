@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { useReducedMotion } from 'motion/react';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -24,6 +24,7 @@ import { ICDD_ASSETS, ICDD_PROJECTS } from '../data/projects';
 import { mergeHomepageConfig, useServices, useShopProducts } from '../utils/useAppData';
 import { useAuth } from '../context/AuthContext';
 import { buildServiceWhatsAppMessage, openWhatsAppChat } from '../utils/whatsapp';
+import { ScrollRevealCard } from './shared/ScrollRevealCard';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
 
 interface MobileHomeContentProps {
@@ -36,6 +37,7 @@ interface MobileHomeContentProps {
   setActiveTab: (tab: NavTab) => void;
   onExploreCategory: (cat: RealisationCategory) => void;
   homepageConfig?: HomepageConfig | null;
+  scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
 }
 
 const SERVICE_ICONS: Record<string, React.ElementType> = {
@@ -200,6 +202,7 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
   setActiveTab,
   onExploreCategory,
   homepageConfig,
+  scrollContainerRef,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const { user } = useAuth();
@@ -270,15 +273,6 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
     return picked;
   }, [products]);
 
-  const fadeUp = prefersReducedMotion
-    ? {}
-    : {
-        initial: { opacity: 0, y: 14 },
-        whileInView: { opacity: 1, y: 0 },
-        viewport: { once: true, amount: 0.12 },
-        transition: { duration: 0.35, ease: [0.16, 1, 0.3, 1] as const },
-      };
-
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth' });
@@ -296,439 +290,469 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
       {/* ===================================================================== */}
       {/* CHAPITRE 01 : OUVERTURE ARCHITECTURALE & PROJET PHARE                 */}
       {/* ===================================================================== */}
-      <motion.section {...fadeUp} className="space-y-4">
+      <section className="space-y-4">
         {/* Note d'atelier éditoriale (remplace la grosse boîte blanche statique) */}
-        <div className="relative overflow-hidden rounded-[26px] bg-slate-950/80 backdrop-blur-2xl border border-white/15 p-5 shadow-[0_20px_50px_rgba(0,0,0,0.45)]">
-          <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-sky-200/90 mb-2.5">
-            <span className="font-mono tabular-nums tracking-wide text-[#00D7FF]">01 · Atelier Kinshasa</span>
-            <span className="text-slate-300/90">Conception & Pose</span>
+        <ScrollRevealCard direction="left" distance={44} rootRef={scrollContainerRef}>
+          <div className="relative overflow-hidden rounded-[26px] bg-slate-950/80 backdrop-blur-2xl border border-white/15 p-5 shadow-[0_20px_50px_rgba(0,0,0,0.45)]">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-sky-200/90 mb-2.5">
+              <span className="font-mono tabular-nums tracking-wide text-[#00D7FF]">01 · Atelier Kinshasa</span>
+              <span className="text-slate-300/90">Conception & Pose</span>
+            </div>
+
+            <h2 className="font-display text-[23px] leading-[1.18] font-extrabold text-white tracking-tight">
+              Des intérieurs pensés dans le détail, du plan 3D à la pose finale.
+            </h2>
+
+            <p className="mt-2.5 text-[13px] text-slate-200/90 leading-relaxed font-normal">
+              Salons de réception, faux-plafonds en staff, cuisines modernes et menuiserie acoustique exécutés par nos propres équipes à Kinshasa.
+            </p>
+
+            <div className="mt-4 pt-3.5 border-t border-white/10 flex items-center justify-between gap-3">
+              <span className="text-[11px] text-slate-300 truncate">
+                Plans 3D · Staff d’art · Menuiserie
+              </span>
+              <button
+                type="button"
+                onClick={() => scrollToSection('mobile-universes-section')}
+                className="min-h-[44px] px-4 rounded-full bg-white/10 hover:bg-white/20 active:scale-[0.98] border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 flex-shrink-0 transition-all cursor-pointer"
+              >
+                <span>Explorer</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#00D7FF]" />
+              </button>
+            </div>
           </div>
-
-          <h2 className="font-display text-[23px] leading-[1.18] font-extrabold text-white tracking-tight">
-            Des intérieurs pensés dans le détail, du plan 3D à la pose finale.
-          </h2>
-
-          <p className="mt-2.5 text-[13px] text-slate-200/90 leading-relaxed font-normal">
-            Salons de réception, faux-plafonds en staff, cuisines modernes et menuiserie acoustique exécutés par nos propres équipes à Kinshasa.
-          </p>
-
-          <div className="mt-4 pt-3.5 border-t border-white/10 flex items-center justify-between gap-3">
-            <span className="text-[11px] text-slate-300 truncate">
-              Plans 3D · Staff d’art · Menuiserie
-            </span>
-            <button
-              type="button"
-              onClick={() => scrollToSection('mobile-universes-section')}
-              className="min-h-[44px] px-4 rounded-full bg-white/10 hover:bg-white/20 active:scale-[0.98] border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 flex-shrink-0 transition-all cursor-pointer"
-            >
-              <span>Explorer</span>
-              <ArrowRight className="w-3.5 h-3.5 text-[#00D7FF]" />
-            </button>
-          </div>
-        </div>
+        </ScrollRevealCard>
 
         {/* Bloc Panoramique : Chantier à la Une (cliquable vers ProjectDetailModal) */}
         {activeFeatured && (
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => onOpenProject(activeFeatured)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onOpenProject(activeFeatured);
-              }
-            }}
-            className="group relative w-full h-[275px] rounded-[26px] overflow-hidden border border-white/20 shadow-[0_20px_48px_rgba(0,0,0,0.5)] bg-slate-950 cursor-pointer active:scale-[0.99] transition-transform"
-          >
-            <SafeMediaImage
-              src={activeFeatured.coverImage}
-              alt={activeFeatured.title}
-              titleForFallback={activeFeatured.title}
-              className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-105"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/45 to-black/25" />
+          <ScrollRevealCard direction="right" distance={44} delay={0.08} rootRef={scrollContainerRef}>
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => onOpenProject(activeFeatured)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenProject(activeFeatured);
+                }
+              }}
+              className="group relative w-full h-[275px] rounded-[26px] overflow-hidden border border-white/20 shadow-[0_20px_48px_rgba(0,0,0,0.5)] bg-slate-950 cursor-pointer active:scale-[0.99] transition-transform"
+            >
+              <SafeMediaImage
+                src={activeFeatured.coverImage}
+                alt={activeFeatured.title}
+                titleForFallback={activeFeatured.title}
+                className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-105"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/45 to-black/25" />
 
-            <div className="relative z-10 h-full flex flex-col justify-between p-5 text-white">
-              <div className="flex items-center justify-between gap-2 text-[11px] text-white/90">
-                <span className="font-semibold tracking-wide text-sky-200">
-                  Projet à la une
-                </span>
-                <span className="inline-flex items-center gap-1 text-slate-200 font-normal">
-                  <MapPin className="w-3 h-3 text-[#00D7FF]" />
-                  <span className="truncate max-w-[140px]">{activeFeatured.location}</span>
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-[11px] text-slate-300 font-mono tabular-nums">
-                  {activeFeatured.mainCategory} · {activeFeatured.specs?.wallSurface || `${activeFeatured.area} m²`}
-                </div>
-                <h3 className="font-display text-xl leading-snug font-bold text-white line-clamp-2">
-                  {activeFeatured.title}
-                </h3>
-                <div className="pt-1 flex items-center justify-between gap-3">
-                  <p className="text-xs text-slate-200/90 line-clamp-1 flex-1 min-w-0">
-                    {activeFeatured.subtitle}
-                  </p>
-                  <span className="min-h-[40px] px-4 rounded-full bg-white text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 flex-shrink-0 shadow-md">
-                    <span>Ouvrir</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 text-[#005EA6]" />
+              <div className="relative z-10 h-full flex flex-col justify-between p-5 text-white">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-white/90">
+                  <span className="font-semibold tracking-wide text-sky-200">
+                    Projet à la une
                   </span>
+                  <span className="inline-flex items-center gap-1 text-slate-200 font-normal">
+                    <MapPin className="w-3 h-3 text-[#00D7FF]" />
+                    <span className="truncate max-w-[140px]">{activeFeatured.location}</span>
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-[11px] text-slate-300 font-mono tabular-nums">
+                    {activeFeatured.mainCategory} · {activeFeatured.specs?.wallSurface || `${activeFeatured.area} m²`}
+                  </div>
+                  <h3 className="font-display text-xl leading-snug font-bold text-white line-clamp-2">
+                    {activeFeatured.title}
+                  </h3>
+                  <div className="pt-1 flex items-center justify-between gap-3">
+                    <p className="text-xs text-slate-200/90 line-clamp-1 flex-1 min-w-0">
+                      {activeFeatured.subtitle}
+                    </p>
+                    <span className="min-h-[40px] px-4 rounded-full bg-white text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 flex-shrink-0 shadow-md">
+                      <span>Ouvrir</span>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-[#005EA6]" />
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          </ScrollRevealCard>
         )}
-      </motion.section>
+      </section>
 
       {/* ===================================================================== */}
       {/* CHAPITRE 02 : UNIVERS & RÉALISATIONS (COMPOSITION ASYMÉTRIQUE)        */}
       {/* ===================================================================== */}
-      <motion.section id="mobile-universes-section" {...fadeUp} className="space-y-4">
-        <div className="flex items-end justify-between gap-3 px-1">
-          <div className="min-w-0">
-            <span className="font-mono text-[11px] tracking-wide text-[#00D7FF] block">
-              02 · Réalisations
-            </span>
-            <h2 className="font-display text-2xl font-extrabold text-white tracking-tight mt-0.5">
-              Nos domaines sur site
-            </h2>
+      <section id="mobile-universes-section" className="space-y-4">
+        <ScrollRevealCard direction="left" distance={36} rootRef={scrollContainerRef}>
+          <div className="flex items-end justify-between gap-3 px-1">
+            <div className="min-w-0">
+              <span className="font-mono text-[11px] tracking-wide text-[#00D7FF] block">
+                02 · Réalisations
+              </span>
+              <h2 className="font-display text-2xl font-extrabold text-white tracking-tight mt-0.5">
+                Nos domaines sur site
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('realisations')}
+              className="min-h-[44px] px-3.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 flex-shrink-0 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <span>Portfolio</span>
+              <ArrowRight className="w-3.5 h-3.5 text-[#00D7FF]" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('realisations')}
-            className="min-h-[44px] px-3.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 flex-shrink-0 active:scale-[0.98] transition-all cursor-pointer"
-          >
-            <span>Portfolio</span>
-            <ArrowRight className="w-3.5 h-3.5 text-[#00D7FF]" />
-          </button>
-        </div>
+        </ScrollRevealCard>
 
         {/* Sélecteur interactif de catégories (boutons tactiles 44px) */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none -mx-1 px-1">
-          {FILTER_OPTIONS.map((f) => {
-            const isActive = homeCategoryFilter === f.cat;
-            return (
-              <button
-                key={f.cat}
-                type="button"
-                onClick={() => setHomeCategoryFilter(f.cat)}
-                className={`min-h-[44px] px-4 rounded-full text-xs font-semibold whitespace-nowrap flex-shrink-0 transition-all cursor-pointer active:scale-[0.97] ${
-                  isActive
-                    ? 'bg-[#005EA6] text-white shadow-[0_8px_22px_rgba(0,94,166,0.45)] border border-sky-400/50'
-                    : 'bg-slate-900/80 text-slate-200 border border-white/15 hover:bg-slate-800'
-                }`}
-              >
-                {f.label}
-              </button>
-            );
-          })}
-        </div>
+        <ScrollRevealCard direction="right" distance={36} delay={0.05} rootRef={scrollContainerRef}>
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none -mx-1 px-1">
+            {FILTER_OPTIONS.map((f) => {
+              const isActive = homeCategoryFilter === f.cat;
+              return (
+                <button
+                  key={f.cat}
+                  type="button"
+                  onClick={() => setHomeCategoryFilter(f.cat)}
+                  className={`min-h-[44px] px-4 rounded-full text-xs font-semibold whitespace-nowrap flex-shrink-0 transition-all cursor-pointer active:scale-[0.97] ${
+                    isActive
+                      ? 'bg-[#005EA6] text-white shadow-[0_8px_22px_rgba(0,94,166,0.45)] border border-sky-400/50'
+                      : 'bg-slate-900/80 text-slate-200 border border-white/15 hover:bg-slate-800'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+        </ScrollRevealCard>
 
         {homeCategoryFilter === 'Tous' ? (
           /* Composition asymétrique multi-formats (zéro répétition de cartes identiques) */
           <div className="space-y-3">
             {/* BLOC A : Grande pièce maîtresse pleine largeur (Salons) */}
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={() => onExploreCategory(homeUniverses[0].id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onExploreCategory(homeUniverses[0].id);
-                }
-              }}
-              className="group relative h-[250px] rounded-[24px] overflow-hidden border border-white/20 shadow-xl bg-slate-950 cursor-pointer active:scale-[0.99] transition-transform"
-            >
-              <SafeMediaImage
-                src={homeUniverses[0].image}
-                fallbackSrc={homeUniverses[0].fallbackSrc}
-                alt={homeUniverses[0].title}
-                className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-black/20" />
-              <div className="relative z-10 h-full p-5 flex flex-col justify-between text-white">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-mono tabular-nums text-[#00D7FF] font-semibold">
-                    {homeUniverses[0].indexLabel} · {homeUniverses[0].kicker}
-                  </span>
-                  <span className="font-mono tabular-nums text-white/90 font-semibold">
-                    {homeUniverses[0].startingLabel}
-                  </span>
-                </div>
-                <div className="flex items-end justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3 className="font-display text-xl font-bold text-white leading-tight">
-                      {homeUniverses[0].title}
-                    </h3>
-                    <p className="text-xs text-slate-200/90 mt-1 line-clamp-1">
-                      {homeUniverses[0].craftDetails}
-                    </p>
+            <ScrollRevealCard direction="left" distance={48} rootRef={scrollContainerRef}>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => onExploreCategory(homeUniverses[0].id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onExploreCategory(homeUniverses[0].id);
+                  }
+                }}
+                className="group relative h-[250px] rounded-[24px] overflow-hidden border border-white/20 shadow-xl bg-slate-950 cursor-pointer active:scale-[0.99] transition-transform"
+              >
+                <SafeMediaImage
+                  src={homeUniverses[0].image}
+                  fallbackSrc={homeUniverses[0].fallbackSrc}
+                  alt={homeUniverses[0].title}
+                  className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-black/20" />
+                <div className="relative z-10 h-full p-5 flex flex-col justify-between text-white">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-mono tabular-nums text-[#00D7FF] font-semibold">
+                      {homeUniverses[0].indexLabel} · {homeUniverses[0].kicker}
+                    </span>
+                    <span className="font-mono tabular-nums text-white/90 font-semibold">
+                      {homeUniverses[0].startingLabel}
+                    </span>
                   </div>
-                  <div className="w-11 h-11 rounded-full bg-[#005EA6] border border-sky-300/40 flex items-center justify-center flex-shrink-0 shadow-lg">
-                    <ArrowRight className="w-4 h-4 text-white" />
+                  <div className="flex items-end justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="font-display text-xl font-bold text-white leading-tight">
+                        {homeUniverses[0].title}
+                      </h3>
+                      <p className="text-xs text-slate-200/90 mt-1 line-clamp-1">
+                        {homeUniverses[0].craftDetails}
+                      </p>
+                    </div>
+                    <div className="w-11 h-11 rounded-full bg-[#005EA6] border border-sky-300/40 flex items-center justify-center flex-shrink-0 shadow-lg">
+                      <ArrowRight className="w-4 h-4 text-white" />
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            </ScrollRevealCard>
 
             {/* BLOC B : Dyptique asymétrique 2 colonnes (Cuisines + Staff) */}
             <div className="grid grid-cols-2 gap-3">
-              {[homeUniverses[1], homeUniverses[2]].map((item) => (
-                <div
+              {[homeUniverses[1], homeUniverses[2]].map((item, idx) => (
+                <ScrollRevealCard
                   key={item.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onExploreCategory(item.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onExploreCategory(item.id);
-                    }
-                  }}
-                  className="group relative h-[225px] rounded-[22px] overflow-hidden border border-white/15 shadow-lg bg-slate-950 cursor-pointer active:scale-[0.98] transition-transform"
+                  direction={idx === 0 ? 'left' : 'right'}
+                  distance={38}
+                  delay={idx * 0.08}
+                  rootRef={scrollContainerRef}
                 >
-                  <SafeMediaImage
-                    src={item.image}
-                    fallbackSrc={item.fallbackSrc}
-                    alt={item.title}
-                    className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/45 to-black/20" />
-                  <div className="relative z-10 h-full p-3.5 flex flex-col justify-between text-white">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className="font-mono tabular-nums text-[#00D7FF] font-semibold">
-                        {item.indexLabel}
-                      </span>
-                      <span className="font-mono tabular-nums text-white/85">
-                        {item.startingLabel}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-sky-200 block mb-0.5">{item.kicker}</span>
-                      <h3 className="font-display text-[15px] font-bold text-white leading-snug line-clamp-2">
-                        {item.title}
-                      </h3>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onExploreCategory(item.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onExploreCategory(item.id);
+                      }
+                    }}
+                    className="group relative h-[225px] rounded-[22px] overflow-hidden border border-white/15 shadow-lg bg-slate-950 cursor-pointer active:scale-[0.98] transition-transform"
+                  >
+                    <SafeMediaImage
+                      src={item.image}
+                      fallbackSrc={item.fallbackSrc}
+                      alt={item.title}
+                      className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/45 to-black/20" />
+                    <div className="relative z-10 h-full p-3.5 flex flex-col justify-between text-white">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-mono tabular-nums text-[#00D7FF] font-semibold">
+                          {item.indexLabel}
+                        </span>
+                        <span className="font-mono tabular-nums text-white/85">
+                          {item.startingLabel}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-sky-200 block mb-0.5">{item.kicker}</span>
+                        <h3 className="font-display text-[15px] font-bold text-white leading-snug line-clamp-2">
+                          {item.title}
+                        </h3>
+                      </div>
                     </div>
                   </div>
-                </div>
+                </ScrollRevealCard>
               ))}
             </div>
 
             {/* BLOC C : Bandeau éditorial horizontal Split Photo / Texte (Portes) */}
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={() => onExploreCategory(homeUniverses[3].id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onExploreCategory(homeUniverses[3].id);
-                }
-              }}
-              className="group flex items-stretch min-h-[144px] rounded-[24px] overflow-hidden bg-slate-900/90 backdrop-blur-xl border border-white/15 shadow-xl cursor-pointer active:scale-[0.99] transition-transform"
-            >
-              <div className="w-[40%] relative overflow-hidden bg-slate-950 flex-shrink-0">
-                <SafeMediaImage
-                  src={homeUniverses[3].image}
-                  fallbackSrc={homeUniverses[3].fallbackSrc}
-                  alt={homeUniverses[3].title}
-                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                />
-                <div className="absolute inset-0 bg-gradient-to-r from-transparent to-slate-900/35" />
-              </div>
-              <div className="flex-1 p-4 flex flex-col justify-between min-w-0 text-white">
-                <div className="flex items-center justify-between gap-2 text-[10px]">
-                  <span className="font-mono tabular-nums text-[#00D7FF] font-semibold">
-                    {homeUniverses[3].indexLabel} · {homeUniverses[3].kicker}
-                  </span>
-                  <span className="font-mono tabular-nums text-slate-300">
-                    {homeUniverses[3].startingLabel}
+            <ScrollRevealCard direction="right" distance={48} rootRef={scrollContainerRef}>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => onExploreCategory(homeUniverses[3].id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onExploreCategory(homeUniverses[3].id);
+                  }
+                }}
+                className="group flex items-stretch min-h-[144px] rounded-[24px] overflow-hidden bg-slate-900/90 backdrop-blur-xl border border-white/15 shadow-xl cursor-pointer active:scale-[0.99] transition-transform"
+              >
+                <div className="w-[40%] relative overflow-hidden bg-slate-950 flex-shrink-0">
+                  <SafeMediaImage
+                    src={homeUniverses[3].image}
+                    fallbackSrc={homeUniverses[3].fallbackSrc}
+                    alt={homeUniverses[3].title}
+                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-r from-transparent to-slate-900/35" />
+                </div>
+                <div className="flex-1 p-4 flex flex-col justify-between min-w-0 text-white">
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-mono tabular-nums text-[#00D7FF] font-semibold">
+                      {homeUniverses[3].indexLabel} · {homeUniverses[3].kicker}
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-300">
+                      {homeUniverses[3].startingLabel}
+                    </span>
+                  </div>
+                  <div className="my-1">
+                    <h3 className="font-display text-base font-bold text-white leading-snug">
+                      {homeUniverses[3].title}
+                    </h3>
+                    <p className="text-[11px] text-slate-300 line-clamp-2 mt-1 leading-relaxed">
+                      {homeUniverses[3].shortDesc}
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-200">
+                    <span>Voir la menuiserie</span>
+                    <ArrowRight className="w-3 h-3 text-[#00D7FF]" />
                   </span>
                 </div>
-                <div className="my-1">
-                  <h3 className="font-display text-base font-bold text-white leading-snug">
-                    {homeUniverses[3].title}
-                  </h3>
-                  <p className="text-[11px] text-slate-300 line-clamp-2 mt-1 leading-relaxed">
-                    {homeUniverses[3].shortDesc}
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-200">
-                  <span>Voir la menuiserie</span>
-                  <ArrowRight className="w-3 h-3 text-[#00D7FF]" />
-                </span>
               </div>
-            </div>
+            </ScrollRevealCard>
 
             {/* BLOC D : Duo décalé 7/5 (Suites Parentales + Bureaux Exécutifs) */}
             <div className="grid grid-cols-12 gap-3">
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() => onExploreCategory(homeUniverses[4].id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onExploreCategory(homeUniverses[4].id);
-                  }
-                }}
-                className="col-span-7 group relative h-[185px] rounded-[22px] overflow-hidden border border-white/15 shadow-lg bg-slate-950 cursor-pointer active:scale-[0.98] transition-transform"
-              >
-                <SafeMediaImage
-                  src={homeUniverses[4].image}
-                  fallbackSrc={homeUniverses[4].fallbackSrc}
-                  alt={homeUniverses[4].title}
-                  className="absolute inset-0 w-full h-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-black/20" />
-                <div className="relative z-10 h-full p-3.5 flex flex-col justify-between text-white">
-                  <span className="font-mono text-[10px] text-[#00D7FF] font-semibold">
-                    {homeUniverses[4].indexLabel} · {homeUniverses[4].kicker}
-                  </span>
-                  <div>
-                    <h3 className="font-display text-[15px] font-bold leading-snug">
-                      {homeUniverses[4].title}
-                    </h3>
-                    <span className="text-[11px] text-slate-300 mt-0.5 block">
-                      {homeUniverses[4].startingLabel}
+              <ScrollRevealCard direction="left" distance={38} rootRef={scrollContainerRef} className="col-span-7">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onExploreCategory(homeUniverses[4].id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onExploreCategory(homeUniverses[4].id);
+                    }
+                  }}
+                  className="group relative h-[185px] rounded-[22px] overflow-hidden border border-white/15 shadow-lg bg-slate-950 cursor-pointer active:scale-[0.98] transition-transform"
+                >
+                  <SafeMediaImage
+                    src={homeUniverses[4].image}
+                    fallbackSrc={homeUniverses[4].fallbackSrc}
+                    alt={homeUniverses[4].title}
+                    className="absolute inset-0 w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-black/20" />
+                  <div className="relative z-10 h-full p-3.5 flex flex-col justify-between text-white">
+                    <span className="font-mono text-[10px] text-[#00D7FF] font-semibold">
+                      {homeUniverses[4].indexLabel} · {homeUniverses[4].kicker}
                     </span>
+                    <div>
+                      <h3 className="font-display text-[15px] font-bold leading-snug">
+                        {homeUniverses[4].title}
+                      </h3>
+                      <span className="text-[11px] text-slate-300 mt-0.5 block">
+                        {homeUniverses[4].startingLabel}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
+              </ScrollRevealCard>
 
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() => onExploreCategory(homeUniverses[5].id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onExploreCategory(homeUniverses[5].id);
-                  }
-                }}
-                className="col-span-5 group relative h-[185px] rounded-[22px] overflow-hidden border border-white/15 shadow-lg bg-slate-950 cursor-pointer active:scale-[0.98] transition-transform"
-              >
-                <SafeMediaImage
-                  src={homeUniverses[5].image}
-                  fallbackSrc={homeUniverses[5].fallbackSrc}
-                  alt={homeUniverses[5].title}
-                  className="absolute inset-0 w-full h-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/50 to-black/25" />
-                <div className="relative z-10 h-full p-3.5 flex flex-col justify-between text-white">
-                  <span className="font-mono text-[10px] text-[#00D7FF] font-semibold">
-                    {homeUniverses[5].indexLabel}
-                  </span>
-                  <div>
-                    <span className="text-[10px] text-sky-200 block">{homeUniverses[5].kicker}</span>
-                    <h3 className="font-display text-sm font-bold leading-snug">
-                      Bureaux Pro
-                    </h3>
+              <ScrollRevealCard direction="right" distance={38} delay={0.08} rootRef={scrollContainerRef} className="col-span-5">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onExploreCategory(homeUniverses[5].id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onExploreCategory(homeUniverses[5].id);
+                    }
+                  }}
+                  className="group relative h-[185px] rounded-[22px] overflow-hidden border border-white/15 shadow-lg bg-slate-950 cursor-pointer active:scale-[0.98] transition-transform"
+                >
+                  <SafeMediaImage
+                    src={homeUniverses[5].image}
+                    fallbackSrc={homeUniverses[5].fallbackSrc}
+                    alt={homeUniverses[5].title}
+                    className="absolute inset-0 w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/50 to-black/25" />
+                  <div className="relative z-10 h-full p-3.5 flex flex-col justify-between text-white">
+                    <span className="font-mono text-[10px] text-[#00D7FF] font-semibold">
+                      {homeUniverses[5].indexLabel}
+                    </span>
+                    <div>
+                      <span className="text-[10px] text-sky-200 block">{homeUniverses[5].kicker}</span>
+                      <h3 className="font-display text-sm font-bold leading-snug">
+                        Bureaux Pro
+                      </h3>
+                    </div>
                   </div>
                 </div>
-              </div>
+              </ScrollRevealCard>
             </div>
           </div>
         ) : (
           /* Vue filtrée sur une catégorie : carte focus + projets réels associés */
           <div className="space-y-3">
             {selectedUniverse && (
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() => onExploreCategory(selectedUniverse.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onExploreCategory(selectedUniverse.id);
-                  }
-                }}
-                className="relative h-[220px] rounded-[24px] overflow-hidden border border-white/20 shadow-xl bg-slate-950 cursor-pointer"
-              >
-                <SafeMediaImage
-                  src={selectedUniverse.image}
-                  fallbackSrc={selectedUniverse.fallbackSrc}
-                  alt={selectedUniverse.title}
-                  className="absolute inset-0 w-full h-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/45 to-black/25" />
-                <div className="relative z-10 h-full p-5 flex flex-col justify-between text-white">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono text-[#00D7FF] font-semibold">
-                      {selectedUniverse.indexLabel} · {selectedUniverse.kicker}
-                    </span>
-                    <span className="font-mono font-semibold">{selectedUniverse.startingLabel}</span>
-                  </div>
-                  <div>
-                    <h3 className="font-display text-xl font-bold">{selectedUniverse.title}</h3>
-                    <p className="text-xs text-slate-200 mt-1 line-clamp-2">{selectedUniverse.shortDesc}</p>
+              <ScrollRevealCard direction="left" distance={46} rootRef={scrollContainerRef}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onExploreCategory(selectedUniverse.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onExploreCategory(selectedUniverse.id);
+                    }
+                  }}
+                  className="relative h-[220px] rounded-[24px] overflow-hidden border border-white/20 shadow-xl bg-slate-950 cursor-pointer"
+                >
+                  <SafeMediaImage
+                    src={selectedUniverse.image}
+                    fallbackSrc={selectedUniverse.fallbackSrc}
+                    alt={selectedUniverse.title}
+                    className="absolute inset-0 w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/45 to-black/25" />
+                  <div className="relative z-10 h-full p-5 flex flex-col justify-between text-white">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-mono text-[#00D7FF] font-semibold">
+                        {selectedUniverse.indexLabel} · {selectedUniverse.kicker}
+                      </span>
+                      <span className="font-mono font-semibold">{selectedUniverse.startingLabel}</span>
+                    </div>
+                    <div>
+                      <h3 className="font-display text-xl font-bold">{selectedUniverse.title}</h3>
+                      <p className="text-xs text-slate-200 mt-1 line-clamp-2">{selectedUniverse.shortDesc}</p>
+                    </div>
                   </div>
                 </div>
-              </div>
+              </ScrollRevealCard>
             )}
 
             {filteredProjects.length > 0 && (
-              <div className="flex items-stretch gap-3 overflow-x-auto pb-2 snap-x snap-mandatory scrollbar-none">
-                {filteredProjects.map((proj) => (
-                  <button
-                    key={proj.id}
-                    type="button"
-                    onClick={() => onOpenProject(proj)}
-                    className="w-[230px] flex-shrink-0 snap-start rounded-[20px] overflow-hidden bg-slate-900/90 border border-white/15 text-left shadow-lg cursor-pointer active:scale-[0.98] transition-transform"
-                  >
-                    <div className="h-[130px] w-full relative overflow-hidden bg-slate-950">
-                      <SafeMediaImage
-                        src={proj.coverImage}
-                        alt={proj.title}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                    <div className="p-3.5 space-y-1 text-white">
-                      <span className="text-[10px] text-sky-300 font-medium block truncate">
-                        {proj.location}
-                      </span>
-                      <h4 className="font-display text-sm font-bold leading-snug line-clamp-1">
-                        {proj.title}
-                      </h4>
-                      <span className="text-[11px] text-slate-300 block font-mono tabular-nums">
-                        {proj.specs?.duration || `${proj.area} m²`}
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
+              <ScrollRevealCard direction="right" distance={42} delay={0.06} rootRef={scrollContainerRef}>
+                <div className="flex items-stretch gap-3 overflow-x-auto pb-2 snap-x snap-mandatory scrollbar-none">
+                  {filteredProjects.map((proj) => (
+                    <button
+                      key={proj.id}
+                      type="button"
+                      onClick={() => onOpenProject(proj)}
+                      className="w-[230px] flex-shrink-0 snap-start rounded-[20px] overflow-hidden bg-slate-900/90 border border-white/15 text-left shadow-lg cursor-pointer active:scale-[0.98] transition-transform"
+                    >
+                      <div className="h-[130px] w-full relative overflow-hidden bg-slate-950">
+                        <SafeMediaImage
+                          src={proj.coverImage}
+                          alt={proj.title}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="p-3.5 space-y-1 text-white">
+                        <span className="text-[10px] text-sky-300 font-medium block truncate">
+                          {proj.location}
+                        </span>
+                        <h4 className="font-display text-sm font-bold leading-snug line-clamp-1">
+                          {proj.title}
+                        </h4>
+                        <span className="text-[11px] text-slate-300 block font-mono tabular-nums">
+                          {proj.specs?.duration || `${proj.area} m²`}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </ScrollRevealCard>
             )}
           </div>
         )}
-      </motion.section>
+      </section>
 
       {/* ===================================================================== */}
       {/* CHAPITRE 03 : SAVOIR-FAIRE & SERVICES (INDEX INTERACTIF + CHANTIERS)  */}
       {/* ===================================================================== */}
-      <motion.section {...fadeUp} className="space-y-5">
-        <div className="flex items-end justify-between gap-3 px-1">
-          <div className="min-w-0">
-            <span className="font-mono text-[11px] tracking-wide text-[#00D7FF] block">
-              03 · Savoir-faire & Métiers
-            </span>
-            <h2 className="font-display text-2xl font-extrabold text-white tracking-tight mt-0.5">
-              Nos expertises ICDD
-            </h2>
+      <section className="space-y-5">
+        <ScrollRevealCard direction="left" distance={36} rootRef={scrollContainerRef}>
+          <div className="flex items-end justify-between gap-3 px-1">
+            <div className="min-w-0">
+              <span className="font-mono text-[11px] tracking-wide text-[#00D7FF] block">
+                03 · Savoir-faire & Métiers
+              </span>
+              <h2 className="font-display text-2xl font-extrabold text-white tracking-tight mt-0.5">
+                Nos expertises ICDD
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('services')}
+              className="min-h-[44px] px-3.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 flex-shrink-0 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <span>Tous</span>
+              <ArrowRight className="w-3.5 h-3.5 text-[#00D7FF]" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('services')}
-            className="min-h-[44px] px-3.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 flex-shrink-0 active:scale-[0.98] transition-all cursor-pointer"
-          >
-            <span>Tous</span>
-            <ArrowRight className="w-3.5 h-3.5 text-[#00D7FF]" />
-          </button>
-        </div>
+        </ScrollRevealCard>
 
         {/* Liste accordéon architecturale sur mesure (les 6 vrais services ICDD) */}
+        <ScrollRevealCard direction="right" distance={46} amount={0.08} rootRef={scrollContainerRef}>
         <div className="rounded-[26px] bg-slate-950/80 backdrop-blur-2xl border border-white/15 shadow-2xl divide-y divide-white/10 overflow-hidden">
           {services.map((service, idx) => {
             const IconComp = SERVICE_ICONS[service.iconName] || Sparkles;
@@ -736,7 +760,15 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
             const numLabel = String(idx + 1).padStart(2, '0');
 
             return (
-              <div key={service.id} className="transition-colors">
+              <ScrollRevealCard
+                key={service.id}
+                direction={idx % 2 === 0 ? 'left' : 'right'}
+                distance={28}
+                delay={idx * 0.05}
+                amount="some"
+                rootRef={scrollContainerRef}
+              >
+              <div className="transition-colors">
                 <button
                   type="button"
                   onClick={() => setExpandedServiceId(isOpen ? null : service.id)}
@@ -820,140 +852,103 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
                   </div>
                 )}
               </div>
+              </ScrollRevealCard>
             );
           })}
         </div>
+        </ScrollRevealCard>
 
         {/* Galerie horizontale tactile : Derniers chantiers réels cliquables */}
         {liveVisibleProjects.length > 0 && (
-          <div className="space-y-2.5 pt-1">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-xs font-semibold text-slate-200">
-                Chantiers photographiés in situ
-              </span>
-              <span className="text-[11px] font-mono text-sky-300">
-                Glisser →
-              </span>
-            </div>
+          <ScrollRevealCard direction="left" distance={44} rootRef={scrollContainerRef}>
+            <div className="space-y-2.5 pt-1">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-xs font-semibold text-slate-200">
+                  Chantiers photographiés in situ
+                </span>
+                <span className="text-[11px] font-mono text-sky-300">
+                  Glisser →
+                </span>
+              </div>
 
-            <div className="flex items-stretch gap-3 overflow-x-auto pb-2 snap-x snap-mandatory scrollbar-none">
-              {liveVisibleProjects.slice(0, 6).map((proj) => (
-                <button
-                  key={proj.id}
-                  type="button"
-                  onClick={() => onOpenProject(proj)}
-                  className="w-[245px] flex-shrink-0 snap-start rounded-[22px] overflow-hidden bg-slate-900/90 border border-white/15 shadow-lg text-left active:scale-[0.98] transition-transform cursor-pointer"
-                >
-                  <div className="h-[145px] w-full relative overflow-hidden bg-slate-950">
-                    <SafeMediaImage
-                      src={proj.coverImage}
-                      alt={proj.title}
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-transparent to-transparent" />
-                    <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-[10px] text-white/90">
-                      <span className="font-mono text-[#00D7FF] font-semibold">
-                        {proj.mainCategory}
-                      </span>
-                      <span className="truncate max-w-[110px] text-slate-200">
-                        {proj.location}
-                      </span>
+              <div className="flex items-stretch gap-3 overflow-x-auto pb-2 snap-x snap-mandatory scrollbar-none">
+                {liveVisibleProjects.slice(0, 6).map((proj) => (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    onClick={() => onOpenProject(proj)}
+                    className="w-[245px] flex-shrink-0 snap-start rounded-[22px] overflow-hidden bg-slate-900/90 border border-white/15 shadow-lg text-left active:scale-[0.98] transition-transform cursor-pointer"
+                  >
+                    <div className="h-[145px] w-full relative overflow-hidden bg-slate-950">
+                      <SafeMediaImage
+                        src={proj.coverImage}
+                        alt={proj.title}
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-transparent to-transparent" />
+                      <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-[10px] text-white/90">
+                        <span className="font-mono text-[#00D7FF] font-semibold">
+                          {proj.mainCategory}
+                        </span>
+                        <span className="truncate max-w-[110px] text-slate-200">
+                          {proj.location}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                  <div className="p-3.5 text-white space-y-1">
-                    <h4 className="font-display text-sm font-bold leading-snug line-clamp-1">
-                      {proj.title}
-                    </h4>
-                    <p className="text-[11px] text-slate-300 line-clamp-1">
-                      {proj.subtitle}
-                    </p>
-                  </div>
-                </button>
-              ))}
+                    <div className="p-3.5 text-white space-y-1">
+                      <h4 className="font-display text-sm font-bold leading-snug line-clamp-1">
+                        {proj.title}
+                      </h4>
+                      <p className="text-[11px] text-slate-300 line-clamp-1">
+                        {proj.subtitle}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          </ScrollRevealCard>
         )}
-      </motion.section>
+      </section>
 
       {/* ===================================================================== */}
       {/* CHAPITRE 04 : LE SHOP ICDD (RESPIRATION CLAIRE & MOSAÏQUE BENTO)      */}
       {/* ===================================================================== */}
-      <motion.section
-        {...fadeUp}
+      <ScrollRevealCard direction="right" distance={46} amount={0.08} rootRef={scrollContainerRef}>
+      <section
         className="rounded-[28px] bg-white/95 backdrop-blur-2xl p-5 border border-white/80 shadow-[0_24px_60px_rgba(0,0,0,0.45)] text-slate-900 space-y-4"
       >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <span className="font-mono text-[11px] font-semibold tracking-wide text-[#005EA6] block">
-              04 · Matériaux & Menuiserie
-            </span>
-            <h2 className="font-display text-2xl font-extrabold text-slate-950 tracking-tight mt-0.5">
-              Le Shop ICDD
-            </h2>
-            <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              Peintures velours, blocs-portes acoustiques, cuisines sur mesure et staff décoratif.
-            </p>
+        <ScrollRevealCard direction="left" distance={32} rootRef={scrollContainerRef}>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <span className="font-mono text-[11px] font-semibold tracking-wide text-[#005EA6] block">
+                04 · Matériaux & Menuiserie
+              </span>
+              <h2 className="font-display text-2xl font-extrabold text-slate-950 tracking-tight mt-0.5">
+                Le Shop ICDD
+              </h2>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                Peintures velours, blocs-portes acoustiques, cuisines sur mesure et staff décoratif.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('shop')}
+              className="min-h-[44px] w-11 rounded-full bg-slate-950 hover:bg-[#005EA6] text-white flex items-center justify-center flex-shrink-0 shadow-md active:scale-95 transition-all cursor-pointer"
+              aria-label="Ouvrir le Shop ICDD"
+            >
+              <ShoppingBag className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('shop')}
-            className="min-h-[44px] w-11 rounded-full bg-slate-950 hover:bg-[#005EA6] text-white flex items-center justify-center flex-shrink-0 shadow-md active:scale-95 transition-all cursor-pointer"
-            aria-label="Ouvrir le Shop ICDD"
-          >
-            <ShoppingBag className="w-4 h-4" />
-          </button>
-        </div>
+        </ScrollRevealCard>
 
         {/* Mosaïque 1 grand horizontal + 2 carrés + 1 bandeau */}
         {curatedShopHighlights.length > 0 && (
           <div className="space-y-2.5">
             {/* Produit vedette horizontal */}
             {curatedShopHighlights[0] && (
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() => setActiveTab('shop')}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setActiveTab('shop');
-                  }
-                }}
-                className="flex items-stretch rounded-[20px] overflow-hidden border border-slate-200 bg-slate-50 shadow-xs min-h-[126px] cursor-pointer active:scale-[0.99] transition-transform"
-              >
-                <div className="w-[38%] relative overflow-hidden bg-slate-200 flex-shrink-0">
-                  <SafeMediaImage
-                    src={curatedShopHighlights[0].image}
-                    alt={curatedShopHighlights[0].name}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                <div className="flex-1 p-3.5 flex flex-col justify-between min-w-0">
-                  <div className="flex items-center justify-between gap-2 text-[10px]">
-                    <span className="font-semibold text-[#005EA6] uppercase tracking-wider">
-                      {curatedShopHighlights[0].category}
-                    </span>
-                    <span className="font-mono tabular-nums font-bold text-slate-900">
-                      {curatedShopHighlights[0].priceValue
-                        ? `${curatedShopHighlights[0].priceValue} $`
-                        : 'Sur devis'}
-                    </span>
-                  </div>
-                  <h3 className="font-display text-sm font-bold text-slate-950 leading-snug line-clamp-2">
-                    {curatedShopHighlights[0].name}
-                  </h3>
-                  <span className="text-[11px] text-slate-600 line-clamp-1">
-                    {curatedShopHighlights[0].availability}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Paire 2 colonnes pour Portes & Cuisines */}
-            <div className="grid grid-cols-2 gap-2.5">
-              {curatedShopHighlights.slice(1, 3).map((prod) => (
+              <ScrollRevealCard direction="left" distance={38} rootRef={scrollContainerRef}>
                 <div
-                  key={prod.id}
                   role="button"
                   tabIndex={0}
                   onClick={() => setActiveTab('shop')}
@@ -963,144 +958,203 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
                       setActiveTab('shop');
                     }
                   }}
-                  className="relative h-[168px] rounded-[20px] overflow-hidden border border-slate-200 bg-slate-900 cursor-pointer active:scale-[0.98] transition-transform"
+                  className="flex items-stretch rounded-[20px] overflow-hidden border border-slate-200 bg-slate-50 shadow-xs min-h-[126px] cursor-pointer active:scale-[0.99] transition-transform"
                 >
-                  <SafeMediaImage
-                    src={prod.image}
-                    alt={prod.name}
-                    className="absolute inset-0 w-full h-full object-cover"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
-                  <div className="relative z-10 h-full p-3 flex flex-col justify-between text-white">
-                    <span className="font-mono tabular-nums text-[10px] font-semibold text-sky-200">
-                      {prod.priceValue ? `Dès ${prod.priceValue} $` : 'Sur mesure'}
-                    </span>
-                    <div>
-                      <span className="text-[10px] text-slate-300 block">{prod.category}</span>
-                      <h4 className="font-display text-xs font-bold leading-snug line-clamp-2">
-                        {prod.name}
-                      </h4>
+                  <div className="w-[38%] relative overflow-hidden bg-slate-200 flex-shrink-0">
+                    <SafeMediaImage
+                      src={curatedShopHighlights[0].image}
+                      alt={curatedShopHighlights[0].name}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="flex-1 p-3.5 flex flex-col justify-between min-w-0">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="font-semibold text-[#005EA6] uppercase tracking-wider">
+                        {curatedShopHighlights[0].category}
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-slate-900">
+                        {curatedShopHighlights[0].priceValue
+                          ? `${curatedShopHighlights[0].priceValue} $`
+                          : 'Sur devis'}
+                      </span>
                     </div>
+                    <h3 className="font-display text-sm font-bold text-slate-950 leading-snug line-clamp-2">
+                      {curatedShopHighlights[0].name}
+                    </h3>
+                    <span className="text-[11px] text-slate-600 line-clamp-1">
+                      {curatedShopHighlights[0].availability}
+                    </span>
                   </div>
                 </div>
+              </ScrollRevealCard>
+            )}
+
+            {/* Paire 2 colonnes pour Portes & Cuisines */}
+            <div className="grid grid-cols-2 gap-2.5">
+              {curatedShopHighlights.slice(1, 3).map((prod, idx) => (
+                <ScrollRevealCard
+                  key={prod.id}
+                  direction={idx % 2 === 0 ? 'left' : 'right'}
+                  distance={34}
+                  delay={idx * 0.08}
+                  rootRef={scrollContainerRef}
+                >
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setActiveTab('shop')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setActiveTab('shop');
+                      }
+                    }}
+                    className="relative h-[168px] rounded-[20px] overflow-hidden border border-slate-200 bg-slate-900 cursor-pointer active:scale-[0.98] transition-transform"
+                  >
+                    <SafeMediaImage
+                      src={prod.image}
+                      alt={prod.name}
+                      className="absolute inset-0 w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
+                    <div className="relative z-10 h-full p-3 flex flex-col justify-between text-white">
+                      <span className="font-mono tabular-nums text-[10px] font-semibold text-sky-200">
+                        {prod.priceValue ? `Dès ${prod.priceValue} $` : 'Sur mesure'}
+                      </span>
+                      <div>
+                        <span className="text-[10px] text-slate-300 block">{prod.category}</span>
+                        <h4 className="font-display text-xs font-bold leading-snug line-clamp-2">
+                          {prod.name}
+                        </h4>
+                      </div>
+                    </div>
+                  </div>
+                </ScrollRevealCard>
               ))}
             </div>
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('shop')}
-          className="w-full min-h-[46px] px-5 rounded-full bg-slate-950 hover:bg-[#005EA6] text-white text-xs font-bold flex items-center justify-between transition-colors shadow-md cursor-pointer active:scale-[0.99]"
-        >
-          <span>Explorer tout le catalogue Shop ({products.length} articles)</span>
-          <ArrowRight className="w-4 h-4 text-[#00D7FF]" />
-        </button>
-      </motion.section>
+        <ScrollRevealCard direction="up" delay={0.08} rootRef={scrollContainerRef}>
+          <button
+            type="button"
+            onClick={() => setActiveTab('shop')}
+            className="w-full min-h-[46px] px-5 rounded-full bg-slate-950 hover:bg-[#005EA6] text-white text-xs font-bold flex items-center justify-between transition-colors shadow-md cursor-pointer active:scale-[0.99]"
+          >
+            <span>Explorer tout le catalogue Shop ({products.length} articles)</span>
+            <ArrowRight className="w-4 h-4 text-[#00D7FF]" />
+          </button>
+        </ScrollRevealCard>
+      </section>
+      </ScrollRevealCard>
 
       {/* ===================================================================== */}
       {/* CHAPITRE 05 : CONVERSION PROJET & PIED DE PAGE MOBILE                 */}
       {/* ===================================================================== */}
-      <motion.section {...fadeUp} className="space-y-6">
+      <section className="space-y-6">
         {/* Bloc Devis & Contact Direct */}
-        <div className="rounded-[28px] bg-gradient-to-br from-slate-950 via-slate-900 to-[#003865] backdrop-blur-2xl p-5 border border-white/20 shadow-2xl text-white space-y-4">
-          <div>
-            <span className="font-mono text-[11px] tracking-wide text-[#00D7FF] block">
-              05 · Démarrer votre projet
-            </span>
-            <h2 className="font-display text-2xl font-extrabold text-white tracking-tight mt-1">
-              Parlons de votre espace
-            </h2>
-            <p className="text-xs text-slate-200/90 leading-relaxed mt-1.5">
-              Visite technique sur site à Kinshasa, métré précis et estimation personnalisée avec nos maîtres artisans.
-            </p>
-          </div>
-
-          <div className="space-y-2.5">
-            <button
-              type="button"
-              onClick={openQuoteModal}
-              className="w-full min-h-[48px] px-5 rounded-full bg-gradient-to-r from-[#005EA6] to-[#0077c8] text-white text-xs font-extrabold shadow-lg border border-sky-400/40 flex items-center justify-between active:scale-[0.98] transition-transform cursor-pointer"
-            >
-              <span>Demander un devis gratuit</span>
-              <span className="w-8 h-8 rounded-full bg-white text-[#005EA6] flex items-center justify-center shadow-sm">
-                <PhoneCall className="w-4 h-4" />
+        <ScrollRevealCard direction="left" distance={48} rootRef={scrollContainerRef}>
+          <div className="rounded-[28px] bg-gradient-to-br from-slate-950 via-slate-900 to-[#003865] backdrop-blur-2xl p-5 border border-white/20 shadow-2xl text-white space-y-4">
+            <div>
+              <span className="font-mono text-[11px] tracking-wide text-[#00D7FF] block">
+                05 · Démarrer votre projet
               </span>
-            </button>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <a
-                href="https://wa.me/243897504570?text=Bonjour%20ICDD,%20je%20souhaite%20un%20devis%20pour%20mon%20projet%20d%27am%C3%A9nagement."
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[44px] px-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 border border-emerald-400/30 shadow-md active:scale-[0.98] transition-transform"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>WhatsApp</span>
-              </a>
-
-              <a
-                href="tel:+243897504570"
-                className="min-h-[44px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center justify-center gap-1.5 border border-white/20 active:scale-[0.98] transition-transform"
-              >
-                <Phone className="w-3.5 h-3.5 text-[#00D7FF]" />
-                <span>Appeler</span>
-              </a>
-            </div>
-          </div>
-        </div>
-
-        {/* Footer Mobile Intégré & Sobre */}
-        <footer className="rounded-[24px] bg-slate-950/90 backdrop-blur-xl border border-white/10 px-5 py-6 text-slate-300 space-y-5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full overflow-hidden bg-white border border-sky-400/60 flex-shrink-0">
-              <SafeMediaImage
-                src={icddOfficialLogo}
-                fallbackSrc="/icdd.jpeg"
-                alt="Logo ICDD"
-                className="w-full h-full object-cover scale-[1.25]"
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="font-display text-sm font-extrabold tracking-widest uppercase text-white">
-                ICDD
-              </div>
-              <p className="text-[11px] text-slate-400 truncate">
-                Interior & Construction / Design · Kinshasa, RDC
+              <h2 className="font-display text-2xl font-extrabold text-white tracking-tight mt-1">
+                Parlons de votre espace
+              </h2>
+              <p className="text-xs text-slate-200/90 leading-relaxed mt-1.5">
+                Visite technique sur site à Kinshasa, métré précis et estimation personnalisée avec nos maîtres artisans.
               </p>
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-            {[
-              { label: 'Réalisations', tab: 'realisations' as NavTab },
-              { label: 'Services', tab: 'services' as NavTab },
-              { label: 'Shop Matériaux', tab: 'shop' as NavTab },
-              { label: 'Contact & Devis', tab: 'contact' as NavTab },
-              { label: 'Suivi Client Musala', tab: 'musala_client' as NavTab },
-              { label: user ? 'Mon Profil' : 'Connexion', tab: profileTabTarget },
-            ].map((link) => (
+            <div className="space-y-2.5">
               <button
-                key={link.tab}
                 type="button"
-                onClick={() => setActiveTab(link.tab)}
-                className="min-h-[40px] text-left text-slate-300 hover:text-[#00D7FF] transition-colors flex items-center justify-between py-1 cursor-pointer"
+                onClick={openQuoteModal}
+                className="w-full min-h-[48px] px-5 rounded-full bg-gradient-to-r from-[#005EA6] to-[#0077c8] text-white text-xs font-extrabold shadow-lg border border-sky-400/40 flex items-center justify-between active:scale-[0.98] transition-transform cursor-pointer"
               >
-                <span className="truncate">{link.label}</span>
-                <ArrowUpRight className="w-3 h-3 text-slate-500 flex-shrink-0" />
+                <span>Demander un devis gratuit</span>
+                <span className="w-8 h-8 rounded-full bg-white text-[#005EA6] flex items-center justify-center shadow-sm">
+                  <PhoneCall className="w-4 h-4" />
+                </span>
               </button>
-            ))}
-          </div>
 
-          <div className="pt-3 border-t border-white/10 flex flex-col gap-1 text-[11px] text-slate-400">
-            <div className="flex items-center gap-1.5 text-slate-300">
-              <MapPin className="w-3.5 h-3.5 text-[#00D7FF] flex-shrink-0" />
-              <span>Gombe & Macampagne, Kinshasa · +243 897 504 570</span>
+              <div className="grid grid-cols-2 gap-2.5">
+                <a
+                  href="https://wa.me/243897504570?text=Bonjour%20ICDD,%20je%20souhaite%20un%20devis%20pour%20mon%20projet%20d%27am%C3%A9nagement."
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] px-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 border border-emerald-400/30 shadow-md active:scale-[0.98] transition-transform"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>WhatsApp</span>
+                </a>
+
+                <a
+                  href="tel:+243897504570"
+                  className="min-h-[44px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center justify-center gap-1.5 border border-white/20 active:scale-[0.98] transition-transform"
+                >
+                  <Phone className="w-3.5 h-3.5 text-[#00D7FF]" />
+                  <span>Appeler</span>
+                </a>
+              </div>
             </div>
-            <span>© {new Date().getFullYear()} ICDD Architecture d’Intérieur. Tous droits réservés.</span>
           </div>
-        </footer>
-      </motion.section>
+        </ScrollRevealCard>
+
+        {/* Footer Mobile Intégré & Sobre */}
+        <ScrollRevealCard direction="right" distance={48} delay={0.06} rootRef={scrollContainerRef}>
+          <footer className="rounded-[24px] bg-slate-950/90 backdrop-blur-xl border border-white/10 px-5 py-6 text-slate-300 space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full overflow-hidden bg-white border border-sky-400/60 flex-shrink-0">
+                <SafeMediaImage
+                  src={icddOfficialLogo}
+                  fallbackSrc="/icdd.jpeg"
+                  alt="Logo ICDD"
+                  className="w-full h-full object-cover scale-[1.25]"
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="font-display text-sm font-extrabold tracking-widest uppercase text-white">
+                  ICDD
+                </div>
+                <p className="text-[11px] text-slate-400 truncate">
+                  Interior & Construction / Design · Kinshasa, RDC
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+              {[
+                { label: 'Réalisations', tab: 'realisations' as NavTab },
+                { label: 'Services', tab: 'services' as NavTab },
+                { label: 'Shop Matériaux', tab: 'shop' as NavTab },
+                { label: 'Contact & Devis', tab: 'contact' as NavTab },
+                { label: 'Suivi Client Musala', tab: 'musala_client' as NavTab },
+                { label: user ? 'Mon Profil' : 'Connexion', tab: profileTabTarget },
+              ].map((link) => (
+                <button
+                  key={link.tab}
+                  type="button"
+                  onClick={() => setActiveTab(link.tab)}
+                  className="min-h-[40px] text-left text-slate-300 hover:text-[#00D7FF] transition-colors flex items-center justify-between py-1 cursor-pointer"
+                >
+                  <span className="truncate">{link.label}</span>
+                  <ArrowUpRight className="w-3 h-3 text-slate-500 flex-shrink-0" />
+                </button>
+              ))}
+            </div>
+
+            <div className="pt-3 border-t border-white/10 flex flex-col gap-1 text-[11px] text-slate-400">
+              <div className="flex items-center gap-1.5 text-slate-300">
+                <MapPin className="w-3.5 h-3.5 text-[#00D7FF] flex-shrink-0" />
+                <span>Gombe & Macampagne, Kinshasa · +243 897 504 570</span>
+              </div>
+              <span>© {new Date().getFullYear()} ICDD Architecture d’Intérieur. Tous droits réservés.</span>
+            </div>
+          </footer>
+        </ScrollRevealCard>
+      </section>
     </div>
   );
 };

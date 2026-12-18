@@ -781,6 +781,14 @@ export function buildAtomicOrderToProjectConversion(params: {
   canUseDerogation?: boolean;
   actorAuthority?: D2DerogationAuthorityInput;
   constatRecords?: MusalaConstat[];
+  mentor?: {
+    mentorUid?: string;
+    mentorWorkerId?: string;
+    mentorName?: string;
+    mentorPhone?: string;
+    appointmentDate?: string;
+    appointmentTimeSlot?: string;
+  };
   nowIso: string;
 }): BuiltOrderToProjectConversion {
   const {
@@ -795,6 +803,7 @@ export function buildAtomicOrderToProjectConversion(params: {
     canUseDerogation = false,
     actorAuthority,
     constatRecords = [],
+    mentor,
     nowIso,
   } = params;
 
@@ -882,8 +891,16 @@ export function buildAtomicOrderToProjectConversion(params: {
     targetEndDate: new Date(Date.now() + 21 * 86400000).toISOString().split('T')[0],
     managerId: actorUid,
     managerName: actorName,
+    ...(mentor?.mentorUid ? { mentorUid: mentor.mentorUid } : {}),
+    ...(mentor?.mentorWorkerId ? { mentorWorkerId: mentor.mentorWorkerId } : {}),
+    ...(mentor?.mentorName ? { mentorName: mentor.mentorName } : {}),
+    ...(mentor?.mentorPhone ? { mentorPhone: mentor.mentorPhone } : {}),
+    ...(mentor?.appointmentDate ? { appointmentDate: mentor.appointmentDate } : {}),
+    ...(mentor?.appointmentTimeSlot ? { appointmentTimeSlot: mentor.appointmentTimeSlot } : {}),
     teamIds: [],
-    assignedUids: [actorUid],
+    assignedUids: Array.from(
+      new Set([actorUid, ...(mentor?.mentorUid ? [mentor.mentorUid] : [])])
+    ),
     stages: defaultProjectStages(todayIso),
     activeStageId: 'st_1',
     progressPercentage: 0,

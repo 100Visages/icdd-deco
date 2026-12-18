@@ -1,5 +1,4 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { motion } from 'motion/react';
 import { HomepageConfig, Project, NavTab, RealisationCategory } from '../types';
 import { 
   ArrowRight, 
@@ -33,6 +32,7 @@ import {
 import { ICDD_PROJECTS, ICDD_ASSETS } from '../data/projects';
 import { mergeHomepageConfig } from '../utils/useAppData';
 import { MobileHomeContent } from './MobileHomeContent';
+import { ScrollRevealCard } from './shared/ScrollRevealCard';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
 
 interface HeroOverlayProps {
@@ -192,6 +192,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   };
 
   const realisationsRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Défilement automatique avec les slides configurés par l'Admin (fallback statique si vide)
   const heroRealisationSlides = resolvedHomeConfig.heroSlides.map((slide) => ({
@@ -233,7 +234,11 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   };
 
   return (
-    <div id="accueil-view-container" className="relative w-full h-full min-h-0 overflow-y-auto custom-scrollbar p-0 m-0 pointer-events-auto">
+    <div
+      ref={scrollContainerRef}
+      id="accueil-view-container"
+      className="relative w-full h-full min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar p-0 m-0 pointer-events-auto"
+    >
       <div className="w-full max-w-[1720px] 2xl:max-w-[1920px] mx-auto pb-28 sm:pb-24">
 
         {/* ========================================================================= */}
@@ -688,7 +693,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
         </section>
 
         {/* Contenu de la suite du site avec marges adaptées */}
-        <div id="suite-du-site-content" className="px-3.5 sm:px-6 md:px-8 lg:px-10">
+        <div id="suite-du-site-content" className="px-3.5 sm:px-6 md:px-8 lg:px-10 overflow-x-hidden">
 
         {/* MOBILE EXPERIENCE (dédiée < md, après la Hero Section jusqu'au footer) */}
         <MobileHomeContent
@@ -701,6 +706,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
           setActiveTab={setActiveTab}
           onExploreCategory={handleExploreCategory}
           homepageConfig={homepageConfig}
+          scrollContainerRef={scrollContainerRef}
         />
 
         {/* DESKTOP EXPERIENCE (rendu PC préservé) */}
@@ -712,64 +718,69 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
         <section ref={realisationsRef} id="nos-realisations-section" className="space-y-6 sm:space-y-8">
           
           {/* Section Header: Titre architectural & sélecteur de filtres rapides */}
-          <div className="bg-white/90 backdrop-blur-xl p-6 sm:p-8 rounded-[24px] sm:rounded-[32px] border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-            <div className="space-y-2 max-w-2xl">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-50 text-[#005EA6] text-[11px] font-semibold border border-sky-200/70 shadow-xs">
-                <Sparkles className="w-3.5 h-3.5 text-[#005EA6]" />
-                <span>Chantiers & Décors d'Exception à Kinshasa</span>
+          <ScrollRevealCard direction="left" distance={56} rootRef={scrollContainerRef}>
+            <div className="bg-white/90 backdrop-blur-xl p-6 sm:p-8 rounded-[24px] sm:rounded-[32px] border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+              <div className="space-y-2 max-w-2xl">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-50 text-[#005EA6] text-[11px] font-semibold border border-sky-200/70 shadow-xs">
+                  <Sparkles className="w-3.5 h-3.5 text-[#005EA6]" />
+                  <span>Chantiers & Décors d'Exception à Kinshasa</span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl lg:text-4xl font-light text-slate-900 tracking-tight">
+                  Nos réalisations emblématiques
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 font-light leading-relaxed">
+                  Une sélection rigoureuse d'aménagements conçus et livrés par nos artisans : salons royaux, cuisines ergonomiques, staff sculptural, menuiserie acoustique et suites feutrées.
+                </p>
               </div>
-              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-light text-slate-900 tracking-tight">
-                Nos réalisations emblématiques
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-600 font-light leading-relaxed">
-                Une sélection rigoureuse d'aménagements conçus et livrés par nos artisans : salons royaux, cuisines ergonomiques, staff sculptural, menuiserie acoustique et suites feutrées.
-              </p>
-            </div>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-              <button
-                onClick={() => setActiveTab('realisations')}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-slate-900 hover:bg-[#005EA6] text-white text-xs font-medium transition-all shadow-xs cursor-pointer group"
-              >
-                <span>Voir tout le portfolio (+35 chantiers)</span>
-                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-              </button>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <button
+                  onClick={() => setActiveTab('realisations')}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-slate-900 hover:bg-[#005EA6] text-white text-xs font-medium transition-all shadow-xs cursor-pointer group"
+                >
+                  <span>Voir tout le portfolio (+35 chantiers)</span>
+                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+                </button>
+              </div>
             </div>
-          </div>
+          </ScrollRevealCard>
 
           {/* Filtres rapides pour la grille de la page d'accueil */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-            {[
-              { label: 'Toutes nos créations', cat: 'Tous' as RealisationCategory },
-              { label: 'Salons & Réceptions', cat: 'Décoration' as RealisationCategory },
-              { label: 'Cuisines Épurées', cat: 'Cuisines' as RealisationCategory },
-              { label: 'Staff & Faux-Plafonds', cat: 'Staff' as RealisationCategory },
-              { label: 'Portes & Menuiserie', cat: 'Portes' as RealisationCategory },
-              { label: 'Chambres & Suites', cat: 'Chambres' as RealisationCategory },
-              { label: 'Bureaux & Salons Pro', cat: 'Bureaux' as RealisationCategory },
-            ].map((f) => {
-              const isActive = homeCategoryFilter === f.cat;
-              return (
-                <button
-                  key={f.cat}
-                  onClick={() => setHomeCategoryFilter(f.cat)}
-                  className={`px-4 py-2 rounded-full text-xs font-medium whitespace-nowrap transition-all cursor-pointer flex-shrink-0 ${
-                    isActive
-                      ? 'bg-[#005EA6] text-white shadow-sm ring-2 ring-[#005EA6]/30'
-                      : 'bg-white/85 backdrop-blur-md text-slate-700 hover:text-slate-950 hover:bg-white border border-slate-200/80 shadow-xs'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              );
-            })}
-          </div>
+          <ScrollRevealCard direction="right" distance={44} delay={0.06} rootRef={scrollContainerRef}>
+            <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+              {[
+                { label: 'Toutes nos créations', cat: 'Tous' as RealisationCategory },
+                { label: 'Salons & Réceptions', cat: 'Décoration' as RealisationCategory },
+                { label: 'Cuisines Épurées', cat: 'Cuisines' as RealisationCategory },
+                { label: 'Staff & Faux-Plafonds', cat: 'Staff' as RealisationCategory },
+                { label: 'Portes & Menuiserie', cat: 'Portes' as RealisationCategory },
+                { label: 'Chambres & Suites', cat: 'Chambres' as RealisationCategory },
+                { label: 'Bureaux & Salons Pro', cat: 'Bureaux' as RealisationCategory },
+              ].map((f) => {
+                const isActive = homeCategoryFilter === f.cat;
+                return (
+                  <button
+                    key={f.cat}
+                    onClick={() => setHomeCategoryFilter(f.cat)}
+                    className={`px-4 py-2 rounded-full text-xs font-medium whitespace-nowrap transition-all cursor-pointer flex-shrink-0 ${
+                      isActive
+                        ? 'bg-[#005EA6] text-white shadow-sm ring-2 ring-[#005EA6]/30'
+                        : 'bg-white/85 backdrop-blur-md text-slate-700 hover:text-slate-950 hover:bg-white border border-slate-200/80 shadow-xs'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+          </ScrollRevealCard>
 
           {/* Grille des cartes de réalisations : design immersif, grande lisibilité et composition structurée */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-7">
             
             {/* 1. SALONS & RÉCEPTIONS VIP */}
             {(homeCategoryFilter === 'Tous' || homeCategoryFilter === 'Décoration') && (
+              <ScrollRevealCard direction="left" distance={56} delay={0} rootRef={scrollContainerRef}>
               <div 
                 onClick={() => handleExploreCategory('Décoration')}
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
@@ -830,10 +841,12 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                   </div>
                 </div>
               </div>
+              </ScrollRevealCard>
             )}
 
             {/* 2. CUISINES CONTEMPORAINES & ÎLOTS */}
             {(homeCategoryFilter === 'Tous' || homeCategoryFilter === 'Cuisines') && (
+              <ScrollRevealCard direction="right" distance={56} delay={0.08} rootRef={scrollContainerRef}>
               <div 
                 onClick={() => handleExploreCategory('Cuisines')}
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
@@ -889,10 +902,12 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                   </div>
                 </div>
               </div>
+              </ScrollRevealCard>
             )}
 
             {/* 3. STAFF, ROSACES & FAUX-PLAFONDS */}
             {(homeCategoryFilter === 'Tous' || homeCategoryFilter === 'Staff') && (
+              <ScrollRevealCard direction="left" distance={56} delay={0.14} rootRef={scrollContainerRef}>
               <div 
                 onClick={() => handleExploreCategory('Staff')}
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
@@ -948,10 +963,12 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                   </div>
                 </div>
               </div>
+              </ScrollRevealCard>
             )}
 
             {/* 4. BLOCS-PORTES ISOPHONIQUES */}
             {(homeCategoryFilter === 'Tous' || homeCategoryFilter === 'Portes') && (
+              <ScrollRevealCard direction="right" distance={56} delay={0} rootRef={scrollContainerRef}>
               <div 
                 onClick={() => handleExploreCategory('Portes')}
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
@@ -1007,10 +1024,12 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                   </div>
                 </div>
               </div>
+              </ScrollRevealCard>
             )}
 
             {/* 5. SUITES PARENTALES & CHAMBRES */}
             {(homeCategoryFilter === 'Tous' || homeCategoryFilter === 'Chambres') && (
+              <ScrollRevealCard direction="left" distance={56} delay={0.08} rootRef={scrollContainerRef}>
               <div 
                 onClick={() => handleExploreCategory('Chambres')}
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
@@ -1066,10 +1085,12 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                   </div>
                 </div>
               </div>
+              </ScrollRevealCard>
             )}
 
             {/* 6. BUREAUX & ESPACES DIRIGEANTS */}
             {(homeCategoryFilter === 'Tous' || homeCategoryFilter === 'Bureaux') && (
+              <ScrollRevealCard direction="right" distance={56} delay={0.14} rootRef={scrollContainerRef}>
               <div 
                 onClick={() => handleExploreCategory('Bureaux')}
                 className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
@@ -1125,35 +1146,38 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                   </div>
                 </div>
               </div>
+              </ScrollRevealCard>
             )}
 
           </div>
 
           {/* Bandeau d'invitation à découvrir la galerie complète ou demander un devis */}
-          <div className="p-6 sm:p-8 rounded-[24px] bg-gradient-to-r from-slate-900 via-[#003865] to-slate-950 text-white flex flex-col sm:flex-row items-center justify-between gap-5 border border-white/15 shadow-sm">
-            <div className="space-y-1 text-center sm:text-left">
-              <h4 className="text-lg sm:text-xl font-light text-white tracking-tight">
-                Vous avez un projet de décoration ou de rénovation à Kinshasa ?
-              </h4>
-              <p className="text-xs text-slate-300 font-light max-w-xl">
-                Parcourez nos 35+ chantiers photographiés en haute définition ou échangez directement avec notre équipe technique pour une étude personnalisée.
-              </p>
+          <ScrollRevealCard direction="left" distance={58} rootRef={scrollContainerRef}>
+            <div className="p-6 sm:p-8 rounded-[24px] bg-gradient-to-r from-slate-900 via-[#003865] to-slate-950 text-white flex flex-col sm:flex-row items-center justify-between gap-5 border border-white/15 shadow-sm">
+              <div className="space-y-1 text-center sm:text-left">
+                <h4 className="text-lg sm:text-xl font-light text-white tracking-tight">
+                  Vous avez un projet de décoration ou de rénovation à Kinshasa ?
+                </h4>
+                <p className="text-xs text-slate-300 font-light max-w-xl">
+                  Parcourez nos 35+ chantiers photographiés en haute définition ou échangez directement avec notre équipe technique pour une étude personnalisée.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-3 w-full sm:w-auto">
+                <button
+                  onClick={() => setActiveTab('realisations')}
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-full bg-white hover:bg-slate-100 text-slate-900 text-xs font-medium transition-all shadow-xs cursor-pointer text-center"
+                >
+                  Explorer tout le portfolio
+                </button>
+                <button
+                  onClick={openQuoteModal}
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-full bg-[#00D7FF] hover:bg-[#38bdf8] text-slate-950 text-xs font-semibold transition-all shadow-xs cursor-pointer text-center"
+                >
+                  Demander un devis gratuit
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-3 w-full sm:w-auto">
-              <button
-                onClick={() => setActiveTab('realisations')}
-                className="w-full sm:w-auto px-5 py-2.5 rounded-full bg-white hover:bg-slate-100 text-slate-900 text-xs font-medium transition-all shadow-xs cursor-pointer text-center"
-              >
-                Explorer tout le portfolio
-              </button>
-              <button
-                onClick={openQuoteModal}
-                className="w-full sm:w-auto px-5 py-2.5 rounded-full bg-[#00D7FF] hover:bg-[#38bdf8] text-slate-950 text-xs font-semibold transition-all shadow-xs cursor-pointer text-center"
-              >
-                Demander un devis gratuit
-              </button>
-            </div>
-          </div>
+          </ScrollRevealCard>
 
         </section>
 
@@ -1162,22 +1186,25 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
         {/* ========================================================================= */}
         <section className="space-y-10 sm:space-y-12 pt-6 border-t border-white/15">
           
-          <div className="text-center max-w-3xl mx-auto space-y-2">
-            <span className="text-xs font-bold uppercase tracking-[0.25em] text-[#00D7FF] block">
-              Architectural & Craftsmanship
-            </span>
-            <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
-              Découvrez notre savoir-faire
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-200 font-normal leading-relaxed max-w-2xl mx-auto">
-              Une maîtrise complète de l'espace intérieur où chaque matière, chaque ligne de plâtre et chaque source de lumière dialoguent harmonieusement.
-            </p>
-          </div>
+          <ScrollRevealCard direction="right" distance={48} rootRef={scrollContainerRef}>
+            <div className="text-center max-w-3xl mx-auto space-y-2">
+              <span className="text-xs font-bold uppercase tracking-[0.25em] text-[#00D7FF] block">
+                Architectural & Craftsmanship
+              </span>
+              <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
+                Découvrez notre savoir-faire
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-200 font-normal leading-relaxed max-w-2xl mx-auto">
+                Une maîtrise complète de l'espace intérieur où chaque matière, chaque ligne de plâtre et chaque source de lumière dialoguent harmonieusement.
+              </p>
+            </div>
+          </ScrollRevealCard>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8">
 
             {/* Carte 1: SALON */}
-            <div className="group rounded-[28px] overflow-hidden bg-slate-900/90 border border-white/20 shadow-2xl backdrop-blur-2xl hover:border-sky-400/50 hover:shadow-[0_20px_50px_rgba(0,100,200,0.25)] transition-all duration-500 flex flex-col justify-between">
+            <ScrollRevealCard direction="left" distance={64} rootRef={scrollContainerRef} className="h-full">
+            <div className="h-full group rounded-[28px] overflow-hidden bg-slate-900/90 border border-white/20 shadow-2xl backdrop-blur-2xl hover:border-sky-400/50 hover:shadow-[0_20px_50px_rgba(0,100,200,0.25)] transition-all duration-500 flex flex-col justify-between">
               
               {/* Photo Showcase */}
               <div className="relative h-64 sm:h-72 w-full overflow-hidden bg-slate-950">
@@ -1265,9 +1292,11 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               </div>
 
             </div>
+            </ScrollRevealCard>
 
             {/* Carte 2: CUISINE */}
-            <div className="group rounded-[28px] overflow-hidden bg-slate-900/90 border border-white/20 shadow-2xl backdrop-blur-2xl hover:border-sky-400/50 hover:shadow-[0_20px_50px_rgba(0,100,200,0.25)] transition-all duration-500 flex flex-col justify-between">
+            <ScrollRevealCard direction="right" distance={64} delay={0.08} rootRef={scrollContainerRef} className="h-full">
+            <div className="h-full group rounded-[28px] overflow-hidden bg-slate-900/90 border border-white/20 shadow-2xl backdrop-blur-2xl hover:border-sky-400/50 hover:shadow-[0_20px_50px_rgba(0,100,200,0.25)] transition-all duration-500 flex flex-col justify-between">
               
               {/* Photo Showcase */}
               <div className="relative h-64 sm:h-72 w-full overflow-hidden bg-slate-950">
@@ -1355,9 +1384,11 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               </div>
 
             </div>
+            </ScrollRevealCard>
 
             {/* Carte 3: STAFF & PLAFONDS */}
-            <div className="group rounded-[28px] overflow-hidden bg-slate-900/90 border border-white/20 shadow-2xl backdrop-blur-2xl hover:border-sky-400/50 hover:shadow-[0_20px_50px_rgba(0,100,200,0.25)] transition-all duration-500 flex flex-col justify-between">
+            <ScrollRevealCard direction="left" distance={64} rootRef={scrollContainerRef} className="h-full">
+            <div className="h-full group rounded-[28px] overflow-hidden bg-slate-900/90 border border-white/20 shadow-2xl backdrop-blur-2xl hover:border-sky-400/50 hover:shadow-[0_20px_50px_rgba(0,100,200,0.25)] transition-all duration-500 flex flex-col justify-between">
               
               {/* Photo Showcase */}
               <div className="relative h-64 sm:h-72 w-full overflow-hidden bg-slate-950">
@@ -1448,9 +1479,11 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               </div>
 
             </div>
+            </ScrollRevealCard>
 
             {/* Carte 4: PORTES & MENUISERIE */}
-            <div className="group rounded-[28px] overflow-hidden bg-slate-900/90 border border-white/20 shadow-2xl backdrop-blur-2xl hover:border-sky-400/50 hover:shadow-[0_20px_50px_rgba(0,100,200,0.25)] transition-all duration-500 flex flex-col justify-between">
+            <ScrollRevealCard direction="right" distance={64} delay={0.08} rootRef={scrollContainerRef} className="h-full">
+            <div className="h-full group rounded-[28px] overflow-hidden bg-slate-900/90 border border-white/20 shadow-2xl backdrop-blur-2xl hover:border-sky-400/50 hover:shadow-[0_20px_50px_rgba(0,100,200,0.25)] transition-all duration-500 flex flex-col justify-between">
               
               {/* Photo Showcase */}
               <div className="relative h-64 sm:h-72 w-full overflow-hidden bg-slate-950">
@@ -1538,6 +1571,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               </div>
 
             </div>
+            </ScrollRevealCard>
 
           </div>
         </section>
@@ -1545,27 +1579,30 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
         {/* ========================================================================= */}
         {/* 5. NOS SERVICES (Ce que ICDD fait pour ses clients)                       */}
         {/* ========================================================================= */}
+        <ScrollRevealCard direction="left" distance={52} amount={0.08} rootRef={scrollContainerRef}>
         <section className="bg-slate-900/90 backdrop-blur-2xl p-6 sm:p-8 lg:p-10 rounded-[28px] border border-white/20 shadow-2xl space-y-6 text-white">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div className="space-y-1">
-              <span className="text-xs font-bold uppercase tracking-[0.25em] text-[#00D7FF] block">
-                Expertise & Métiers
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                Nos services
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-200 font-normal">
-                Ce que ICDD conçoit et réalise pour sublimer votre cadre de vie à Kinshasa.
-              </p>
-            </div>
+          <ScrollRevealCard direction="right" distance={36} delay={0.05} rootRef={scrollContainerRef}>
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div className="space-y-1">
+                <span className="text-xs font-bold uppercase tracking-[0.25em] text-[#00D7FF] block">
+                  Expertise & Métiers
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                  Nos services
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-200 font-normal">
+                  Ce que ICDD conçoit et réalise pour sublimer votre cadre de vie à Kinshasa.
+                </p>
+              </div>
 
-            <button
-              onClick={() => setActiveTab('services')}
-              className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#005EA6] to-[#0077c8] hover:from-[#006ec4] text-white text-xs font-bold transition-all shadow-md cursor-pointer whitespace-nowrap border border-sky-400/40 hover:scale-105 active:scale-95"
-            >
-              Découvrir nos services
-            </button>
-          </div>
+              <button
+                onClick={() => setActiveTab('services')}
+                className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#005EA6] to-[#0077c8] hover:from-[#006ec4] text-white text-xs font-bold transition-all shadow-md cursor-pointer whitespace-nowrap border border-sky-400/40 hover:scale-105 active:scale-95"
+              >
+                Découvrir nos services
+              </button>
+            </div>
+          </ScrollRevealCard>
 
           {/* 4 Core Pillars */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
@@ -1595,67 +1632,79 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               const isExpanded = !!openServiceHeroDetails[idx];
 
               return (
-                <div
+                <ScrollRevealCard
                   key={idx}
-                  onClick={() => setActiveTab('services')}
-                  className="p-5 sm:p-6 rounded-2xl bg-slate-950/70 hover:bg-slate-950/95 border border-white/15 hover:border-sky-400/50 transition-all cursor-pointer space-y-3 shadow-lg group"
+                  direction={idx % 2 === 0 ? 'left' : 'right'}
+                  distance={44}
+                  delay={idx * 0.08}
+                  rootRef={scrollContainerRef}
+                  className="h-full"
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="w-10 h-10 rounded-xl bg-[#005EA6]/30 border border-sky-400/40 text-sky-200 flex items-center justify-center shadow-sm group-hover:scale-110 group-hover:bg-[#005EA6] group-hover:text-white transition-all">
-                      <IconComp className="w-4 h-4 sm:w-5 sm:h-5" />
+                  <div
+                    onClick={() => setActiveTab('services')}
+                    className="h-full p-5 sm:p-6 rounded-2xl bg-slate-950/70 hover:bg-slate-950/95 border border-white/15 hover:border-sky-400/50 transition-all cursor-pointer space-y-3 shadow-lg group"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="w-10 h-10 rounded-xl bg-[#005EA6]/30 border border-sky-400/40 text-sky-200 flex items-center justify-center shadow-sm group-hover:scale-110 group-hover:bg-[#005EA6] group-hover:text-white transition-all">
+                        <IconComp className="w-4 h-4 sm:w-5 sm:h-5" />
+                      </div>
+
+                      {/* Mobile toggle button */}
+                      <button
+                        type="button"
+                        onClick={(e) => toggleServiceHeroDetails(idx, e)}
+                        className="sm:hidden px-2.5 py-1 rounded-full text-[10px] text-sky-200 bg-white/10 border border-white/20 flex items-center gap-1 active:scale-95"
+                      >
+                        <span>{isExpanded ? 'Moins' : 'Détail'}</span>
+                        <ChevronDown className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                      </button>
                     </div>
 
-                    {/* Mobile toggle button */}
-                    <button
-                      type="button"
-                      onClick={(e) => toggleServiceHeroDetails(idx, e)}
-                      className="sm:hidden px-2.5 py-1 rounded-full text-[10px] text-sky-200 bg-white/10 border border-white/20 flex items-center gap-1 active:scale-95"
-                    >
-                      <span>{isExpanded ? 'Moins' : 'Détail'}</span>
-                      <ChevronDown className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
-                    </button>
+                    <h4 className="text-base font-bold text-white group-hover:text-sky-200 transition-colors">
+                      {srv.title}
+                    </h4>
+
+                    {/* Description */}
+                    <p className={`text-xs text-slate-200 leading-relaxed font-light ${
+                      isExpanded ? 'block' : 'hidden sm:block'
+                    }`}>
+                      {srv.desc}
+                    </p>
                   </div>
-
-                  <h4 className="text-base font-bold text-white group-hover:text-sky-200 transition-colors">
-                    {srv.title}
-                  </h4>
-
-                  {/* Description */}
-                  <p className={`text-xs text-slate-200 leading-relaxed font-light ${
-                    isExpanded ? 'block' : 'hidden sm:block'
-                  }`}>
-                    {srv.desc}
-                  </p>
-                </div>
+                </ScrollRevealCard>
               );
             })}
           </div>
         </section>
+        </ScrollRevealCard>
 
         {/* ========================================================================= */}
         {/* 6. SHOP (Matériaux / produits disponibles à la vente – Distinction nette)  */}
         {/* ========================================================================= */}
+        <ScrollRevealCard direction="right" distance={52} amount={0.08} rootRef={scrollContainerRef}>
         <section className="bg-slate-900/90 backdrop-blur-2xl p-6 sm:p-8 lg:p-10 rounded-[28px] border border-white/20 shadow-2xl space-y-6 text-white">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div className="space-y-1">
-              <span className="text-xs font-bold uppercase tracking-[0.25em] text-[#00D7FF] block">
-                Matériaux & Mobilier
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                Le Shop ICDD
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-200 font-normal">
-                Achetez directement vos peintures haut de gamme, blocs-portes, éléments de cuisine et corniches.
-              </p>
-            </div>
+          <ScrollRevealCard direction="left" distance={36} delay={0.05} rootRef={scrollContainerRef}>
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div className="space-y-1">
+                <span className="text-xs font-bold uppercase tracking-[0.25em] text-[#00D7FF] block">
+                  Matériaux & Mobilier
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                  Le Shop ICDD
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-200 font-normal">
+                  Achetez directement vos peintures haut de gamme, blocs-portes, éléments de cuisine et corniches.
+                </p>
+              </div>
 
-            <button
-              onClick={() => setActiveTab('shop')}
-              className="px-5 py-2.5 rounded-full bg-white hover:bg-slate-100 text-slate-950 text-xs font-bold transition-all shadow-md cursor-pointer whitespace-nowrap hover:scale-105 active:scale-95"
-            >
-              Voir tout le Shop
-            </button>
-          </div>
+              <button
+                onClick={() => setActiveTab('shop')}
+                className="px-5 py-2.5 rounded-full bg-white hover:bg-slate-100 text-slate-950 text-xs font-bold transition-all shadow-md cursor-pointer whitespace-nowrap hover:scale-105 active:scale-95"
+              >
+                Voir tout le Shop
+              </button>
+            </div>
+          </ScrollRevealCard>
 
           {/* 4 Shop Products Preview Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 sm:gap-5">
@@ -1685,35 +1734,44 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 image: resolvedHomeConfig.shopPreviewImages.staff || ICDD_ASSETS.sp8
               }
             ].map((prod, idx) => (
-              <div
+              <ScrollRevealCard
                 key={idx}
-                onClick={() => setActiveTab('shop')}
-                className="group relative rounded-2xl overflow-hidden border border-white/20 hover:border-sky-400/50 shadow-md hover:shadow-[0_12px_30px_rgba(0,100,200,0.3)] cursor-pointer transition-all duration-500 h-48 sm:h-56 lg:h-64 flex flex-col justify-end p-4 text-white bg-slate-950"
+                direction={idx % 2 === 0 ? 'left' : 'right'}
+                distance={44}
+                delay={idx * 0.08}
+                rootRef={scrollContainerRef}
               >
-                <img
-                  src={prod.image}
-                  alt={prod.title}
-                  className="absolute inset-0 w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
-                  referrerPolicy="no-referrer"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
+                <div
+                  onClick={() => setActiveTab('shop')}
+                  className="group relative rounded-2xl overflow-hidden border border-white/20 hover:border-sky-400/50 shadow-md hover:shadow-[0_12px_30px_rgba(0,100,200,0.3)] cursor-pointer transition-all duration-500 h-48 sm:h-56 lg:h-64 flex flex-col justify-end p-4 text-white bg-slate-950"
+                >
+                  <img
+                    src={prod.image}
+                    alt={prod.title}
+                    className="absolute inset-0 w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
 
-                <div className="relative z-10 space-y-1">
-                  <h4 className="text-xs sm:text-sm font-bold tracking-tight text-white group-hover:text-sky-200 transition-colors">
-                    {prod.title}
-                  </h4>
-                  <p className="text-[10px] sm:text-[11px] text-slate-200 font-light line-clamp-1">
-                    {prod.desc}
-                  </p>
+                  <div className="relative z-10 space-y-1">
+                    <h4 className="text-xs sm:text-sm font-bold tracking-tight text-white group-hover:text-sky-200 transition-colors">
+                      {prod.title}
+                    </h4>
+                    <p className="text-[10px] sm:text-[11px] text-slate-200 font-light line-clamp-1">
+                      {prod.desc}
+                    </p>
+                  </div>
                 </div>
-              </div>
+              </ScrollRevealCard>
             ))}
           </div>
         </section>
+        </ScrollRevealCard>
 
         {/* ========================================================================= */}
         {/* 7. CONTACT / DEMANDE DE DEVIS (Parlons de votre projet)                   */}
         {/* ========================================================================= */}
+        <ScrollRevealCard direction="left" distance={60} amount={0.1} rootRef={scrollContainerRef}>
         <section className="bg-gradient-to-r from-slate-950 via-slate-900 to-[#003865] backdrop-blur-2xl p-6 sm:p-8 lg:p-10 rounded-[28px] border border-white/20 shadow-2xl flex flex-col md:flex-row items-center justify-between gap-6 text-white">
           <div className="space-y-1.5 text-center md:text-left max-w-xl">
             <span className="text-xs font-bold uppercase tracking-[0.25em] text-[#00D7FF] block">
@@ -1747,6 +1805,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
             </button>
           </div>
         </section>
+        </ScrollRevealCard>
 
         </div>
         </div>
