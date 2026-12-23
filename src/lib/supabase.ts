@@ -57,91 +57,121 @@ const KNOWN_PUBLIC_BUCKETS = [
   'media',
 ];
 
+// Cache Supabase bucket probe so uploads don't stall on 7 sequential 404s every time
+let cachedBucketProbe: { checked: boolean; available: string[] } = {
+  checked: false,
+  available: [],
+};
+
+export function resetSupabaseBucketCache(): void {
+  cachedBucketProbe = { checked: false, available: [] };
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string' && reader.result.length > 0) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Le fichier sélectionné est vide ou illisible.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Impossible de lire ce fichier image.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () =>
+      reject(new Error('Format image non pris en charge par le navigateur (essayez JPG, PNG ou WEBP).'));
+    img.src = src;
+  });
+}
+
 /**
- * Resize and compress an image client-side so that even large phone photos fit safely
- * inside Firestore documents when no public Supabase Storage bucket is provisioned.
+ * Resize and compress an image client-side using universal JPEG encoding so that
+ * large smartphone photos always compress quickly and fit safely inside Firestore documents.
  */
 async function compressImageToDataUrl(
   file: File,
-  maxDim: number = 1280,
-  maxDataUrlBytes: number = 180 * 1024
+  maxDim: number = 1200,
+  maxDataUrlBytes: number = 170 * 1024
 ): Promise<{ dataUrl: string; byteSize: number }> {
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
     throw new Error('Compression image indisponible dans cet environnement.');
   }
 
-  return new Promise((resolve, reject) => {
-    const objectUrl = URL.createObjectURL(file);
-    const img = new Image();
-
-    img.onload = () => {
-      try {
-        const naturalW = img.naturalWidth || img.width || maxDim;
-        const naturalH = img.naturalHeight || img.height || maxDim;
-        let currentMaxDim = Math.min(maxDim, Math.max(naturalW, naturalH));
-        const attempts: Array<{ dim: number; quality: number; type: string }> = [
-          { dim: currentMaxDim, quality: 0.8, type: 'image/webp' },
-          { dim: currentMaxDim, quality: 0.65, type: 'image/webp' },
-          { dim: Math.min(currentMaxDim, 1024), quality: 0.6, type: 'image/jpeg' },
-          { dim: Math.min(currentMaxDim, 840), quality: 0.52, type: 'image/jpeg' },
-          { dim: Math.min(currentMaxDim, 640), quality: 0.44, type: 'image/jpeg' },
-        ];
-
-        let lastResult = '';
-        for (const step of attempts) {
-          const scale = Math.min(1, step.dim / Math.max(naturalW, naturalH));
-          const targetW = Math.max(1, Math.round(naturalW * scale));
-          const targetH = Math.max(1, Math.round(naturalH * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = targetW;
-          canvas.height = targetH;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            URL.revokeObjectURL(objectUrl);
-            reject(new Error('Impossible d’initialiser la compression canvas.'));
-            return;
-          }
-          ctx.drawImage(img, 0, 0, targetW, targetH);
-          const candidate = canvas.toDataURL(step.type, step.quality);
-          lastResult = candidate;
-          if (candidate.length <= maxDataUrlBytes) {
-            URL.revokeObjectURL(objectUrl);
-            resolve({ dataUrl: candidate, byteSize: candidate.length });
-            return;
-          }
-        }
-
-        URL.revokeObjectURL(objectUrl);
-        if (lastResult && lastResult.length <= 240 * 1024) {
-          resolve({ dataUrl: lastResult, byteSize: lastResult.length });
-          return;
-        }
-        reject(
-          new Error(
-            `Image trop complexe après compression (${Math.round(lastResult.length / 1024)} Ko). Utilisez une image plus légère ou créez le bucket Supabase "icdd-storage".`
-          )
-        );
-      } catch (err) {
-        URL.revokeObjectURL(objectUrl);
-        reject(err instanceof Error ? err : new Error('Erreur lors de la compression image.'));
-      }
-    };
-
-    img.onerror = () => {
+  let objectUrl: string | null = null;
+  let img: HTMLImageElement;
+  try {
+    objectUrl = URL.createObjectURL(file);
+    img = await loadImageElement(objectUrl);
+  } catch {
+    if (objectUrl) {
       URL.revokeObjectURL(objectUrl);
-      reject(new Error('Impossible de lire cette image. Vérifiez le format (JPG, PNG, WEBP).'));
-    };
+      objectUrl = null;
+    }
+    const rawDataUrl = await readFileAsDataUrl(file);
+    img = await loadImageElement(rawDataUrl);
+  }
 
-    img.src = objectUrl;
-  });
+  try {
+    const naturalW = img.naturalWidth || img.width || maxDim;
+    const naturalH = img.naturalHeight || img.height || maxDim;
+    const baseMaxDim = Math.min(maxDim, Math.max(naturalW, naturalH));
+    const attempts: Array<{ dim: number; quality: number }> = [
+      { dim: baseMaxDim, quality: 0.8 },
+      { dim: Math.min(baseMaxDim, 1080), quality: 0.7 },
+      { dim: Math.min(baseMaxDim, 960), quality: 0.62 },
+      { dim: Math.min(baseMaxDim, 800), quality: 0.56 },
+      { dim: Math.min(baseMaxDim, 640), quality: 0.48 },
+      { dim: Math.min(baseMaxDim, 480), quality: 0.42 },
+    ];
+
+    let lastResult = '';
+    for (const step of attempts) {
+      const scale = Math.min(1, step.dim / Math.max(naturalW, naturalH));
+      const targetW = Math.max(1, Math.round(naturalW * scale));
+      const targetH = Math.max(1, Math.round(naturalH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Impossible d’initialiser la compression canvas.');
+      }
+      // Fill white background before JPEG export so transparent PNGs never turn black
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      const candidate = canvas.toDataURL('image/jpeg', step.quality);
+      lastResult = candidate;
+      if (candidate.length <= maxDataUrlBytes) {
+        return { dataUrl: candidate, byteSize: candidate.length };
+      }
+    }
+
+    if (lastResult && lastResult.length <= 240 * 1024) {
+      return { dataUrl: lastResult, byteSize: lastResult.length };
+    }
+    throw new Error(
+      `Image trop complexe après compression (${Math.round(lastResult.length / 1024)} Ko). Choisissez une photo plus simple ou plus petite.`
+    );
+  } finally {
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
 }
 
 /**
- * Upload a file directly to Supabase Storage.
- * Attempts to upload to the standard public buckets ('icdd-storage', 'shop', 'images', etc.).
- * If no public bucket exists yet, images are automatically resized/compressed to a compact
- * Firestore-safe Data URL unless `options.disallowBase64Fallback` is true.
- * NOTE (Musala): Never use the Base64 fallback or public buckets for confidential private Musala files.
+ * Upload a file directly to Supabase Storage when a public bucket is actually available.
+ * If no public bucket exists (cached after the first check so uploads stay instant),
+ * images are immediately resized/compressed to a compact JPEG Data URL safe for Firestore.
  */
 export async function uploadFileToSupabase(
   file: File,
@@ -166,15 +196,38 @@ export async function uploadFileToSupabase(
   const cleanName = file.name.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 30);
   const fileName = `${folder}/${Date.now()}_${cleanName}.${fileExt}`;
 
-  // List of potential buckets to try (never includes musala-private)
-  const candidateBuckets =
+  const requestedBuckets =
     allowedBuckets && allowedBuckets.length > 0
       ? allowedBuckets
       : [preferredBucket, ...KNOWN_PUBLIC_BUCKETS];
-  const uniqueBuckets = Array.from(new Set(candidateBuckets)).filter((b) => b !== 'musala-private');
+  const uniqueRequested = Array.from(new Set(requestedBuckets)).filter((b) => b !== 'musala-private');
 
+  // If we already know Supabase has zero buckets, skip the 7x404 network wait immediately
   let lastUploadError = '';
-  for (const bucketName of uniqueBuckets) {
+  if (!cachedBucketProbe.checked) {
+    try {
+      const { data, error } = await supabase.storage.listBuckets();
+      if (!error && Array.isArray(data)) {
+        cachedBucketProbe = {
+          checked: true,
+          available: data.map((b) => b.name),
+        };
+      } else {
+        cachedBucketProbe = { checked: true, available: [] };
+        lastUploadError = error?.message || 'Buckets Supabase non accessibles';
+      }
+    } catch (err) {
+      cachedBucketProbe = { checked: true, available: [] };
+      lastUploadError = err instanceof Error ? err.message : 'Erreur réseau Supabase';
+    }
+  }
+
+  const candidateBuckets =
+    cachedBucketProbe.available.length > 0
+      ? uniqueRequested.filter((b) => cachedBucketProbe.available.includes(b))
+      : [];
+
+  for (const bucketName of candidateBuckets) {
     try {
       const { data, error } = await supabase.storage
         .from(bucketName)
@@ -212,18 +265,19 @@ export async function uploadFileToSupabase(
     );
   }
 
-  const isImage = file.type.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(file.name);
+  const isImage =
+    file.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(file.name);
   if (isImage) {
     const compressed = await compressImageToDataUrl(
       file,
-      options?.maxFallbackDim ?? 1280,
-      options?.maxFallbackBytes ?? 180 * 1024
+      options?.maxFallbackDim ?? 1200,
+      options?.maxFallbackBytes ?? 170 * 1024
     );
     return {
       url: compressed.dataUrl,
       source: 'fallback',
       byteSize: compressed.byteSize,
-      fallbackReason: lastUploadError || 'Bucket Supabase non trouvé',
+      fallbackReason: lastUploadError || 'Bucket Supabase non configuré',
     };
   }
 
@@ -233,20 +287,13 @@ export async function uploadFileToSupabase(
     );
   }
 
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = reader.result as string;
-      resolve({
-        url: result,
-        source: 'fallback',
-        byteSize: result.length,
-        fallbackReason: lastUploadError || 'Bucket Supabase non trouvé',
-      });
-    };
-    reader.onerror = () => reject(new Error('Impossible de lire le fichier localement.'));
-    reader.readAsDataURL(file);
-  });
+  const dataUrl = await readFileAsDataUrl(file);
+  return {
+    url: dataUrl,
+    source: 'fallback',
+    byteSize: dataUrl.length,
+    fallbackReason: lastUploadError || 'Bucket Supabase non configuré',
+  };
 }
 
 export async function checkSupabaseStorageConnection(): Promise<{
@@ -258,6 +305,7 @@ export async function checkSupabaseStorageConnection(): Promise<{
   try {
     const { data, error } = await supabase.storage.listBuckets();
     if (error) {
+      cachedBucketProbe = { checked: true, available: [] };
       return {
         connected: true,
         hasUploadableBucket: false,
@@ -266,6 +314,7 @@ export async function checkSupabaseStorageConnection(): Promise<{
       };
     }
     const bucketNames = data ? data.map((b) => b.name) : [];
+    cachedBucketProbe = { checked: true, available: bucketNames };
     const hasUploadableBucket = bucketNames.some((b) => KNOWN_PUBLIC_BUCKETS.includes(b));
     return {
       connected: true,
@@ -273,9 +322,10 @@ export async function checkSupabaseStorageConnection(): Promise<{
       buckets: bucketNames,
       message: hasUploadableBucket
         ? `${bucketNames.length} bucket(s) Supabase actif(s) (${bucketNames.join(', ')}).`
-        : 'Aucun bucket public Supabase détecté : les images importées sont automatiquement compressées pour Firestore.',
+        : 'Aucun bucket public Supabase détecté : compression JPEG instantanée activée pour sauvegarder vos images dans Firestore.',
     };
   } catch (err: any) {
+    cachedBucketProbe = { checked: true, available: [] };
     return {
       connected: false,
       hasUploadableBucket: false,

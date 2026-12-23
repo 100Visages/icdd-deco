@@ -15,7 +15,6 @@ import {
   Save,
   Sparkles,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -25,11 +24,13 @@ import {
   HomepageHeroSlide,
   Project,
   SiteSlide,
+  SiteSlidePlacement,
 } from '../../types';
 import { uploadFileToSupabase } from '../../lib/supabase';
 import { DEFAULT_HOMEPAGE_CONFIG } from '../../utils/useAppData';
 import { buildRealisationPhotosFromProjects } from '../../data/projects';
 import { AdminSlidesManager } from './AdminSlidesManager';
+import { ImageUploadButton } from './ImageUploadButton';
 
 interface AdminHomepageTabProps {
   config: ReturnType<typeof import('../../utils/useAppData').mergeHomepageConfig>;
@@ -122,6 +123,8 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
   const [draft, setDraft] = useState<HomepageConfig>(config);
   const [saving, setSaving] = useState(false);
   const [uploadingKey, setUploadingKey] = useState<string | null>(null);
+  const [uploadNotice, setUploadNotice] = useState<{ key: string; text: string; tone: 'success' | 'error' } | null>(null);
+  const [autoCreateSignal, setAutoCreateSignal] = useState<{ placement: SiteSlidePlacement; nonce: number } | null>(null);
   const [seedingRealisations, setSeedingRealisations] = useState(false);
 
   // Domain Showcase quick manager state
@@ -135,12 +138,18 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     setDraft(config);
   }, [config]);
 
+  const openCreateSlideForm = (placement: SiteSlidePlacement = 'accueil_hero') => {
+    setSubTab('slides');
+    setAutoCreateSignal({ placement, nonce: Date.now() });
+  };
+
   const uploadAndSet = async (
     key: string,
     file: File,
     onDone: (url: string) => void
   ) => {
     setUploadingKey(key);
+    setUploadNotice(null);
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', 'homepage', undefined, {
         maxFallbackDim: 1024,
@@ -148,14 +157,16 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
       });
       onDone(res.url);
       const sizeKb = Math.round((res.byteSize || res.url.length) / 1024);
-      onNotify(
+      const msg =
         res.source === 'supabase'
           ? 'Image importée sur Supabase. Cliquez sur « Enregistrer la Home Page » pour publier.'
-          : `Image optimisée (${sizeKb} Ko, sans bucket Supabase). Cliquez sur « Enregistrer la Home Page » pour publier.`,
-        'success'
-      );
+          : `Image compressée en JPEG (${sizeKb} Ko). Cliquez sur « Enregistrer la Home Page » pour publier.`;
+      setUploadNotice({ key, text: msg, tone: 'success' });
+      onNotify(msg, 'success');
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Erreur import image.', 'error');
+      const msg = err instanceof Error ? err.message : 'Erreur import image.';
+      setUploadNotice({ key, text: msg, tone: 'error' });
+      onNotify(msg, 'error');
     } finally {
       setUploadingKey(null);
     }
@@ -220,24 +231,25 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     setShowDomainForm(true);
   };
 
-  const handleUploadDomainImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleUploadDomainImage = async (file: File) => {
     setDomainUploading(true);
+    setUploadNotice(null);
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', 'realisations');
       setDomainForm((prev) => ({ ...prev, coverImage: res.url }));
-      onNotify(
+      const sizeKb = Math.round((res.byteSize || res.url.length) / 1024);
+      const msg =
         res.source === 'supabase'
           ? 'Photo téléversée sur Supabase.'
-          : `Photo optimisée (${Math.round((res.byteSize || res.url.length) / 1024)} Ko) — aucun bucket Supabase actif.`,
-        'success'
-      );
+          : `Photo compressée en JPEG (${sizeKb} Ko).`;
+      setUploadNotice({ key: 'domain-modal', text: msg, tone: 'success' });
+      onNotify(msg, 'success');
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Erreur import photo.', 'error');
+      const msg = err instanceof Error ? err.message : 'Erreur import photo.';
+      setUploadNotice({ key: 'domain-modal', text: msg, tone: 'error' });
+      onNotify(msg, 'error');
     } finally {
       setDomainUploading(false);
-      e.target.value = '';
     }
   };
 
@@ -288,18 +300,6 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     setDraft((prev) => ({ ...prev, heroSlides: next }));
   };
 
-  const addSlide = () => {
-    const newSlide: HomepageHeroSlide = {
-      id: `hero-custom-${Date.now()}`,
-      title: 'Nouvelle réalisation mise en avant',
-      subtitle: 'Architecture intérieure & décoration sur mesure à Kinshasa.',
-      category: 'Déco Maison • Signature',
-      location: 'Gombe, Kinshasa',
-      image: draft.accueilBackgroundImage || DEFAULT_HOMEPAGE_CONFIG.accueilBackgroundImage,
-    };
-    setDraft((prev) => ({ ...prev, heroSlides: [...slides, newSlide] }));
-  };
-
   const removeSlide = (idx: number) => {
     if (slides.length <= 1) return;
     setDraft((prev) => ({
@@ -336,28 +336,38 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
           </p>
         </div>
 
-        {subTab !== 'domains' && subTab !== 'slides' && (
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleReset}
-              disabled={saving}
-              className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Réinitialiser
-            </button>
-            <button
-              type="button"
-              onClick={handleSaveDraft}
-              disabled={saving || loading}
-              className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-lg disabled:opacity-50"
-            >
-              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              Enregistrer la Home Page
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => openCreateSlideForm('accueil_hero')}
+            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Créer un slide
+          </button>
+          {subTab !== 'domains' && subTab !== 'slides' && (
+            <>
+              <button
+                type="button"
+                onClick={handleReset}
+                disabled={saving}
+                className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Réinitialiser
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveDraft}
+                disabled={saving || loading}
+                className="px-4 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-lg disabled:opacity-50"
+              >
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                Enregistrer la Home Page
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Sub-navigation */}
@@ -413,21 +423,19 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                   placeholder="URL de l'image de fond"
                   className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
                 />
-                <label className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0">
-                  {uploadingKey === 'bg' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                  Importer
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) uploadAndSet('bg', f, (url) => setDraft((p) => ({ ...p, accueilBackgroundImage: url })));
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
+                <ImageUploadButton
+                  uploading={uploadingKey === 'bg'}
+                  onFileSelected={(f) =>
+                    uploadAndSet('bg', f, (url) => setDraft((p) => ({ ...p, accueilBackgroundImage: url })))
+                  }
+                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                />
               </div>
+              {uploadNotice?.key === 'bg' && (
+                <p className={`text-[11px] ${uploadNotice.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                  {uploadNotice.text}
+                </p>
+              )}
             </div>
 
             {/* Hero mobile principal */}
@@ -451,27 +459,25 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                   placeholder="URL photo principale mobile"
                   className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
                 />
-                <label className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0">
-                  {uploadingKey === 'mobileHero' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                  Importer
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) uploadAndSet('mobileHero', f, (url) => setDraft((p) => ({ ...p, mobileHeroMainImage: url })));
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
+                <ImageUploadButton
+                  uploading={uploadingKey === 'mobileHero'}
+                  onFileSelected={(f) =>
+                    uploadAndSet('mobileHero', f, (url) => setDraft((p) => ({ ...p, mobileHeroMainImage: url })))
+                  }
+                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                />
               </div>
+              {uploadNotice?.key === 'mobileHero' && (
+                <p className={`text-[11px] ${uploadNotice.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                  {uploadNotice.text}
+                </p>
+              )}
             </div>
           </div>
 
           {/* Diaporama Hero */}
           <div className="rounded-2xl bg-slate-900/80 border border-white/10 p-5 space-y-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="text-sm font-bold text-white">Diaporama Hero (Desktop & Séquence Mobile)</h4>
                 <p className="text-xs text-slate-400">
@@ -480,8 +486,8 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
               </div>
               <button
                 type="button"
-                onClick={addSlide}
-                className="px-3.5 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                onClick={() => openCreateSlideForm('accueil_hero')}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" /> Ajouter un slide
               </button>
@@ -541,21 +547,19 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                       placeholder="URL image"
                       className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-xs text-white"
                     />
-                    <label className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1 cursor-pointer shrink-0">
-                      {uploadingKey === `slide-${idx}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
-                      Importer
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) uploadAndSet(`slide-${idx}`, f, (url) => updateSlide(idx, { image: url }));
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
+                    <ImageUploadButton
+                      uploading={uploadingKey === `slide-${idx}`}
+                      onFileSelected={(f) =>
+                        uploadAndSet(`slide-${idx}`, f, (url) => updateSlide(idx, { image: url }))
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
+                    />
                   </div>
+                  {uploadNotice?.key === `slide-${idx}` && (
+                    <p className={`text-[11px] ${uploadNotice.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                      {uploadNotice.text}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>
@@ -570,6 +574,7 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
           loading={siteSlidesLoading}
           rulesError={siteSlidesError}
           realisations={realisations}
+          autoCreateSignal={autoCreateSignal}
           onSaveSlide={onSaveSiteSlide}
           onDeleteSlide={onDeleteSiteSlide}
           onNotify={onNotify}
@@ -646,21 +651,17 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                           placeholder="URL image"
                           className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-xs text-white"
                         />
-                        <label className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1 cursor-pointer shrink-0">
-                          {uploadingKey === `univ-${key}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
-                          Importer
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) uploadAndSet(`univ-${key}`, f, (url) => setField('image', url));
-                              e.target.value = '';
-                            }}
-                          />
-                        </label>
+                        <ImageUploadButton
+                          uploading={uploadingKey === `univ-${key}`}
+                          onFileSelected={(f) => uploadAndSet(`univ-${key}`, f, (url) => setField('image', url))}
+                          className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
+                        />
                       </div>
+                      {uploadNotice?.key === `univ-${key}` && (
+                        <p className={`text-[11px] ${uploadNotice.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                          {uploadNotice.text}
+                        </p>
+                      )}
                     </div>
                   </div>
                 );
@@ -700,27 +701,25 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                         }
                         className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-900 border border-white/10 text-[11px] text-white"
                       />
-                      <label className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] text-white inline-flex items-center cursor-pointer">
-                        {uploadingKey === `sf-${item.key}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) {
-                              uploadAndSet(`sf-${item.key}`, f, (url) =>
-                                setDraft((p) => ({
-                                  ...p,
-                                  savoirFaireImages: { ...(p.savoirFaireImages || {}), [item.key]: url },
-                                }))
-                              );
-                            }
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
+                      <ImageUploadButton
+                        uploading={uploadingKey === `sf-${item.key}`}
+                        label="Importer"
+                        onFileSelected={(f) =>
+                          uploadAndSet(`sf-${item.key}`, f, (url) =>
+                            setDraft((p) => ({
+                              ...p,
+                              savoirFaireImages: { ...(p.savoirFaireImages || {}), [item.key]: url },
+                            }))
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
+                      />
                     </div>
+                    {uploadNotice?.key === `sf-${item.key}` && (
+                      <p className={`text-[10px] ${uploadNotice.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                        {uploadNotice.text}
+                      </p>
+                    )}
                   </div>
                 );
               })}
@@ -759,27 +758,25 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                         }
                         className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-900 border border-white/10 text-[11px] text-white"
                       />
-                      <label className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] text-white inline-flex items-center cursor-pointer">
-                        {uploadingKey === `shop-${item.key}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) {
-                              uploadAndSet(`shop-${item.key}`, f, (url) =>
-                                setDraft((p) => ({
-                                  ...p,
-                                  shopPreviewImages: { ...(p.shopPreviewImages || {}), [item.key]: url },
-                                }))
-                              );
-                            }
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
+                      <ImageUploadButton
+                        uploading={uploadingKey === `shop-${item.key}`}
+                        label="Importer"
+                        onFileSelected={(f) =>
+                          uploadAndSet(`shop-${item.key}`, f, (url) =>
+                            setDraft((p) => ({
+                              ...p,
+                              shopPreviewImages: { ...(p.shopPreviewImages || {}), [item.key]: url },
+                            }))
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
+                      />
                     </div>
+                    {uploadNotice?.key === `shop-${item.key}` && (
+                      <p className={`text-[10px] ${uploadNotice.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                        {uploadNotice.text}
+                      </p>
+                    )}
                   </div>
                 );
               })}
@@ -1022,12 +1019,17 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                     placeholder="https://... ou importer"
                     className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
                   />
-                  <label className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0">
-                    {domainUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                    Importer
-                    <input type="file" accept="image/*" onChange={handleUploadDomainImage} className="hidden" />
-                  </label>
+                  <ImageUploadButton
+                    uploading={domainUploading}
+                    onFileSelected={handleUploadDomainImage}
+                    className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                  />
                 </div>
+                {uploadNotice?.key === 'domain-modal' && (
+                  <p className={`mt-1 text-[11px] ${uploadNotice.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                    {uploadNotice.text}
+                  </p>
+                )}
                 {domainForm.coverImage && (
                   <img
                     src={domainForm.coverImage}

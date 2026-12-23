@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -15,11 +15,15 @@ import {
   RefreshCw,
   Save,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import { NavTab, Project, SiteSlide, SiteSlidePlacement } from '../../types';
-import { checkSupabaseStorageConnection, uploadFileToSupabase } from '../../lib/supabase';
+import {
+  checkSupabaseStorageConnection,
+  resetSupabaseBucketCache,
+  uploadFileToSupabase,
+} from '../../lib/supabase';
+import { ImageUploadButton } from './ImageUploadButton';
 
 export const SLIDE_PLACEMENT_OPTIONS: Array<{
   value: SiteSlidePlacement;
@@ -50,6 +54,7 @@ interface AdminSlidesManagerProps {
   loading: boolean;
   rulesError: string | null;
   realisations: Project[];
+  autoCreateSignal?: { placement: SiteSlidePlacement; nonce: number } | null;
   onSaveSlide: (slide: Omit<SiteSlide, 'updatedAt' | 'updatedBy'>) => Promise<string>;
   onDeleteSlide: (slideId: string) => Promise<void>;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
@@ -79,6 +84,7 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
   loading,
   rulesError,
   realisations,
+  autoCreateSignal,
   onSaveSlide,
   onDeleteSlide,
   onNotify,
@@ -88,7 +94,8 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
   const [draft, setDraft] = useState<SlideDraft>(() => makeEmptySlide(0, 'accueil_middle'));
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [uploadMeta, setUploadMeta] = useState<string | null>(null);
+  const [uploadMeta, setUploadMeta] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState(false);
   const [storageStatus, setStorageStatus] = useState<{
     checked: boolean;
@@ -96,7 +103,10 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
     message: string;
   }>({ checked: false, hasUploadableBucket: false, message: 'Vérification du stockage…' });
 
-  const refreshStorageStatus = async () => {
+  const formCardRef = useRef<HTMLDivElement | null>(null);
+
+  const refreshStorageStatus = async (forceReset = false) => {
+    if (forceReset) resetSupabaseBucketCache();
     setStorageStatus({ checked: false, hasUploadableBucket: false, message: 'Vérification du stockage…' });
     const res = await checkSupabaseStorageConnection();
     setStorageStatus({
@@ -107,23 +117,32 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
   };
 
   useEffect(() => {
-    refreshStorageStatus();
+    refreshStorageStatus(false);
   }, []);
 
-  const filteredSlides = useMemo(() => {
-    return slides
-      .filter((s) => placementFilter === 'all' || s.placement === placementFilter)
-      .sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
-  }, [slides, placementFilter]);
+  const scrollToForm = () => {
+    setTimeout(() => {
+      formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
 
-  const openCreate = () => {
+  const openCreate = (forcedPlacement?: SiteSlidePlacement) => {
     const defPlacement: SiteSlidePlacement =
-      placementFilter === 'all' ? 'accueil_middle' : placementFilter;
+      forcedPlacement || (placementFilter === 'all' ? 'accueil_middle' : placementFilter);
     setDraft(makeEmptySlide(slides.length, defPlacement));
     setUploadMeta(null);
+    setFormError(null);
     setPreviewError(false);
     setShowForm(true);
+    scrollToForm();
   };
+
+  useEffect(() => {
+    if (autoCreateSignal?.nonce) {
+      openCreate(autoCreateSignal.placement);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoCreateSignal?.nonce]);
 
   const openEdit = (s: SiteSlide) => {
     setDraft({
@@ -141,58 +160,73 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
       published: s.published !== false,
     });
     setUploadMeta(null);
+    setFormError(null);
     setPreviewError(false);
     setShowForm(true);
+    scrollToForm();
   };
 
-  const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const filteredSlides = useMemo(() => {
+    return slides
+      .filter((s) => placementFilter === 'all' || s.placement === placementFilter)
+      .sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
+  }, [slides, placementFilter]);
+
+  const handleFileSelected = async (file: File) => {
     setUploading(true);
     setPreviewError(false);
+    setFormError(null);
+    setUploadMeta(null);
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', 'slides', undefined, {
-        maxFallbackDim: 1280,
-        maxFallbackBytes: 180 * 1024,
+        maxFallbackDim: 1200,
+        maxFallbackBytes: 170 * 1024,
       });
       setDraft((prev) => ({ ...prev, image: res.url }));
       const sizeKb = Math.round((res.byteSize || res.url.length) / 1024);
       if (res.source === 'supabase') {
-        setUploadMeta(`Importée sur Supabase (${res.bucket}) · ${sizeKb} Ko`);
-        onNotify('Image importée sur Supabase Storage.', 'success');
+        const msg = `Image importée sur Supabase (${res.bucket}) · ${sizeKb} Ko`;
+        setUploadMeta({ text: msg, tone: 'success' });
+        onNotify(msg, 'success');
       } else {
-        setUploadMeta(`Optimisée & compressée pour Firestore · ${sizeKb} Ko`);
-        onNotify(`Image importée et compressée (${sizeKb} Ko) pour sauvegarde Firestore.`, 'success');
+        const msg = `Image importée et compressée en JPEG (${sizeKb} Ko) — prête à publier.`;
+        setUploadMeta({ text: msg, tone: 'success' });
+        onNotify(msg, 'success');
       }
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Erreur import image.', 'error');
+      const msg = err instanceof Error ? err.message : 'Erreur import image.';
+      setUploadMeta({ text: msg, tone: 'error' });
+      onNotify(msg, 'error');
     } finally {
       setUploading(false);
-      e.target.value = '';
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     if (!draft.title.trim()) {
-      onNotify('Le titre du slide est obligatoire.', 'error');
+      setFormError('Le titre du slide est obligatoire.');
       return;
     }
     if (!draft.image.trim()) {
-      onNotify('Importez une image ou renseignez une URL valide.', 'error');
+      setFormError('Importez une image depuis votre appareil ou renseignez une URL valide.');
       return;
     }
     if (draft.image.trim().length > 250000) {
-      onNotify('Image trop lourde (> 250 Ko). Importez-la via le bouton « Importer » pour la compresser.', 'error');
+      setFormError('Image trop lourde (> 250 Ko). Cliquez sur « Importer » pour la compresser automatiquement.');
       return;
     }
     setSaving(true);
     try {
       await onSaveSlide(draft);
       setShowForm(false);
-      onNotify(draft.id ? 'Slide mis à jour.' : 'Nouveau slide créé et enregistré.', 'success');
+      setUploadMeta(null);
+      onNotify(draft.id ? 'Slide mis à jour et publié.' : 'Nouveau slide créé et publié.', 'success');
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Erreur sauvegarde slide.', 'error');
+      const msg = err instanceof Error ? err.message : 'Erreur sauvegarde slide.';
+      setFormError(msg);
+      onNotify(msg, 'error');
     } finally {
       setSaving(false);
     }
@@ -245,7 +279,7 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
         </div>
         <button
           type="button"
-          onClick={refreshStorageStatus}
+          onClick={() => refreshStorageStatus(true)}
           className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
         >
           <RefreshCw className="w-3 h-3" />
@@ -266,13 +300,259 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
         </div>
         <button
           type="button"
-          onClick={openCreate}
+          onClick={() => openCreate()}
           className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-lg"
         >
           <Plus className="w-4 h-4" />
           Créer un slide
         </button>
       </div>
+
+      {/* INLINE Create / Edit Form (always visible, never clipped by overflow/iframe/z-index) */}
+      {showForm && (
+        <div
+          ref={formCardRef}
+          className="rounded-2xl bg-slate-900 border-2 border-sky-400/50 shadow-2xl overflow-hidden text-slate-100"
+        >
+          <div className="px-5 py-3.5 bg-slate-950/70 border-b border-white/10 flex items-center justify-between gap-3">
+            <div>
+              <h4 className="text-sm font-extrabold text-white">
+                {draft.id ? 'Modifier le slide' : 'Nouveau slide personnalisé'}
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                Choisissez l’emplacement, importez votre photo puis cliquez sur « Publier le slide ».
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowForm(false)}
+              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white cursor-pointer"
+              aria-label="Fermer le formulaire"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmit} className="p-5 space-y-4">
+            {formError && (
+              <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-3.5 py-2.5 text-xs text-rose-200 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>{formError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Emplacement du slide *
+                </label>
+                <select
+                  value={draft.placement}
+                  onChange={(e) =>
+                    setDraft((p) => ({ ...p, placement: e.target.value as SiteSlidePlacement }))
+                  }
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white"
+                >
+                  {SLIDE_PLACEMENT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label} — {opt.hint}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Titre *</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={140}
+                  value={draft.title}
+                  onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))}
+                  placeholder="Ex: Offre spéciale Rénovation Salon"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Image du slide *
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={draft.image}
+                  onChange={(e) => {
+                    setPreviewError(false);
+                    setUploadMeta(null);
+                    setDraft((p) => ({ ...p, image: e.target.value }));
+                  }}
+                  placeholder="Collez une URL https://... ou cliquez sur « Importer une image »"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white"
+                />
+                <ImageUploadButton
+                  onFileSelected={handleFileSelected}
+                  uploading={uploading}
+                  label="Importer une image"
+                />
+              </div>
+              {uploadMeta && (
+                <p
+                  className={`text-[11px] mt-1.5 font-medium ${
+                    uploadMeta.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {uploadMeta.text}
+                </p>
+              )}
+              {draft.image && (
+                <div className="mt-2.5 relative h-40 rounded-xl overflow-hidden bg-slate-950 border border-white/10">
+                  {previewError ? (
+                    <div className="h-full flex items-center justify-center text-xs text-rose-300 px-4 text-center">
+                      Aperçu impossible — vérifiez l’URL ou importez une photo JPG / PNG / WEBP depuis votre appareil.
+                    </div>
+                  ) : (
+                    <img
+                      src={draft.image}
+                      alt="Aperçu du slide"
+                      onError={() => setPreviewError(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">Sous-titre</label>
+              <textarea
+                rows={2}
+                maxLength={300}
+                value={draft.subtitle}
+                onChange={(e) => setDraft((p) => ({ ...p, subtitle: e.target.value }))}
+                placeholder="Texte court affiché sous le titre..."
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white resize-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Badge / Catégorie</label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={draft.category}
+                  onChange={(e) => setDraft((p) => ({ ...p, category: e.target.value }))}
+                  placeholder="Ex: Nouveauté"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Lieu / Adresse</label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={draft.location}
+                  onChange={(e) => setDraft((p) => ({ ...p, location: e.target.value }))}
+                  placeholder="Gombe, Kinshasa"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Bouton (optionnel)
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={draft.ctaLabel || ''}
+                  onChange={(e) => setDraft((p) => ({ ...p, ctaLabel: e.target.value }))}
+                  placeholder="Ex: Découvrir"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Page cible du bouton
+                </label>
+                <select
+                  value={draft.ctaTarget || 'realisations'}
+                  onChange={(e) =>
+                    setDraft((p) => ({ ...p, ctaTarget: e.target.value as NavTab }))
+                  }
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white"
+                >
+                  {CTA_TARGET_OPTIONS.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+              <div className="flex items-center gap-3">
+                <label className="text-xs font-semibold text-slate-300 shrink-0">Ordre :</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  value={draft.displayOrder}
+                  onChange={(e) =>
+                    setDraft((p) => ({ ...p, displayOrder: Number(e.target.value) || 0 }))
+                  }
+                  className="w-24 px-3 py-1.5 rounded-xl bg-slate-950 border border-white/15 text-xs text-white"
+                />
+                <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer ml-2">
+                  <input
+                    type="checkbox"
+                    checked={draft.published !== false}
+                    onChange={(e) => setDraft((p) => ({ ...p, published: e.target.checked }))}
+                  />
+                  Publié
+                </label>
+              </div>
+
+              {draft.placement === 'accueil_hero' && realisations.length > 0 && (
+                <div>
+                  <select
+                    value={draft.projectId || ''}
+                    onChange={(e) => setDraft((p) => ({ ...p, projectId: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white"
+                  >
+                    <option value="">Réalisation liée (optionnel)</option>
+                    {realisations.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="pt-3 border-t border-white/10 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                className="px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-xs font-semibold text-slate-300 cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={saving || uploading}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                {draft.id ? 'Enregistrer les modifications' : 'Publier le slide'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Placement filter pills */}
       <div className="flex flex-wrap gap-1.5">
@@ -318,9 +598,14 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
           <p className="text-sm font-semibold text-slate-200">
             Aucun slide personnalisé pour cet emplacement.
           </p>
-          <p className="text-xs text-slate-400">
-            Cliquez sur « Créer un slide » pour publier un visuel sur l’Accueil ou n’importe quelle autre page.
-          </p>
+          <button
+            type="button"
+            onClick={() => openCreate()}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Créer mon premier slide
+          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -350,7 +635,7 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
                   <span className="font-mono text-sky-300">Ordre #{slide.displayOrder}</span>
                   {slide.image?.startsWith('data:') && (
                     <span className="px-1.5 py-0.5 rounded bg-slate-950/80 border border-white/15 text-[10px] text-slate-300">
-                      Compressé ({Math.round(slide.image.length / 1024)} Ko)
+                      JPEG ({Math.round(slide.image.length / 1024)} Ko)
                     </span>
                   )}
                 </div>
@@ -439,238 +724,6 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
               </div>
             </div>
           ))}
-        </div>
-      )}
-
-      {/* Create / Edit Modal */}
-      {showForm && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm">
-          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 border border-white/15 shadow-2xl text-slate-100">
-            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between sticky top-0 bg-slate-900 z-10">
-              <h4 className="text-sm font-bold text-white">
-                {draft.id ? 'Modifier le slide' : 'Créer un nouveau slide'}
-              </h4>
-              <button
-                type="button"
-                onClick={() => setShowForm(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="p-5 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Emplacement du slide *
-                </label>
-                <select
-                  value={draft.placement}
-                  onChange={(e) =>
-                    setDraft((p) => ({ ...p, placement: e.target.value as SiteSlidePlacement }))
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
-                >
-                  {SLIDE_PLACEMENT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label} — {opt.hint}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Image du slide *
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={draft.image}
-                    onChange={(e) => {
-                      setPreviewError(false);
-                      setDraft((p) => ({ ...p, image: e.target.value }));
-                    }}
-                    placeholder="https://... ou cliquez sur Importer"
-                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
-                  />
-                  <label className="px-3.5 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] border border-sky-400/40 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0">
-                    {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                    Importer
-                    <input type="file" accept="image/*" onChange={handleUploadImage} className="hidden" />
-                  </label>
-                </div>
-                {uploadMeta && (
-                  <p className="text-[11px] text-emerald-300 mt-1">{uploadMeta}</p>
-                )}
-                {draft.image && (
-                  <div className="mt-2 relative h-36 rounded-xl overflow-hidden bg-slate-950 border border-white/10">
-                    {previewError ? (
-                      <div className="h-full flex items-center justify-center text-xs text-rose-300 px-4 text-center">
-                        Aperçu impossible — vérifiez l’URL ou importez une image locale.
-                      </div>
-                    ) : (
-                      <img
-                        src={draft.image}
-                        alt="Aperçu du slide"
-                        onError={() => setPreviewError(true)}
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Titre *</label>
-                <input
-                  type="text"
-                  required
-                  maxLength={140}
-                  value={draft.title}
-                  onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))}
-                  placeholder="Ex: Offre spéciale Rénovation Salon"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Sous-titre</label>
-                <textarea
-                  rows={2}
-                  maxLength={300}
-                  value={draft.subtitle}
-                  onChange={(e) => setDraft((p) => ({ ...p, subtitle: e.target.value }))}
-                  placeholder="Texte court affiché sous le titre..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white resize-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Badge / Catégorie</label>
-                  <input
-                    type="text"
-                    maxLength={80}
-                    value={draft.category}
-                    onChange={(e) => setDraft((p) => ({ ...p, category: e.target.value }))}
-                    placeholder="Ex: Nouveauté • Signature"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Lieu / Adresse</label>
-                  <input
-                    type="text"
-                    maxLength={120}
-                    value={draft.location}
-                    onChange={(e) => setDraft((p) => ({ ...p, location: e.target.value }))}
-                    placeholder="Gombe, Kinshasa"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Texte du bouton (optionnel)
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={60}
-                    value={draft.ctaLabel || ''}
-                    onChange={(e) => setDraft((p) => ({ ...p, ctaLabel: e.target.value }))}
-                    placeholder="Ex: Découvrir"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Page cible du bouton
-                  </label>
-                  <select
-                    value={draft.ctaTarget || 'realisations'}
-                    onChange={(e) =>
-                      setDraft((p) => ({ ...p, ctaTarget: e.target.value as NavTab }))
-                    }
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
-                  >
-                    {CTA_TARGET_OPTIONS.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Ordre d’affichage
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={10000}
-                    value={draft.displayOrder}
-                    onChange={(e) =>
-                      setDraft((p) => ({ ...p, displayOrder: Number(e.target.value) || 0 }))
-                    }
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
-                  />
-                </div>
-                {draft.placement === 'accueil_hero' && realisations.length > 0 && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Réalisation liée (optionnel)
-                    </label>
-                    <select
-                      value={draft.projectId || ''}
-                      onChange={(e) => setDraft((p) => ({ ...p, projectId: e.target.value }))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
-                    >
-                      <option value="">— Aucune —</option>
-                      {realisations.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.title}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
-
-              <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.published !== false}
-                  onChange={(e) => setDraft((p) => ({ ...p, published: e.target.checked }))}
-                />
-                Publier immédiatement ce slide
-              </label>
-
-              <div className="pt-3 border-t border-white/10 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowForm(false)}
-                  className="px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-xs font-semibold text-slate-300 cursor-pointer"
-                >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving || uploading}
-                  className="px-5 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
-                >
-                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                  {draft.id ? 'Enregistrer' : 'Publier le slide'}
-                </button>
-              </div>
-            </form>
-          </div>
         </div>
       )}
     </div>
