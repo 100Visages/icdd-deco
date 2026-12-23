@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   Database,
   Edit3,
   Eye,
@@ -121,11 +122,17 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
 }) => {
   const [subTab, setSubTab] = useState<SubTab>('hero');
   const [draft, setDraft] = useState<HomepageConfig>(config);
+  const [isDirty, setIsDirty] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploadingKey, setUploadingKey] = useState<string | null>(null);
   const [uploadNotice, setUploadNotice] = useState<{ key: string; text: string; tone: 'success' | 'error' } | null>(null);
   const [autoCreateSignal, setAutoCreateSignal] = useState<{ placement: SiteSlidePlacement; nonce: number } | null>(null);
   const [seedingRealisations, setSeedingRealisations] = useState(false);
+
+  const isDirtyRef = useRef(false);
+  const draftRef = useRef<HomepageConfig>(config);
+  draftRef.current = draft;
 
   // Domain Showcase quick manager state
   const [selectedDomain, setSelectedDomain] = useState<HomepageDomainKey>('Décoration');
@@ -135,8 +142,41 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
   const [domainUploading, setDomainUploading] = useState(false);
 
   useEffect(() => {
-    setDraft(config);
+    if (!isDirtyRef.current) {
+      setDraft(config);
+      draftRef.current = config;
+    }
   }, [config]);
+
+  const markDirty = (dirty: boolean) => {
+    isDirtyRef.current = dirty;
+    setIsDirty(dirty);
+  };
+
+  const commitDraft = (updater: (prev: HomepageConfig) => HomepageConfig) => {
+    const next = updater(draftRef.current);
+    draftRef.current = next;
+    markDirty(true);
+    setSaveError(null);
+    setDraft(next);
+    return next;
+  };
+
+  const discardDraft = () => {
+    markDirty(false);
+    setSaveError(null);
+    setUploadNotice(null);
+    draftRef.current = config;
+    setDraft(config);
+  };
+
+  const estimatedDocBytes = useMemo(() => {
+    try {
+      return new Blob([JSON.stringify(draft)]).size;
+    } catch {
+      return 0;
+    }
+  }, [draft]);
 
   const openCreateSlideForm = (placement: SiteSlidePlacement = 'accueil_hero') => {
     setSubTab('slides');
@@ -146,26 +186,45 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
   const uploadAndSet = async (
     key: string,
     file: File,
-    onDone: (url: string) => void
+    applyUrl: (prev: HomepageConfig, url: string) => HomepageConfig
   ) => {
     setUploadingKey(key);
     setUploadNotice(null);
+    setSaveError(null);
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', 'homepage', undefined, {
-        maxFallbackDim: 1024,
-        maxFallbackBytes: 110 * 1024,
+        maxFallbackDim: 960,
+        maxFallbackBytes: 75 * 1024,
       });
-      onDone(res.url);
       const sizeKb = Math.round((res.byteSize || res.url.length) / 1024);
+      const nextDraft = applyUrl(draftRef.current, res.url);
+      draftRef.current = nextDraft;
+      setDraft(nextDraft);
+
+      const nextBytes = new Blob([JSON.stringify(nextDraft)]).size;
+      if (nextBytes > 950 * 1024) {
+        markDirty(true);
+        const msg = `Image compressée (${sizeKb} Ko), mais le bloc Accueil atteint ${Math.round(nextBytes / 1024)} Ko / 950 Ko max Firestore. Utilisez « Slides multi-pages » pour ajouter d’autres images sans limite.`;
+        setUploadNotice({ key, text: msg, tone: 'error' });
+        setSaveError(msg);
+        onNotify(msg, 'error');
+        return;
+      }
+
+      // Immediately persist explicit uploaded photo to Firestore so it is never lost on refresh
+      await onSaveConfig(nextDraft);
+      markDirty(false);
       const msg =
         res.source === 'supabase'
-          ? 'Image importée sur Supabase. Cliquez sur « Enregistrer la Home Page » pour publier.'
-          : `Image compressée en JPEG (${sizeKb} Ko). Cliquez sur « Enregistrer la Home Page » pour publier.`;
+          ? `Image téléversée sur Supabase et enregistrée en direct (${Math.round(nextBytes / 1024)} Ko / 950 Ko).`
+          : `Image compressée en JPEG (${sizeKb} Ko) et enregistrée dans Firestore (${Math.round(nextBytes / 1024)} Ko / 950 Ko).`;
       setUploadNotice({ key, text: msg, tone: 'success' });
       onNotify(msg, 'success');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Erreur import image.';
+      markDirty(true);
+      const msg = err instanceof Error ? err.message : 'Erreur import / sauvegarde image.';
       setUploadNotice({ key, text: msg, tone: 'error' });
+      setSaveError(msg);
       onNotify(msg, 'error');
     } finally {
       setUploadingKey(null);
@@ -173,20 +232,24 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
   };
 
   const handleSaveDraft = async () => {
-    const estimatedBytes = new Blob([JSON.stringify(draft)]).size;
+    const currentDraft = draftRef.current;
+    const estimatedBytes = new Blob([JSON.stringify(currentDraft)]).size;
     if (estimatedBytes > 950 * 1024) {
-      onNotify(
-        `Configuration trop lourde (${Math.round(estimatedBytes / 1024)} Ko > 950 Ko) pour un seul document Firestore. Utilisez « Slides multi-pages » ou configurez le bucket Supabase.`,
-        'error'
-      );
+      const msg = `Configuration trop lourde (${Math.round(estimatedBytes / 1024)} Ko > 950 Ko) pour un seul document Firestore. Utilisez « Slides multi-pages » pour les slides supplémentaires.`;
+      setSaveError(msg);
+      onNotify(msg, 'error');
       return;
     }
     setSaving(true);
+    setSaveError(null);
     try {
-      await onSaveConfig(draft);
-      onNotify("Configuration de la page d'accueil enregistrée.", 'success');
+      await onSaveConfig(currentDraft);
+      markDirty(false);
+      onNotify("Configuration de la page d'accueil enregistrée dans Firestore.", 'success');
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.', 'error');
+      const msg = err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.';
+      setSaveError(msg);
+      onNotify(msg, 'error');
     } finally {
       setSaving(false);
     }
@@ -194,12 +257,17 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
 
   const handleReset = async () => {
     setSaving(true);
+    setSaveError(null);
     try {
       await onResetConfig();
+      markDirty(false);
+      draftRef.current = DEFAULT_HOMEPAGE_CONFIG;
       setDraft(DEFAULT_HOMEPAGE_CONFIG);
       onNotify('Images par défaut restaurées.', 'success');
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Erreur réinitialisation.', 'error');
+      const msg = err instanceof Error ? err.message : 'Erreur réinitialisation.';
+      setSaveError(msg);
+      onNotify(msg, 'error');
     } finally {
       setSaving(false);
     }
@@ -295,17 +363,23 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
   const slides = draft.heroSlides || DEFAULT_HOMEPAGE_CONFIG.heroSlides;
 
   const updateSlide = (idx: number, patch: Partial<HomepageHeroSlide>) => {
-    const next = [...slides];
-    next[idx] = { ...next[idx], ...patch };
-    setDraft((prev) => ({ ...prev, heroSlides: next }));
+    commitDraft((prev) => {
+      const currentSlides = prev.heroSlides || DEFAULT_HOMEPAGE_CONFIG.heroSlides;
+      const next = [...currentSlides];
+      next[idx] = { ...next[idx], ...patch };
+      return { ...prev, heroSlides: next };
+    });
   };
 
   const removeSlide = (idx: number) => {
-    if (slides.length <= 1) return;
-    setDraft((prev) => ({
-      ...prev,
-      heroSlides: slides.filter((_, i) => i !== idx),
-    }));
+    commitDraft((prev) => {
+      const currentSlides = prev.heroSlides || DEFAULT_HOMEPAGE_CONFIG.heroSlides;
+      if (currentSlides.length <= 1) return prev;
+      return {
+        ...prev,
+        heroSlides: currentSlides.filter((_, i) => i !== idx),
+      };
+    });
   };
 
   return (
@@ -370,6 +444,61 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
         </div>
       </div>
 
+      {/* Persistence info & live error/unsaved banner */}
+      {subTab !== 'domains' && subTab !== 'slides' && (
+        <div className="space-y-2">
+          <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-sky-100">
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              Les photos importées ici sont <strong>sauvegardées automatiquement dans Firestore</strong> en temps réel (elles ne modifient pas les fichiers du code source).
+            </span>
+            <span
+              className={`font-mono font-bold px-2 py-0.5 rounded border ${
+                estimatedDocBytes > 750 * 1024
+                  ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                  : 'bg-slate-950/60 border-white/10 text-sky-200'
+              }`}
+            >
+              {Math.round(estimatedDocBytes / 1024)} Ko / 950 Ko
+            </span>
+          </div>
+
+          {saveError && (
+            <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-4 py-3 flex items-start gap-2.5 text-xs text-rose-100">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{saveError}</span>
+            </div>
+          )}
+
+          {isDirty && (
+            <div className="rounded-xl bg-amber-500/15 border border-amber-400/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100">
+              <span className="font-semibold">
+                Modifications texte/URL non enregistrées.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={discardDraft}
+                  disabled={saving}
+                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveDraft}
+                  disabled={saving}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] text-[11px] font-bold text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
+                  Enregistrer
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Sub-navigation */}
       <div className="flex flex-wrap items-center gap-2">
         {[
@@ -419,14 +548,14 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                 <input
                   type="text"
                   value={draft.accueilBackgroundImage || ''}
-                  onChange={(e) => setDraft({ ...draft, accueilBackgroundImage: e.target.value })}
+                  onChange={(e) => commitDraft((p) => ({ ...p, accueilBackgroundImage: e.target.value }))}
                   placeholder="URL de l'image de fond"
                   className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
                 />
                 <ImageUploadButton
                   uploading={uploadingKey === 'bg'}
                   onFileSelected={(f) =>
-                    uploadAndSet('bg', f, (url) => setDraft((p) => ({ ...p, accueilBackgroundImage: url })))
+                    uploadAndSet('bg', f, (p, url) => ({ ...p, accueilBackgroundImage: url }))
                   }
                   className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
                 />
@@ -455,14 +584,14 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                 <input
                   type="text"
                   value={draft.mobileHeroMainImage || ''}
-                  onChange={(e) => setDraft({ ...draft, mobileHeroMainImage: e.target.value })}
+                  onChange={(e) => commitDraft((p) => ({ ...p, mobileHeroMainImage: e.target.value }))}
                   placeholder="URL photo principale mobile"
                   className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
                 />
                 <ImageUploadButton
                   uploading={uploadingKey === 'mobileHero'}
                   onFileSelected={(f) =>
-                    uploadAndSet('mobileHero', f, (url) => setDraft((p) => ({ ...p, mobileHeroMainImage: url })))
+                    uploadAndSet('mobileHero', f, (p, url) => ({ ...p, mobileHeroMainImage: url }))
                   }
                   className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
                 />
@@ -550,7 +679,12 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                     <ImageUploadButton
                       uploading={uploadingKey === `slide-${idx}`}
                       onFileSelected={(f) =>
-                        uploadAndSet(`slide-${idx}`, f, (url) => updateSlide(idx, { image: url }))
+                        uploadAndSet(`slide-${idx}`, f, (prev, url) => {
+                          const currentSlides = prev.heroSlides || DEFAULT_HOMEPAGE_CONFIG.heroSlides;
+                          const next = [...currentSlides];
+                          next[idx] = { ...next[idx], image: url };
+                          return { ...prev, heroSlides: next };
+                        })
                       }
                       className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
                     />
@@ -599,7 +733,7 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                   ...(draft.universeOverrides?.[key] || {}),
                 };
                 const setField = (field: string, value: string) => {
-                  setDraft((prev) => ({
+                  commitDraft((prev) => ({
                     ...prev,
                     universeOverrides: {
                       ...(prev.universeOverrides || {}),
@@ -653,7 +787,18 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                         />
                         <ImageUploadButton
                           uploading={uploadingKey === `univ-${key}`}
-                          onFileSelected={(f) => uploadAndSet(`univ-${key}`, f, (url) => setField('image', url))}
+                          onFileSelected={(f) =>
+                            uploadAndSet(`univ-${key}`, f, (prev, url) => ({
+                              ...prev,
+                              universeOverrides: {
+                                ...(prev.universeOverrides || {}),
+                                [key]: {
+                                  ...(prev.universeOverrides?.[key] || DEFAULT_HOMEPAGE_CONFIG.universeOverrides[key]),
+                                  image: url,
+                                },
+                              },
+                            }))
+                          }
                           className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
                         />
                       </div>
@@ -694,7 +839,7 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                         type="text"
                         value={imgVal}
                         onChange={(e) =>
-                          setDraft((p) => ({
+                          commitDraft((p) => ({
                             ...p,
                             savoirFaireImages: { ...(p.savoirFaireImages || {}), [item.key]: e.target.value },
                           }))
@@ -705,12 +850,10 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                         uploading={uploadingKey === `sf-${item.key}`}
                         label="Importer"
                         onFileSelected={(f) =>
-                          uploadAndSet(`sf-${item.key}`, f, (url) =>
-                            setDraft((p) => ({
-                              ...p,
-                              savoirFaireImages: { ...(p.savoirFaireImages || {}), [item.key]: url },
-                            }))
-                          )
+                          uploadAndSet(`sf-${item.key}`, f, (p, url) => ({
+                            ...p,
+                            savoirFaireImages: { ...(p.savoirFaireImages || {}), [item.key]: url },
+                          }))
                         }
                         className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
                       />
@@ -751,7 +894,7 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                         type="text"
                         value={imgVal}
                         onChange={(e) =>
-                          setDraft((p) => ({
+                          commitDraft((p) => ({
                             ...p,
                             shopPreviewImages: { ...(p.shopPreviewImages || {}), [item.key]: e.target.value },
                           }))
@@ -762,12 +905,10 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                         uploading={uploadingKey === `shop-${item.key}`}
                         label="Importer"
                         onFileSelected={(f) =>
-                          uploadAndSet(`shop-${item.key}`, f, (url) =>
-                            setDraft((p) => ({
-                              ...p,
-                              shopPreviewImages: { ...(p.shopPreviewImages || {}), [item.key]: url },
-                            }))
-                          )
+                          uploadAndSet(`shop-${item.key}`, f, (p, url) => ({
+                            ...p,
+                            shopPreviewImages: { ...(p.shopPreviewImages || {}), [item.key]: url },
+                          }))
                         }
                         className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
                       />

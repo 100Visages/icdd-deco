@@ -243,7 +243,9 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
     setCurrentSlideIndex((prev) => (prev + 1) % heroRealisationSlides.length);
   };
 
-  const currentHeroSlide = heroRealisationSlides[currentSlideIndex];
+  const safeSlideIndex =
+    heroRealisationSlides.length > 0 ? currentSlideIndex % heroRealisationSlides.length : 0;
+  const currentHeroSlide = heroRealisationSlides[safeSlideIndex] || heroRealisationSlides[0];
 
   const handleExploreCategory = (cat: RealisationCategory) => {
     if (onSelectCategory) {
@@ -274,7 +276,9 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
             
             {/* Photos de réalisations prestigieuses d'ICDD (Séquence alternée de 2 photos) */}
             {heroMobilePhotos.map((photo, idx) => {
-              const isSelected = idx === currentHeroPhotoIdx;
+              const safeMobileIdx =
+                heroMobilePhotos.length > 0 ? currentHeroPhotoIdx % heroMobilePhotos.length : 0;
+              const isSelected = idx === safeMobileIdx;
               const isVisible = mobileMediaMode === 'photo' && isSelected;
               return (
                 <img

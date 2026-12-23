@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   collection,
   onSnapshot,
@@ -1529,7 +1529,7 @@ export function useHomepageConfig() {
     return () => unsub();
   }, []);
 
-  const config = mergeHomepageConfig(rawConfig);
+  const config = useMemo(() => mergeHomepageConfig(rawConfig), [rawConfig]);
 
   const saveHomepageConfig = async (next: HomepageConfig) => {
     const actorUid = auth.currentUser?.uid || '';
@@ -1545,13 +1545,13 @@ export function useHomepageConfig() {
       updatedAt: serverTimestamp(),
     });
     await setDoc(HOMEPAGE_CONFIG_REF(), cleaned, { merge: true });
-    await logMusalaActivity({
+    logMusalaActivity({
       action: 'homepage_config.save',
       resourceType: 'app_settings',
       resourceId: 'homepage_config',
       details: "Mise à jour de la configuration visuelle de la page d'accueil",
       actorRole: 'admin',
-    });
+    }).catch(() => {});
   };
 
   const resetHomepageConfig = async () => {

@@ -57,14 +57,22 @@ const KNOWN_PUBLIC_BUCKETS = [
   'media',
 ];
 
-// Cache Supabase bucket probe so uploads don't stall on 7 sequential 404s every time
-let cachedBucketProbe: { checked: boolean; available: string[] } = {
+// Cache Supabase bucket probe so uploads don't stall on repeated 404s,
+// while NOT relying solely on listBuckets() (publishable keys often get [] from RLS).
+let cachedBucketProbe: {
+  checked: boolean;
+  activeBucket: string | null;
+  available: string[];
+  allMissing: boolean;
+} = {
   checked: false,
+  activeBucket: null,
   available: [],
+  allMissing: false,
 };
 
 export function resetSupabaseBucketCache(): void {
-  cachedBucketProbe = { checked: false, available: [] };
+  cachedBucketProbe = { checked: false, activeBucket: null, available: [], allMissing: false };
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -202,30 +210,19 @@ export async function uploadFileToSupabase(
       : [preferredBucket, ...KNOWN_PUBLIC_BUCKETS];
   const uniqueRequested = Array.from(new Set(requestedBuckets)).filter((b) => b !== 'musala-private');
 
-  // If we already know Supabase has zero buckets, skip the 7x404 network wait immediately
+  // If we already proved all candidate buckets returned 404 in this session, skip the repeat wait.
+  // Note: we intentionally do NOT short-circuit when listBuckets() returns [] because Supabase
+  // hides storage.buckets from anon/publishable keys via RLS even when a public bucket exists.
   let lastUploadError = '';
-  if (!cachedBucketProbe.checked) {
-    try {
-      const { data, error } = await supabase.storage.listBuckets();
-      if (!error && Array.isArray(data)) {
-        cachedBucketProbe = {
-          checked: true,
-          available: data.map((b) => b.name),
-        };
-      } else {
-        cachedBucketProbe = { checked: true, available: [] };
-        lastUploadError = error?.message || 'Buckets Supabase non accessibles';
-      }
-    } catch (err) {
-      cachedBucketProbe = { checked: true, available: [] };
-      lastUploadError = err instanceof Error ? err.message : 'Erreur réseau Supabase';
-    }
-  }
+  const candidateBuckets = cachedBucketProbe.allMissing
+    ? []
+    : cachedBucketProbe.activeBucket && uniqueRequested.includes(cachedBucketProbe.activeBucket)
+    ? [cachedBucketProbe.activeBucket, ...uniqueRequested.filter((b) => b !== cachedBucketProbe.activeBucket)]
+    : cachedBucketProbe.available.length > 0
+    ? uniqueRequested.filter((b) => cachedBucketProbe.available.includes(b))
+    : uniqueRequested;
 
-  const candidateBuckets =
-    cachedBucketProbe.available.length > 0
-      ? uniqueRequested.filter((b) => cachedBucketProbe.available.includes(b))
-      : [];
+  let onlyNotFound = candidateBuckets.length > 0;
 
   for (const bucketName of candidateBuckets) {
     try {
@@ -238,6 +235,12 @@ export async function uploadFileToSupabase(
         });
 
       if (!error && data?.path) {
+        cachedBucketProbe = {
+          checked: true,
+          activeBucket: bucketName,
+          available: Array.from(new Set([...cachedBucketProbe.available, bucketName])),
+          allMissing: false,
+        };
         const { data: publicData } = supabase.storage
           .from(bucketName)
           .getPublicUrl(data.path);
@@ -253,10 +256,24 @@ export async function uploadFileToSupabase(
         }
       } else if (error?.message) {
         lastUploadError = error.message;
+        const msgLower = error.message.toLowerCase();
+        if (!msgLower.includes('bucket not found') && !msgLower.includes('not found')) {
+          onlyNotFound = false;
+        }
       }
     } catch (err) {
+      onlyNotFound = false;
       lastUploadError = err instanceof Error ? err.message : 'Erreur réseau Supabase';
     }
+  }
+
+  if (candidateBuckets.length > 0 && onlyNotFound) {
+    cachedBucketProbe = {
+      checked: true,
+      activeBucket: null,
+      available: [],
+      allMissing: true,
+    };
   }
 
   if (options?.disallowBase64Fallback) {
@@ -305,27 +322,36 @@ export async function checkSupabaseStorageConnection(): Promise<{
   try {
     const { data, error } = await supabase.storage.listBuckets();
     if (error) {
-      cachedBucketProbe = { checked: true, available: [] };
       return {
         connected: true,
-        hasUploadableBucket: false,
-        buckets: [],
-        message: 'API Supabase joignable, mais la liste des buckets est restreinte.',
+        hasUploadableBucket: Boolean(cachedBucketProbe.activeBucket),
+        buckets: cachedBucketProbe.activeBucket ? [cachedBucketProbe.activeBucket] : [],
+        message: 'Supabase joignable — la liste des buckets est masquée par sécurité (normal avec une clé publique). L’envoi sera tenté sur icdd-storage dès l’import.',
       };
     }
     const bucketNames = data ? data.map((b) => b.name) : [];
-    cachedBucketProbe = { checked: true, available: bucketNames };
-    const hasUploadableBucket = bucketNames.some((b) => KNOWN_PUBLIC_BUCKETS.includes(b));
+    const hasListedBucket = bucketNames.some((b) => KNOWN_PUBLIC_BUCKETS.includes(b));
+    if (hasListedBucket) {
+      const firstActive = bucketNames.find((b) => KNOWN_PUBLIC_BUCKETS.includes(b)) || null;
+      cachedBucketProbe = {
+        checked: true,
+        activeBucket: firstActive,
+        available: bucketNames,
+        allMissing: false,
+      };
+    }
+    const hasUploadableBucket = hasListedBucket || Boolean(cachedBucketProbe.activeBucket);
     return {
       connected: true,
       hasUploadableBucket,
-      buckets: bucketNames,
-      message: hasUploadableBucket
+      buckets: bucketNames.length > 0 ? bucketNames : cachedBucketProbe.activeBucket ? [cachedBucketProbe.activeBucket] : [],
+      message: hasListedBucket
         ? `${bucketNames.length} bucket(s) Supabase actif(s) (${bucketNames.join(', ')}).`
-        : 'Aucun bucket public Supabase détecté : compression JPEG instantanée activée pour sauvegarder vos images dans Firestore.',
+        : cachedBucketProbe.activeBucket
+        ? `Bucket Supabase actif : ${cachedBucketProbe.activeBucket}.`
+        : 'Aucun bucket public visible (icdd-storage absent ou masqué par RLS). L’app essaie d’abord Supabase puis compresse en JPEG (Firestore) en secours.',
     };
   } catch (err: any) {
-    cachedBucketProbe = { checked: true, available: [] };
     return {
       connected: false,
       hasUploadableBucket: false,
