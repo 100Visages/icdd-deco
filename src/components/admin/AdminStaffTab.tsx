@@ -102,9 +102,14 @@ export const AdminStaffTab: React.FC<AdminStaffTabProps> = ({
     try {
       const res = await uploadFileToSupabase(file, 'avatars', 'staff');
       setForm((prev) => ({ ...prev, photoUrl: res.url }));
-      onNotify('Photo importée.', 'success');
-    } catch {
-      onNotify('Erreur upload photo.', 'error');
+      onNotify(
+        res.source === 'supabase'
+          ? 'Photo téléversée sur Supabase.'
+          : `Photo optimisée (${Math.round((res.byteSize || res.url.length) / 1024)} Ko) — aucun bucket Supabase actif.`,
+        'success'
+      );
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : 'Erreur upload photo.', 'error');
     } finally {
       setUploading(false);
       e.target.value = '';

@@ -33,6 +33,7 @@ import {
   useRealisations,
   useServices,
   useShopProducts,
+  useSiteSlides,
   useStaffMembers,
 } from '../utils/useAppData';
 import {
@@ -145,6 +146,14 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     saveHomepageConfig,
     resetHomepageConfig,
   } = useHomepageConfig();
+
+  const {
+    allSlides: siteSlides,
+    loading: siteSlidesLoading,
+    rulesError: siteSlidesError,
+    saveSlide: saveSiteSlide,
+    deleteSlide: deleteSiteSlide,
+  } = useSiteSlides({ includeUnpublished: true });
 
   const {
     quotes,
@@ -606,6 +615,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
                 onSaveRealisation={saveRealisation}
                 onDeleteRealisation={deleteRealisation}
                 onSeedRealisations={seedInitialRealisations}
+                siteSlides={siteSlides}
+                siteSlidesLoading={siteSlidesLoading}
+                siteSlidesError={siteSlidesError}
+                onSaveSiteSlide={saveSiteSlide}
+                onDeleteSiteSlide={deleteSiteSlide}
                 onNotify={notify}
               />
             )}

@@ -305,13 +305,41 @@ service cloud.firestore {
         ]) &&
         data.updatedAt == request.time &&
         (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
-        (!('accueilBackgroundImage' in data) || (data.accueilBackgroundImage is string && data.accueilBackgroundImage.size() <= 2048)) &&
-        (!('mobileHeroMainImage' in data) || (data.mobileHeroMainImage is string && data.mobileHeroMainImage.size() <= 2048)) &&
+        (!('accueilBackgroundImage' in data) || (data.accueilBackgroundImage is string && data.accueilBackgroundImage.size() <= 250000)) &&
+        (!('mobileHeroMainImage' in data) || (data.mobileHeroMainImage is string && data.mobileHeroMainImage.size() <= 250000)) &&
         (!('featuredProjectId' in data) || (data.featuredProjectId is string && data.featuredProjectId.size() <= 128)) &&
         (!('heroSlides' in data) || (data.heroSlides is list && data.heroSlides.size() <= 20)) &&
         (!('universeOverrides' in data) || data.universeOverrides is map) &&
         (!('savoirFaireImages' in data) || data.savoirFaireImages is map) &&
         (!('shopPreviewImages' in data) || data.shopPreviewImages is map)
+      );
+    }
+
+    function isValidSiteSlide(data, slideId) {
+      return (
+        data.keys().hasAll([
+          'id', 'title', 'subtitle', 'category', 'location',
+          'image', 'placement', 'displayOrder', 'published', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'subtitle', 'category', 'location',
+          'image', 'placement', 'ctaLabel', 'ctaTarget', 'projectId',
+          'displayOrder', 'published', 'updatedAt', 'updatedBy'
+        ]) &&
+        data.id == slideId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.subtitle is string && data.subtitle.size() <= 300 &&
+        data.category is string && data.category.size() <= 80 &&
+        data.location is string && data.location.size() <= 120 &&
+        data.image is string && data.image.size() >= 1 && data.image.size() <= 250000 &&
+        data.placement in ['accueil_hero', 'accueil_middle', 'accueil_bottom', 'realisations', 'services', 'shop', 'contact', 'all_pages'] &&
+        (!('ctaLabel' in data) || (data.ctaLabel is string && data.ctaLabel.size() <= 60)) &&
+        (!('ctaTarget' in data) || (data.ctaTarget in ['accueil', 'realisations', 'services', 'shop', 'contact', 'connexion', 'profil', 'admin', 'musala', 'musala_client'])) &&
+        (!('projectId' in data) || (data.projectId is string && data.projectId.size() <= 128)) &&
+        data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 10000 &&
+        data.published is bool &&
+        data.updatedAt == request.time &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
       );
     }
 
@@ -868,6 +896,12 @@ service cloud.firestore {
       allow create: if isValidId(entryId) && (isAdmin() || isProjectManager()) && isValidCashEntry(incoming(), entryId);
       allow update: if false;
       allow delete: if isValidId(entryId) && (isAdmin() || isProjectManager());
+    }
+
+    match /site_slides/{slideId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(slideId) && isAdmin() && isValidSiteSlide(incoming(), slideId);
+      allow delete: if isValidId(slideId) && isAdmin();
     }
 
     match /realisation_likes/{itemId} {

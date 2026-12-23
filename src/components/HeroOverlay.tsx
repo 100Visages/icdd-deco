@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { HomepageConfig, Project, NavTab, RealisationCategory } from '../types';
+import { HomepageConfig, Project, NavTab, RealisationCategory, SiteSlide } from '../types';
 import { 
   ArrowRight, 
   Sparkles, 
@@ -33,6 +33,7 @@ import { ICDD_PROJECTS, ICDD_ASSETS } from '../data/projects';
 import { mergeHomepageConfig } from '../utils/useAppData';
 import { MobileHomeContent } from './MobileHomeContent';
 import { ScrollRevealCard } from './shared/ScrollRevealCard';
+import { SiteSlidesBanner } from './shared/SiteSlidesBanner';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
 
 interface HeroOverlayProps {
@@ -43,6 +44,7 @@ interface HeroOverlayProps {
   setActiveTab: (tab: NavTab) => void;
   onSelectCategory?: (category: RealisationCategory) => void;
   homepageConfig?: HomepageConfig | null;
+  siteSlides?: SiteSlide[];
 }
 
 export const HeroOverlay: React.FC<HeroOverlayProps> = ({
@@ -53,6 +55,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   setActiveTab,
   onSelectCategory,
   homepageConfig,
+  siteSlides = [],
 }) => {
   const resolvedHomeConfig = React.useMemo(
     () => mergeHomepageConfig(homepageConfig),
@@ -72,8 +75,24 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   const [photosShownInCycle, setPhotosShownInCycle] = useState<number>(0);
   const [mainPhotoKey, setMainPhotoKey] = useState<number>(0);
 
+  const mergedHeroSlides = React.useMemo(() => {
+    const extraHero = siteSlides
+      .filter((s) => s.published !== false && s.placement === 'accueil_hero' && s.image)
+      .sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999))
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        subtitle: s.subtitle || '',
+        category: s.category || 'ICDD • Mise en avant',
+        location: s.location || 'Kinshasa',
+        image: s.image,
+        projectId: s.projectId,
+      }));
+    return [...resolvedHomeConfig.heroSlides, ...extraHero];
+  }, [resolvedHomeConfig.heroSlides, siteSlides]);
+
   // Photos de réalisations d'exception réalisées par ICDD (pilotées par Admin)
-  const heroMobilePhotos = resolvedHomeConfig.heroSlides.map((slide) => ({
+  const heroMobilePhotos = mergedHeroSlides.map((slide) => ({
     src: slide.image,
     alt: slide.title,
     title: slide.title,
@@ -195,7 +214,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Défilement automatique avec les slides configurés par l'Admin (fallback statique si vide)
-  const heroRealisationSlides = resolvedHomeConfig.heroSlides.map((slide) => ({
+  const heroRealisationSlides = mergedHeroSlides.map((slide) => ({
     ...slide,
     targetProject:
       (slide.projectId ? projects.find((p) => p.id === slide.projectId) : undefined) || projects[0],
@@ -706,6 +725,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
           setActiveTab={setActiveTab}
           onExploreCategory={handleExploreCategory}
           homepageConfig={homepageConfig}
+          siteSlides={siteSlides}
           scrollContainerRef={scrollContainerRef}
         />
 
@@ -1180,6 +1200,12 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
           </ScrollRevealCard>
 
         </section>
+
+        <SiteSlidesBanner
+          slides={siteSlides}
+          placement="accueil_middle"
+          onNavigate={setActiveTab}
+        />
 
         {/* ========================================================================= */}
         {/* 4. DÉCOUVREZ NOTRE SAVOIR-FAIRE (Harmonisé au design actuel)             */}
@@ -1767,6 +1793,13 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
           </div>
         </section>
         </ScrollRevealCard>
+
+        <SiteSlidesBanner
+          slides={siteSlides}
+          placement="accueil_bottom"
+          includeAllPages={false}
+          onNavigate={setActiveTab}
+        />
 
         {/* ========================================================================= */}
         {/* 7. CONTACT / DEMANDE DE DEVIS (Parlons de votre projet)                   */}

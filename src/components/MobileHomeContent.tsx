@@ -25,7 +25,9 @@ import { mergeHomepageConfig, useServices, useShopProducts } from '../utils/useA
 import { useAuth } from '../context/AuthContext';
 import { buildServiceWhatsAppMessage, openWhatsAppChat } from '../utils/whatsapp';
 import { ScrollRevealCard } from './shared/ScrollRevealCard';
+import { SiteSlidesBanner } from './shared/SiteSlidesBanner';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
+import { SiteSlide } from '../types';
 
 interface MobileHomeContentProps {
   featuredProject: Project;
@@ -37,6 +39,7 @@ interface MobileHomeContentProps {
   setActiveTab: (tab: NavTab) => void;
   onExploreCategory: (cat: RealisationCategory) => void;
   homepageConfig?: HomepageConfig | null;
+  siteSlides?: SiteSlide[];
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -202,6 +205,7 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
   setActiveTab,
   onExploreCategory,
   homepageConfig,
+  siteSlides = [],
   scrollContainerRef,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -287,6 +291,12 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
 
   return (
     <div className="md:hidden w-full overflow-x-hidden space-y-10 pt-3 pb-4">
+      <SiteSlidesBanner
+        slides={siteSlides}
+        placement="accueil_middle"
+        onNavigate={setActiveTab}
+      />
+
       {/* ===================================================================== */}
       {/* CHAPITRE 01 : OUVERTURE ARCHITECTURALE & PROJET PHARE                 */}
       {/* ===================================================================== */}
@@ -1154,6 +1164,12 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
             </div>
           </footer>
         </ScrollRevealCard>
+        <SiteSlidesBanner
+          slides={siteSlides}
+          placement="accueil_bottom"
+          includeAllPages={false}
+          onNavigate={setActiveTab}
+        />
       </section>
     </div>
   );

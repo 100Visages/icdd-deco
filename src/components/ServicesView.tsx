@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { useServices } from '../utils/useAppData';
-import { ServiceItem, RealisationCategory } from '../types';
+import { ServiceItem, RealisationCategory, NavTab, SiteSlide } from '../types';
 import { buildServiceWhatsAppMessage, openWhatsAppChat } from '../utils/whatsapp';
+import { SiteSlidesBanner } from './shared/SiteSlidesBanner';
 import { 
   Compass, 
   Sparkles, 
@@ -27,6 +28,8 @@ interface ServicesViewProps {
   onSelectCategory?: (category: RealisationCategory) => void;
   openQuoteModal: () => void;
   onExploreRealisations?: () => void;
+  siteSlides?: SiteSlide[];
+  onNavigate?: (tab: NavTab) => void;
 }
 
 const iconMap: Record<string, React.ElementType> = {
@@ -42,6 +45,8 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
   onSelectCategory,
   openQuoteModal,
   onExploreRealisations,
+  siteSlides = [],
+  onNavigate,
 }) => {
   const { services } = useServices();
   // Mobile expandable service details state
@@ -80,6 +85,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
   return (
     <div id="services-view-container" className="w-full h-full min-h-0 overflow-y-auto pt-20 sm:pt-24 md:pt-28 px-3.5 sm:px-6 md:px-8 lg:px-10 pb-6 custom-scrollbar">
       <div className="w-full max-w-[1720px] 2xl:max-w-[1920px] mx-auto space-y-6 sm:space-y-10 pb-28 sm:pb-20">
+        <SiteSlidesBanner slides={siteSlides} placement="services" onNavigate={onNavigate} />
 
         {/* Hero Banner Services - Prestige & Épuré */}
         <div className="bg-slate-900/90 backdrop-blur-2xl p-6 sm:p-10 lg:p-12 rounded-[28px] sm:rounded-[36px] border border-white/20 shadow-2xl flex flex-col md:flex-row md:items-center justify-between gap-6 text-white">

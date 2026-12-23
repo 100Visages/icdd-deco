@@ -80,9 +80,14 @@ export const AdminServicesTab: React.FC<AdminServicesTabProps> = ({
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', 'services');
       setForm((prev) => ({ ...prev, image: res.url }));
-      onNotify('Image service chargée.', 'success');
-    } catch {
-      onNotify('Erreur upload image.', 'error');
+      onNotify(
+        res.source === 'supabase'
+          ? 'Image service téléversée sur Supabase.'
+          : `Image optimisée (${Math.round((res.byteSize || res.url.length) / 1024)} Ko) — aucun bucket Supabase actif.`,
+        'success'
+      );
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : 'Erreur upload image.', 'error');
     } finally {
       setUploading(false);
       e.target.value = '';

@@ -24,10 +24,12 @@ import {
   HomepageDomainKey,
   HomepageHeroSlide,
   Project,
+  SiteSlide,
 } from '../../types';
 import { uploadFileToSupabase } from '../../lib/supabase';
 import { DEFAULT_HOMEPAGE_CONFIG } from '../../utils/useAppData';
 import { buildRealisationPhotosFromProjects } from '../../data/projects';
+import { AdminSlidesManager } from './AdminSlidesManager';
 
 interface AdminHomepageTabProps {
   config: ReturnType<typeof import('../../utils/useAppData').mergeHomepageConfig>;
@@ -41,10 +43,15 @@ interface AdminHomepageTabProps {
   onSaveRealisation: (p: Project) => Promise<string>;
   onDeleteRealisation: (id: string) => Promise<void>;
   onSeedRealisations: () => Promise<void>;
+  siteSlides: SiteSlide[];
+  siteSlidesLoading: boolean;
+  siteSlidesError: string | null;
+  onSaveSiteSlide: (slide: Omit<SiteSlide, 'updatedAt' | 'updatedBy'>) => Promise<string>;
+  onDeleteSiteSlide: (slideId: string) => Promise<void>;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
 
-type SubTab = 'hero' | 'sections' | 'domains';
+type SubTab = 'hero' | 'slides' | 'sections' | 'domains';
 
 const DOMAIN_OPTIONS: { key: HomepageDomainKey; label: string; defaultAddress: string }[] = [
   { key: 'Décoration', label: 'Décoration Salons', defaultAddress: 'Gombe, Kinshasa' },
@@ -104,6 +111,11 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
   onSaveRealisation,
   onDeleteRealisation,
   onSeedRealisations,
+  siteSlides,
+  siteSlidesLoading,
+  siteSlidesError,
+  onSaveSiteSlide,
+  onDeleteSiteSlide,
   onNotify,
 }) => {
   const [subTab, setSubTab] = useState<SubTab>('hero');
@@ -130,9 +142,18 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
   ) => {
     setUploadingKey(key);
     try {
-      const res = await uploadFileToSupabase(file, 'icdd-storage', 'homepage');
+      const res = await uploadFileToSupabase(file, 'icdd-storage', 'homepage', undefined, {
+        maxFallbackDim: 1024,
+        maxFallbackBytes: 110 * 1024,
+      });
       onDone(res.url);
-      onNotify('Image importée sur Supabase. Cliquez sur « Enregistrer la Home Page » pour publier.', 'success');
+      const sizeKb = Math.round((res.byteSize || res.url.length) / 1024);
+      onNotify(
+        res.source === 'supabase'
+          ? 'Image importée sur Supabase. Cliquez sur « Enregistrer la Home Page » pour publier.'
+          : `Image optimisée (${sizeKb} Ko, sans bucket Supabase). Cliquez sur « Enregistrer la Home Page » pour publier.`,
+        'success'
+      );
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : 'Erreur import image.', 'error');
     } finally {
@@ -141,6 +162,14 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
   };
 
   const handleSaveDraft = async () => {
+    const estimatedBytes = new Blob([JSON.stringify(draft)]).size;
+    if (estimatedBytes > 950 * 1024) {
+      onNotify(
+        `Configuration trop lourde (${Math.round(estimatedBytes / 1024)} Ko > 950 Ko) pour un seul document Firestore. Utilisez « Slides multi-pages » ou configurez le bucket Supabase.`,
+        'error'
+      );
+      return;
+    }
     setSaving(true);
     try {
       await onSaveConfig(draft);
@@ -198,7 +227,12 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', 'realisations');
       setDomainForm((prev) => ({ ...prev, coverImage: res.url }));
-      onNotify('Photo importée.', 'success');
+      onNotify(
+        res.source === 'supabase'
+          ? 'Photo téléversée sur Supabase.'
+          : `Photo optimisée (${Math.round((res.byteSize || res.url.length) / 1024)} Ko) — aucun bucket Supabase actif.`,
+        'success'
+      );
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : 'Erreur import photo.', 'error');
     } finally {
@@ -302,7 +336,7 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
           </p>
         </div>
 
-        {subTab !== 'domains' && (
+        {subTab !== 'domains' && subTab !== 'slides' && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
@@ -330,6 +364,7 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
       <div className="flex flex-wrap items-center gap-2">
         {[
           { id: 'hero' as SubTab, label: 'Hero & Arrière-plan', icon: ImageIcon },
+          { id: 'slides' as SubTab, label: `Slides multi-pages (${siteSlides.length})`, icon: Plus },
           { id: 'sections' as SubTab, label: 'Univers, Savoir-Faire & Shop', icon: Layers },
           { id: 'domains' as SubTab, label: 'Images Domaines (Plein écran 2 blocs)', icon: Sparkles },
         ].map((t) => {
@@ -526,6 +561,19 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* SUBTAB: SLIDES MULTI-PAGES */}
+      {subTab === 'slides' && (
+        <AdminSlidesManager
+          slides={siteSlides}
+          loading={siteSlidesLoading}
+          rulesError={siteSlidesError}
+          realisations={realisations}
+          onSaveSlide={onSaveSiteSlide}
+          onDeleteSlide={onDeleteSiteSlide}
+          onNotify={onNotify}
+        />
       )}
 
       {/* SUBTAB 2: UNIVERS, SAVOIR-FAIRE & SHOP */}

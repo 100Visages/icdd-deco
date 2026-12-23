@@ -118,9 +118,14 @@ export const AdminRealisationsTab: React.FC<AdminRealisationsTabProps> = ({
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', 'realisations');
       setForm((prev) => ({ ...prev, coverImage: res.url }));
-      onNotify('Image de couverture importée.', 'success');
-    } catch {
-      onNotify('Erreur upload.', 'error');
+      onNotify(
+        res.source === 'supabase'
+          ? 'Image de couverture téléversée sur Supabase.'
+          : `Image optimisée (${Math.round((res.byteSize || res.url.length) / 1024)} Ko) — aucun bucket Supabase actif.`,
+        'success'
+      );
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : 'Erreur upload.', 'error');
     } finally {
       setUploading(false);
       e.target.value = '';

@@ -29,6 +29,7 @@ import {
   HomepageConfig,
   HomepageDomainKey,
   HomepageHeroSlide,
+  SiteSlide,
 } from '../types';
 import { ICDD_SHOP_PRODUCTS } from '../data/shop';
 import { INITIAL_STAFF_MEMBERS } from '../data/staff';
@@ -1584,4 +1585,106 @@ export function useHomepageConfig() {
     resetHomepageConfig,
   };
 }
+
+// ============================================================================
+// MULTI-PAGE CUSTOM SLIDES (site_slides collection)
+// ============================================================================
+export function useSiteSlides(options?: { includeUnpublished?: boolean }) {
+  const includeUnpublished = options?.includeUnpublished ?? false;
+  const [rawSlides, setRawSlides] = useState<SiteSlide[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [rulesError, setRulesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const colRef = collection(db, 'site_slides');
+    const unsub = onSnapshot(
+      colRef,
+      (snap) => {
+        setRulesError(null);
+        const list: SiteSlide[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<SiteSlide, 'id'>),
+        }));
+        list.sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
+        setRawSlides(list);
+        setLoading(false);
+      },
+      (err) => {
+        const code = (err as { code?: string })?.code;
+        if (code === 'permission-denied') {
+          setRulesError(
+            "La collection 'site_slides' nécessite le déploiement des règles Firestore."
+          );
+          setLoading(false);
+          return;
+        }
+        if (code === 'unavailable' || code === 'failed-precondition') {
+          setLoading(false);
+          return;
+        }
+        handleFirestoreError(err, OperationType.GET, 'site_slides');
+        setLoading(false);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  const slides = includeUnpublished
+    ? rawSlides
+    : rawSlides.filter((s) => s.published !== false);
+
+  const saveSlide = async (slide: Omit<SiteSlide, 'updatedAt' | 'updatedBy'>) => {
+    const actorUid = auth.currentUser?.uid || '';
+    const docId =
+      slide.id && /^[a-zA-Z0-9_-]{1,128}$/.test(slide.id)
+        ? slide.id
+        : `slide_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const payload = omitUndefined({
+      id: docId,
+      title: slide.title.trim().slice(0, 140),
+      subtitle: (slide.subtitle || '').trim().slice(0, 300),
+      category: (slide.category || '').trim().slice(0, 80),
+      location: (slide.location || '').trim().slice(0, 120),
+      image: slide.image.trim(),
+      placement: slide.placement,
+      ctaLabel: slide.ctaLabel?.trim() ? slide.ctaLabel.trim().slice(0, 60) : undefined,
+      ctaTarget: slide.ctaLabel?.trim() && slide.ctaTarget ? slide.ctaTarget : undefined,
+      projectId: slide.projectId?.trim() || undefined,
+      displayOrder: Number.isFinite(Number(slide.displayOrder)) ? Number(slide.displayOrder) : 0,
+      published: slide.published !== false,
+      updatedBy: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'site_slides', docId), payload);
+    await logMusalaActivity({
+      action: 'site_slide.save',
+      resourceType: 'site_slides',
+      resourceId: docId,
+      details: `Slide "${payload.title}" (${payload.placement})`,
+      actorRole: 'admin',
+    });
+    return docId;
+  };
+
+  const deleteSlide = async (slideId: string) => {
+    await deleteDoc(doc(db, 'site_slides', slideId));
+    await logMusalaActivity({
+      action: 'site_slide.delete',
+      resourceType: 'site_slides',
+      resourceId: slideId,
+      details: `Suppression slide ${slideId}`,
+      actorRole: 'admin',
+    });
+  };
+
+  return {
+    slides,
+    allSlides: rawSlides,
+    loading,
+    rulesError,
+    saveSlide,
+    deleteSlide,
+  };
+}
+
 

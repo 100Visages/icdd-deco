@@ -127,6 +127,33 @@ export interface HomepageHeroSlide {
   projectId?: string;
 }
 
+export type SiteSlidePlacement =
+  | 'accueil_hero'
+  | 'accueil_middle'
+  | 'accueil_bottom'
+  | 'realisations'
+  | 'services'
+  | 'shop'
+  | 'contact'
+  | 'all_pages';
+
+export interface SiteSlide {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  location: string;
+  image: string;
+  placement: SiteSlidePlacement;
+  ctaLabel?: string;
+  ctaTarget?: NavTab;
+  projectId?: string;
+  displayOrder: number;
+  published: boolean;
+  updatedAt?: unknown;
+  updatedBy?: string;
+}
+
 export interface HomepageUniverseOverride {
   title?: string;
   kicker?: string;

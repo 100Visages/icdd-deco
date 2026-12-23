@@ -6,12 +6,16 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useStaffMembers } from '../utils/useAppData';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
+import { NavTab, SiteSlide } from '../types';
+import { SiteSlidesBanner } from './shared/SiteSlidesBanner';
 
 interface ContactViewProps {
   openQuoteModal: () => void;
+  siteSlides?: SiteSlide[];
+  onNavigate?: (tab: NavTab) => void;
 }
 
-export const ContactView: React.FC<ContactViewProps> = ({ openQuoteModal }) => {
+export const ContactView: React.FC<ContactViewProps> = ({ openQuoteModal, siteSlides = [], onNavigate }) => {
   const { user } = useAuth();
   const { staff } = useStaffMembers();
   const [submitted, setSubmitted] = useState(false);
@@ -90,6 +94,7 @@ export const ContactView: React.FC<ContactViewProps> = ({ openQuoteModal }) => {
   return (
     <div id="contact-view-container" className="w-full h-full min-h-0 overflow-y-auto pt-20 sm:pt-24 md:pt-28 px-3.5 sm:px-6 md:px-8 lg:px-10 pb-6 custom-scrollbar">
       <div className="w-full max-w-[1720px] 2xl:max-w-[1920px] mx-auto space-y-8 sm:space-y-10 pb-28 sm:pb-20">
+        <SiteSlidesBanner slides={siteSlides} placement="contact" onNavigate={onNavigate} />
         
         {/* Simple & Elegant Header */}
         <div className="bg-slate-900/90 backdrop-blur-2xl p-6 sm:p-10 lg:p-12 rounded-[28px] sm:rounded-[36px] border border-white/20 shadow-2xl flex flex-col md:flex-row md:items-center justify-between gap-6 text-white">

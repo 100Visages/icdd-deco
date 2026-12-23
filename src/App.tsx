@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { NavTab, Project, RealisationCategory } from './types';
 import { ICDD_PROJECTS } from './data/projects';
-import { useHomepageConfig, useRealisations } from './utils/useAppData';
+import { useHomepageConfig, useRealisations, useSiteSlides } from './utils/useAppData';
 import { SidebarNav } from './components/SidebarNav';
 import { TopBar } from './components/TopBar';
 import { HeroOverlay } from './components/HeroOverlay';
@@ -175,6 +175,7 @@ export default function App() {
 
   const { realisations: liveProjects, isUsingStaticFallback: realisationsFallback } = useRealisations();
   const { config: homepageConfig } = useHomepageConfig();
+  const { slides: siteSlides } = useSiteSlides();
   const displayProjects = realisationsFallback && liveProjects.length === 0 ? ICDD_PROJECTS : liveProjects;
   const featuredProject =
     (homepageConfig.featuredProjectId
@@ -270,6 +271,7 @@ export default function App() {
               setActiveTab={setActiveTab}
               onSelectCategory={handleSelectCategoryFromHome}
               homepageConfig={homepageConfig}
+              siteSlides={siteSlides}
             />
           )}
 
@@ -284,6 +286,8 @@ export default function App() {
               onOpenProject={handleOpenProject}
               openQuoteModal={(p) => handleOpenQuoteModal(p)}
               onModalOpenChange={setIsRealisationModalOpen}
+              siteSlides={siteSlides}
+              onNavigate={setActiveTab}
             />
           )}
 
@@ -292,18 +296,24 @@ export default function App() {
               openQuoteModal={() => handleOpenQuoteModal()}
               onSelectCategory={handleSelectCategoryFromHome}
               onExploreRealisations={() => setActiveTab('realisations')}
+              siteSlides={siteSlides}
+              onNavigate={setActiveTab}
             />
           )}
 
           {activeTab === 'shop' && (
             <ShopView
               openQuoteModal={() => handleOpenQuoteModal()}
+              siteSlides={siteSlides}
+              onNavigate={setActiveTab}
             />
           )}
 
           {activeTab === 'contact' && (
             <ContactView
               openQuoteModal={() => handleOpenQuoteModal()}
+              siteSlides={siteSlides}
+              onNavigate={setActiveTab}
             />
           )}
 

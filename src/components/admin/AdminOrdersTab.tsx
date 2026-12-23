@@ -179,11 +179,11 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
       onNotify(
         res.source === 'supabase'
           ? 'Pièce jointe téléversée sur Supabase.'
-          : 'Pièce jointe ajoutée (mode aperçu local).',
+          : `Pièce jointe optimisée (${Math.round((res.byteSize || res.url.length) / 1024)} Ko) — aucun bucket Supabase actif.`,
         'success'
       );
-    } catch {
-      onNotify('Erreur lors du téléversement du fichier.', 'error');
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : 'Erreur lors du téléversement du fichier.', 'error');
     } finally {
       setUploading(false);
       e.target.value = '';

@@ -768,6 +768,33 @@
         "authorName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "entryCode", "type", "amount", "currency", "baseAmount", "baseCurrency", "ratePerBaseUsed", "category", "paymentMethod", "date", "note", "authorUid", "authorName"]
+    },
+    "SiteSlide": {
+      "title": "SiteSlide",
+      "description": "Custom admin-managed slides displayable on the Home page or any other public page",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 140 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "category": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 120 },
+        "image": { "type": "string", "maxLength": 250000 },
+        "placement": {
+          "type": "string",
+          "enum": ["accueil_hero", "accueil_middle", "accueil_bottom", "realisations", "services", "shop", "contact", "all_pages"]
+        },
+        "ctaLabel": { "type": "string", "maxLength": 60 },
+        "ctaTarget": {
+          "type": "string",
+          "enum": ["accueil", "realisations", "services", "shop", "contact", "connexion", "profil", "admin", "musala", "musala_client"]
+        },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "displayOrder": { "type": "number" },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "title", "subtitle", "category", "location", "image", "placement", "displayOrder", "published"]
     }
   },
   "firestore": {
@@ -890,6 +917,10 @@
     "/musala_cash_entries/{entryId}": {
       "schema": "MusalaCashEntry",
       "description": "Project Manager cash register ledger entries with multi-currency conversion"
+    },
+    "/site_slides/{slideId}": {
+      "schema": "SiteSlide",
+      "description": "Custom multi-page public slides managed by Admins across Home and other site pages"
     },
     "/app_settings/{settingId}": {
       "schema": "object",

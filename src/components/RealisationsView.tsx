@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Project, RealisationCategory } from '../types';
+import { Project, RealisationCategory, NavTab, SiteSlide } from '../types';
 import { 
   MapPin, 
   Search, 
@@ -17,6 +17,7 @@ import { buildRealisationPhotosFromProjects, ICDD_PROJECTS, RealisationPhotoItem
 import icddOfficialLogo from '../assets/images/icdd.jpeg';
 import { ProjectDetailModal } from './ProjectDetailModal';
 import { DomainShowcaseView } from './DomainShowcaseView';
+import { SiteSlidesBanner } from './shared/SiteSlidesBanner';
 import { useLikes } from '../utils/useLikes';
 
 interface RealisationsViewProps {
@@ -30,6 +31,8 @@ interface RealisationsViewProps {
   onViewModeChange?: (mode: 'grid' | 'domain_split') => void;
   onBackHome?: () => void;
   onModalOpenChange?: (isOpen: boolean) => void;
+  siteSlides?: SiteSlide[];
+  onNavigate?: (tab: NavTab) => void;
 }
 
 export const RealisationsView: React.FC<RealisationsViewProps> = ({
@@ -42,6 +45,8 @@ export const RealisationsView: React.FC<RealisationsViewProps> = ({
   onViewModeChange: controlledOnViewModeChange,
   onBackHome,
   onModalOpenChange,
+  siteSlides = [],
+  onNavigate,
 }) => {
   const [internalCategory, setInternalCategory] = useState<RealisationCategory>(initialCategory);
   const [internalViewMode, setInternalViewMode] = useState<'grid' | 'domain_split'>('grid');
@@ -148,6 +153,7 @@ export const RealisationsView: React.FC<RealisationsViewProps> = ({
   return (
     <div id="realisations-view-container" className="w-full h-full min-h-0 overflow-y-auto pt-20 sm:pt-24 md:pt-28 px-3 sm:px-6 md:px-8 lg:px-10 pb-6 custom-scrollbar">
       <div className="w-full max-w-[1720px] 2xl:max-w-[1920px] mx-auto space-y-6 sm:space-y-8 pb-28 sm:pb-20">
+        <SiteSlidesBanner slides={siteSlides} placement="realisations" onNavigate={onNavigate} />
         
         {/* Header Section */}
         <div className="bg-slate-900/90 backdrop-blur-2xl p-6 sm:p-10 lg:p-12 rounded-[28px] sm:rounded-[36px] border border-white/20 shadow-2xl flex flex-col md:flex-row md:items-center justify-between gap-6 text-white">
