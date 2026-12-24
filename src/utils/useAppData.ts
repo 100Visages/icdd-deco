@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   collection,
   onSnapshot,
@@ -12,6 +12,7 @@ import {
   serverTimestamp,
   query,
   orderBy,
+  limit,
   writeBatch,
 } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -150,15 +151,23 @@ export function useCatalogMeta() {
 // ============================================================================
 // SHOP PRODUCTS (No silent fallback after explicit migration/empty flag)
 // ============================================================================
-export function useShopProducts(options?: { includeUnpublished?: boolean }) {
+export function useShopProducts(options?: { includeUnpublished?: boolean; enabled?: boolean }) {
   const includeUnpublished = options?.includeUnpublished ?? false;
+  const enabled = options?.enabled ?? true;
   const { meta, markSeeded } = useCatalogMeta();
+  const metaRef = useRef(meta);
+  metaRef.current = meta;
   const [rawProducts, setRawProducts] = useState<ShopProduct[]>(ICDD_SHOP_PRODUCTS);
   const [isUsingStaticFallback, setIsUsingStaticFallback] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
 
   useEffect(() => {
-    const colRef = collection(db, 'shop_products');
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const colRef = query(collection(db, 'shop_products'), limit(150));
     const unsubscribe = onSnapshot(
       colRef,
       (snapshot) => {
@@ -170,7 +179,7 @@ export function useShopProducts(options?: { includeUnpublished?: boolean }) {
           list.sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
           setRawProducts(list);
           setIsUsingStaticFallback(false);
-        } else if (meta.shopSeeded) {
+        } else if (metaRef.current.shopSeeded) {
           // Collection was migrated/managed — empty MUST stay empty!
           setRawProducts([]);
           setIsUsingStaticFallback(false);
@@ -193,7 +202,7 @@ export function useShopProducts(options?: { includeUnpublished?: boolean }) {
     );
 
     return () => unsubscribe();
-  }, [meta.shopSeeded]);
+  }, [enabled]);
 
   const products = includeUnpublished
     ? rawProducts
@@ -272,15 +281,23 @@ export function useShopProducts(options?: { includeUnpublished?: boolean }) {
 // ============================================================================
 // PUBLIC STAFF MEMBERS (No silent fallback after explicit migration/empty flag)
 // ============================================================================
-export function useStaffMembers(options?: { includeUnpublished?: boolean }) {
+export function useStaffMembers(options?: { includeUnpublished?: boolean; enabled?: boolean }) {
   const includeUnpublished = options?.includeUnpublished ?? false;
+  const enabled = options?.enabled ?? true;
   const { meta, markSeeded } = useCatalogMeta();
+  const metaRef = useRef(meta);
+  metaRef.current = meta;
   const [rawStaff, setRawStaff] = useState<StaffMember[]>(INITIAL_STAFF_MEMBERS);
   const [isUsingStaticFallback, setIsUsingStaticFallback] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
 
   useEffect(() => {
-    const colRef = collection(db, 'staff_members');
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const colRef = query(collection(db, 'staff_members'), limit(100));
     const unsubscribe = onSnapshot(
       colRef,
       (snapshot) => {
@@ -292,7 +309,7 @@ export function useStaffMembers(options?: { includeUnpublished?: boolean }) {
           list.sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
           setRawStaff(list);
           setIsUsingStaticFallback(false);
-        } else if (meta.staffSeeded) {
+        } else if (metaRef.current.staffSeeded) {
           setRawStaff([]);
           setIsUsingStaticFallback(false);
         } else {
@@ -314,7 +331,7 @@ export function useStaffMembers(options?: { includeUnpublished?: boolean }) {
     );
 
     return () => unsubscribe();
-  }, [meta.staffSeeded]);
+  }, [enabled]);
 
   const staff = includeUnpublished
     ? rawStaff
@@ -401,16 +418,24 @@ export function useStaffMembers(options?: { includeUnpublished?: boolean }) {
 // ============================================================================
 // PUBLIC SERVICES (Firestore icdd_services with explicit migration sentinel)
 // ============================================================================
-export function useServices(options?: { includeUnpublished?: boolean }) {
+export function useServices(options?: { includeUnpublished?: boolean; enabled?: boolean }) {
   const includeUnpublished = options?.includeUnpublished ?? false;
+  const enabled = options?.enabled ?? true;
   const { meta, markSeeded } = useCatalogMeta();
+  const metaRef = useRef(meta);
+  metaRef.current = meta;
   const [rawServices, setRawServices] = useState<ServiceItem[]>(ICDD_SERVICES);
   const [isUsingStaticFallback, setIsUsingStaticFallback] = useState(true);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [rulesError, setRulesError] = useState<string | null>(null);
 
   useEffect(() => {
-    const colRef = collection(db, 'icdd_services');
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const colRef = query(collection(db, 'icdd_services'), limit(100));
     const unsub = onSnapshot(
       colRef,
       (snapshot) => {
@@ -423,7 +448,7 @@ export function useServices(options?: { includeUnpublished?: boolean }) {
           list.sort((a, b) => (a.displayOrder ?? 99) - (b.displayOrder ?? 99));
           setRawServices(list);
           setIsUsingStaticFallback(false);
-        } else if (meta.servicesSeeded) {
+        } else if (metaRef.current.servicesSeeded) {
           setRawServices([]);
           setIsUsingStaticFallback(false);
         } else {
@@ -444,7 +469,7 @@ export function useServices(options?: { includeUnpublished?: boolean }) {
       }
     );
     return () => unsub();
-  }, [meta.servicesSeeded]);
+  }, [enabled]);
 
   const services = includeUnpublished
     ? rawServices
@@ -523,16 +548,24 @@ export function useServices(options?: { includeUnpublished?: boolean }) {
 // ============================================================================
 // PUBLIC REALISATIONS (Firestore icdd_realisations with explicit migration sentinel)
 // ============================================================================
-export function useRealisations(options?: { includeUnpublished?: boolean }) {
+export function useRealisations(options?: { includeUnpublished?: boolean; enabled?: boolean }) {
   const includeUnpublished = options?.includeUnpublished ?? false;
+  const enabled = options?.enabled ?? true;
   const { meta, markSeeded } = useCatalogMeta();
+  const metaRef = useRef(meta);
+  metaRef.current = meta;
   const [rawItems, setRawItems] = useState<Project[]>(ICDD_PROJECTS);
   const [isUsingStaticFallback, setIsUsingStaticFallback] = useState(true);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [rulesError, setRulesError] = useState<string | null>(null);
 
   useEffect(() => {
-    const colRef = collection(db, 'icdd_realisations');
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const colRef = query(collection(db, 'icdd_realisations'), limit(200));
     const unsub = onSnapshot(
       colRef,
       (snapshot) => {
@@ -545,7 +578,7 @@ export function useRealisations(options?: { includeUnpublished?: boolean }) {
           list.sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
           setRawItems(list);
           setIsUsingStaticFallback(false);
-        } else if (meta.projectsSeeded) {
+        } else if (metaRef.current.projectsSeeded) {
           setRawItems([]);
           setIsUsingStaticFallback(false);
         } else {
@@ -566,7 +599,7 @@ export function useRealisations(options?: { includeUnpublished?: boolean }) {
       }
     );
     return () => unsub();
-  }, [meta.projectsSeeded]);
+  }, [enabled]);
 
   const realisations = includeUnpublished
     ? rawItems
@@ -659,7 +692,7 @@ export function useQuotes(enabled = true) {
     let fallbackUnsubscribe: (() => void) | null = null;
     setLoading(true);
     const colRef = collection(db, 'quotes');
-    const q = query(colRef, orderBy('createdAt', 'desc'));
+    const q = query(colRef, orderBy('createdAt', 'desc'), limit(150));
 
     const unsubscribe = onSnapshot(
       q,
@@ -681,7 +714,7 @@ export function useQuotes(enabled = true) {
           return;
         }
         fallbackUnsubscribe = onSnapshot(
-          colRef,
+          query(colRef, limit(150)),
           (fallbackSnapshot) => {
             if (!active) return;
             const list: ClientQuote[] = fallbackSnapshot.docs.map((d) => ({
@@ -924,7 +957,7 @@ export function useContactMessages(enabled = true) {
     let fallbackUnsubscribe: (() => void) | null = null;
     setLoading(true);
     const colRef = collection(db, 'messages');
-    const q = query(colRef, orderBy('createdAt', 'desc'));
+    const q = query(colRef, orderBy('createdAt', 'desc'), limit(150));
 
     const unsubscribe = onSnapshot(
       q,
@@ -946,7 +979,7 @@ export function useContactMessages(enabled = true) {
           return;
         }
         fallbackUnsubscribe = onSnapshot(
-          colRef,
+          query(colRef, limit(150)),
           (fallbackSnapshot) => {
             if (!active) return;
             const list: ClientMessage[] = fallbackSnapshot.docs.map((d) => ({
@@ -1064,7 +1097,7 @@ export function useDirectOrders(enabled = true) {
     let fallbackUnsubscribe: (() => void) | null = null;
     setLoading(true);
     const colRef = collection(db, 'direct_orders');
-    const q = query(colRef, orderBy('createdAt', 'desc'));
+    const q = query(colRef, orderBy('createdAt', 'desc'), limit(150));
 
     const unsubscribe = onSnapshot(
       q,
@@ -1086,7 +1119,7 @@ export function useDirectOrders(enabled = true) {
           return;
         }
         fallbackUnsubscribe = onSnapshot(
-          colRef,
+          query(colRef, limit(150)),
           (fallbackSnapshot) => {
             if (!active) return;
             const list: DirectOrder[] = fallbackSnapshot.docs.map((d) => ({
@@ -1495,13 +1528,18 @@ export function mergeHomepageConfig(raw?: HomepageConfig | null) {
   };
 }
 
-export function useHomepageConfig() {
+export function useHomepageConfig(enabled = true) {
   const [rawConfig, setRawConfig] = useState<HomepageConfig | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [rulesError, setRulesError] = useState<string | null>(null);
   const [isUsingDefault, setIsUsingDefault] = useState(true);
 
   useEffect(() => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     const unsub = onSnapshot(
       HOMEPAGE_CONFIG_REF(),
       (snap) => {
@@ -1527,7 +1565,7 @@ export function useHomepageConfig() {
       }
     );
     return () => unsub();
-  }, []);
+  }, [enabled]);
 
   const config = useMemo(() => mergeHomepageConfig(rawConfig), [rawConfig]);
 
@@ -1589,14 +1627,20 @@ export function useHomepageConfig() {
 // ============================================================================
 // MULTI-PAGE CUSTOM SLIDES (site_slides collection)
 // ============================================================================
-export function useSiteSlides(options?: { includeUnpublished?: boolean }) {
+export function useSiteSlides(options?: { includeUnpublished?: boolean; enabled?: boolean }) {
   const includeUnpublished = options?.includeUnpublished ?? false;
+  const enabled = options?.enabled ?? true;
   const [rawSlides, setRawSlides] = useState<SiteSlide[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [rulesError, setRulesError] = useState<string | null>(null);
 
   useEffect(() => {
-    const colRef = collection(db, 'site_slides');
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const colRef = query(collection(db, 'site_slides'), limit(100));
     const unsub = onSnapshot(
       colRef,
       (snap) => {
@@ -1627,7 +1671,7 @@ export function useSiteSlides(options?: { includeUnpublished?: boolean }) {
       }
     );
     return () => unsub();
-  }, []);
+  }, [enabled]);
 
   const slides = includeUnpublished
     ? rawSlides

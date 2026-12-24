@@ -178,21 +178,12 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
     setFormError(null);
     setUploadMeta(null);
     try {
-      const res = await uploadFileToSupabase(file, 'icdd-storage', 'slides', undefined, {
-        maxFallbackDim: 1200,
-        maxFallbackBytes: 170 * 1024,
-      });
+      const res = await uploadFileToSupabase(file, 'icdd-storage', 'slides');
       setDraft((prev) => ({ ...prev, image: res.url }));
-      const sizeKb = Math.round((res.byteSize || res.url.length) / 1024);
-      if (res.source === 'supabase') {
-        const msg = `Image importée sur Supabase (${res.bucket}) · ${sizeKb} Ko`;
-        setUploadMeta({ text: msg, tone: 'success' });
-        onNotify(msg, 'success');
-      } else {
-        const msg = `Image importée et compressée en JPEG (${sizeKb} Ko) — prête à publier.`;
-        setUploadMeta({ text: msg, tone: 'success' });
-        onNotify(msg, 'success');
-      }
+      const sizeKb = Math.round((res.byteSize || 0) / 1024);
+      const msg = `Image envoyée sur Supabase (${res.bucket} · ${sizeKb} Ko) — prête à publier.`;
+      setUploadMeta({ text: msg, tone: 'success' });
+      onNotify(msg, 'success');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Erreur import image.';
       setUploadMeta({ text: msg, tone: 'error' });

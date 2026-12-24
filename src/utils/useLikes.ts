@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   collection,
   doc,
+  limit,
   onSnapshot,
+  query,
   runTransaction,
   setDoc,
   serverTimestamp,
@@ -20,6 +22,8 @@ interface LikesStoreState {
 const listeners = new Set<() => void>();
 const pendingOps = new Set<string>();
 let listenersInitialized = false;
+let unsubLikes: (() => void) | null = null;
+let unsubVisitor: (() => void) | null = null;
 let cachedVisitorId: string | null = null;
 
 function readInitialLikedIds(): Set<string> {
@@ -109,8 +113,8 @@ function ensureListenersInitialized() {
   const visitorId = getOrCreateVisitorId();
 
   // 1. Real-time public like counts for all realisations (works with or without account)
-  const likesColRef = collection(db, 'realisation_likes');
-  onSnapshot(
+  const likesColRef = query(collection(db, 'realisation_likes'), limit(200));
+  unsubLikes = onSnapshot(
     likesColRef,
     (snapshot) => {
       const nextCounts: Record<string, number> = {};
@@ -130,7 +134,7 @@ function ensureListenersInitialized() {
 
   // 2. Real-time visitor liked IDs stored in Firestore without requiring an account
   const visitorDocRef = doc(db, 'visitor_likes', visitorId);
-  onSnapshot(
+  unsubVisitor = onSnapshot(
     visitorDocRef,
     (docSnap) => {
       if (docSnap.exists()) {
@@ -158,6 +162,19 @@ function ensureListenersInitialized() {
   );
 }
 
+function teardownListenersIfIdle() {
+  if (listeners.size > 0 || !listenersInitialized) return;
+  listenersInitialized = false;
+  if (unsubLikes) {
+    unsubLikes();
+    unsubLikes = null;
+  }
+  if (unsubVisitor) {
+    unsubVisitor();
+    unsubVisitor = null;
+  }
+}
+
 export function useLikes() {
   const [tick, setTick] = useState(0);
 
@@ -167,6 +184,7 @@ export function useLikes() {
     listeners.add(handleUpdate);
     return () => {
       listeners.delete(handleUpdate);
+      teardownListenersIfIdle();
     };
   }, []);
 

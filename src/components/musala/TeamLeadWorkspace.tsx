@@ -360,13 +360,9 @@ export const TeamLeadWorkspace: React.FC<TeamLeadWorkspaceProps> = ({ onNotify }
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', 'team-lead-reports');
       setOwnPhotoUrls((prev) => [...prev, res.url]);
-      onNotify(
-        res.source === 'supabase'
-          ? 'Photo téléversée sur Supabase.'
-          : 'Photo ajoutée (mode aperçu local).'
-      );
-    } catch {
-      onNotify('Erreur lors du téléversement de la photo.');
+      onNotify(`Photo téléversée sur Supabase (${res.bucket}).`);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : 'Erreur lors du téléversement de la photo.');
     } finally {
       setUploadingPhoto(false);
       e.target.value = '';

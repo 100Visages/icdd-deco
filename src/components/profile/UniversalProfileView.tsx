@@ -314,10 +314,7 @@ export const UniversalProfileView: React.FC<UniversalProfileViewProps> = ({
 
       setFeedback({
         tone: 'success',
-        text:
-          uploaded.source === 'supabase'
-            ? 'Photo de profil mise à jour.'
-            : 'Photo de profil enregistrée.',
+        text: `Photo de profil mise à jour sur Supabase (${uploaded.bucket}).`,
       });
     } catch (err) {
       if (uploaded?.source === 'supabase' && isTrustedPortalBackendConfigured) {

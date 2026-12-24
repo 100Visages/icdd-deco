@@ -99,6 +99,27 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     }, 4500);
   };
 
+  // Lazy-enable Firestore listeners strictly for the active admin module
+  const needProducts = isAdminUnlocked && (activeModule === 'overview' || activeModule === 'products');
+  const needStaff = isAdminUnlocked && (activeModule === 'overview' || activeModule === 'staff');
+  const needServices = isAdminUnlocked && (activeModule === 'overview' || activeModule === 'services');
+  const needRealisations =
+    isAdminUnlocked &&
+    (activeModule === 'overview' || activeModule === 'realisations' || activeModule === 'homepage');
+  const needHomepage = isAdminUnlocked && activeModule === 'homepage';
+  const needSlides = isAdminUnlocked && activeModule === 'homepage';
+  const needQuotes = isAdminUnlocked && (activeModule === 'overview' || activeModule === 'quotes');
+  const needMessages = isAdminUnlocked && (activeModule === 'overview' || activeModule === 'messages');
+  const needOrders = isAdminUnlocked && (activeModule === 'overview' || activeModule === 'orders');
+  const needMusalaOverview = isAdminUnlocked && activeModule === 'overview';
+  const needMusalaProjects =
+    isAdminUnlocked && (activeModule === 'overview' || activeModule === 'documents');
+  const needMusalaWorkers =
+    isAdminUnlocked && (activeModule === 'overview' || activeModule === 'staff');
+  const needSecondaryAdmins = isAdminUnlocked && isPrimaryOwner && activeModule === 'users';
+  const needSettings = isAdminUnlocked && activeModule === 'settings';
+  const needMedia = isAdminUnlocked && activeModule === 'documents';
+
   // Commercial & Public Data
   const {
     allProducts,
@@ -107,7 +128,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     saveProduct,
     deleteProduct,
     seedInitialProducts,
-  } = useShopProducts({ includeUnpublished: true });
+  } = useShopProducts({ includeUnpublished: true, enabled: needProducts });
 
   const {
     allStaff,
@@ -116,7 +137,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     saveStaffMember,
     deleteStaffMember,
     seedInitialStaff,
-  } = useStaffMembers({ includeUnpublished: true });
+  } = useStaffMembers({ includeUnpublished: true, enabled: needStaff });
 
   const {
     allServices,
@@ -126,7 +147,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     saveService,
     deleteService,
     seedInitialServices,
-  } = useServices({ includeUnpublished: true });
+  } = useServices({ includeUnpublished: true, enabled: needServices });
 
   const {
     allRealisations,
@@ -136,7 +157,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     saveRealisation,
     deleteRealisation,
     seedInitialRealisations,
-  } = useRealisations({ includeUnpublished: true });
+  } = useRealisations({ includeUnpublished: true, enabled: needRealisations });
 
   const {
     config: homepageConfig,
@@ -145,7 +166,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     isUsingDefault: homepageUsingDefault,
     saveHomepageConfig,
     resetHomepageConfig,
-  } = useHomepageConfig();
+  } = useHomepageConfig(needHomepage);
 
   const {
     allSlides: siteSlides,
@@ -153,7 +174,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     rulesError: siteSlidesError,
     saveSlide: saveSiteSlide,
     deleteSlide: deleteSiteSlide,
-  } = useSiteSlides({ includeUnpublished: true });
+  } = useSiteSlides({ includeUnpublished: true, enabled: needSlides });
 
   const {
     quotes,
@@ -164,14 +185,14 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     duplicateQuote,
     deleteQuote,
     transferQuoteToMusala,
-  } = useQuotes(isAdminUnlocked);
+  } = useQuotes(needQuotes);
 
   const {
     messages,
     loading: messagesLoading,
     updateMessageStatus,
     deleteMessage,
-  } = useContactMessages(isAdminUnlocked);
+  } = useContactMessages(needMessages);
 
   const {
     orders,
@@ -181,16 +202,16 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     updateOrderStatus,
     deleteOrder,
     transferOrderToMusala,
-  } = useDirectOrders(isAdminUnlocked);
+  } = useDirectOrders(needOrders);
 
-  // Musala Overview Data
-  const { orders: musalaOrders } = useMusalaOrders(isAdminUnlocked);
-  const { projects: musalaProjects } = useMusalaProjects(isAdminUnlocked);
-  const { workers: musalaWorkers } = useMusalaWorkers(isAdminUnlocked);
-  const { tasks: musalaTasks } = useMusalaTasks(isAdminUnlocked);
-  const { reports: musalaReports } = useMusalaReports(isAdminUnlocked);
-  const { notifications } = useMusalaNotifications(isAdminUnlocked);
-  const { logs: activityLogs } = useMusalaActivityLogs(isAdminUnlocked);
+  // Musala Overview Data (AdminWorkspace owns its own listeners when activeModule === 'musala')
+  const { orders: musalaOrders } = useMusalaOrders(needMusalaOverview);
+  const { projects: musalaProjects } = useMusalaProjects(needMusalaProjects);
+  const { workers: musalaWorkers } = useMusalaWorkers(needMusalaWorkers);
+  const { tasks: musalaTasks } = useMusalaTasks(needMusalaOverview);
+  const { reports: musalaReports } = useMusalaReports(needMusalaOverview);
+  const { notifications } = useMusalaNotifications(needMusalaOverview);
+  const { logs: activityLogs } = useMusalaActivityLogs(needMusalaOverview);
 
   // Governance Data
   const {
@@ -198,21 +219,21 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     loading: adminsLoading,
     error: adminsError,
     upsertSecondaryAdmin,
-  } = useSecondaryAdmins(isAdminUnlocked && isPrimaryOwner);
+  } = useSecondaryAdmins(needSecondaryAdmins);
 
   const {
     settings,
     loading: settingsLoading,
     rulesError: settingsRulesError,
     saveSettings,
-  } = useMusalaSettings(isAdminUnlocked);
+  } = useMusalaSettings(needSettings);
 
   const {
     media,
     loading: mediaLoading,
     addMediaRecord,
     deleteMediaRecord,
-  } = useMusalaMedia(isAdminUnlocked);
+  } = useMusalaMedia(needMedia);
 
   const unreadMessagesCount = messages.filter((m) => m.status === 'unread').length;
   const pendingOrdersCount = orders.filter((o) => !o.archived && (o.status === 'pending' || o.status === 'in_review')).length;

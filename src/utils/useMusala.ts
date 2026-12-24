@@ -285,7 +285,7 @@ export function useMusalaUsers(enabled = true) {
 
     try {
       const staleWorkersSnap = await getDocs(
-        query(collection(db, 'musala_workers'), where('userId', '==', targetUid))
+        query(collection(db, 'musala_workers'), where('userId', '==', targetUid), limit(20))
       );
       staleWorkersSnap.docs.forEach((d) => {
         const data = d.data() as MusalaWorker;
@@ -303,7 +303,7 @@ export function useMusalaUsers(enabled = true) {
     if (cleanWorkerId) {
       try {
         const dupUsersSnap = await getDocs(
-          query(collection(db, 'users'), where('workerId', '==', cleanWorkerId))
+          query(collection(db, 'users'), where('workerId', '==', cleanWorkerId), limit(20))
         );
         dupUsersSnap.docs.forEach((d) => {
           const data = d.data() as UserProfile;

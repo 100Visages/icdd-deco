@@ -132,12 +132,6 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
     setUploading(true);
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', `musala/${projectId}`);
-      if (res.source === 'fallback') {
-        onNotify(
-          'Bucket Supabase indisponible : évitez le stockage Base64 pour les gros fichiers. Vérifiez les buckets publics Supabase.',
-          'error'
-        );
-      }
       await onAddMedia({
         projectId,
         title: title.trim() || file.name,
@@ -147,7 +141,7 @@ export const AdminDocumentsTab: React.FC<AdminDocumentsTabProps> = ({
         visibility,
       });
       setTitle('');
-      onNotify('Média enregistré dans Firestore.', 'success');
+      onNotify(`Média envoyé sur Supabase (${res.bucket}) et référencé dans Firestore.`, 'success');
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors du téléversement.', 'error');
     } finally {

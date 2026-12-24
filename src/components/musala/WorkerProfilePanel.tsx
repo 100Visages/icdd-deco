@@ -393,10 +393,7 @@ export const WorkerProfilePanel: React.FC<WorkerProfilePanelProps> = ({
         }
       }
 
-      const msg =
-        uploaded.source === 'supabase'
-          ? 'Photo de profil enregistrée.'
-          : 'Photo de profil enregistrée.';
+      const msg = `Photo de profil enregistrée sur Supabase (${uploaded.bucket}).`;
       setFeedback({ tone: 'success', text: msg });
       onNotify(msg);
     } catch (err) {

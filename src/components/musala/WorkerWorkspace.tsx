@@ -418,13 +418,9 @@ export const WorkerWorkspace: React.FC<WorkerWorkspaceProps> = ({ onNotify }) =>
       const res = await uploadFileToSupabase(file, 'icdd-storage', 'worker-reports');
       if (slot === 'before') setRepBeforeUrl(res.url);
       else setRepAfterUrl(res.url);
-      onNotify(
-        res.source === 'supabase'
-          ? 'Photo téléversée avec succès.'
-          : 'Photo ajoutée.'
-      );
-    } catch {
-      onNotify('Erreur lors du téléversement de la photo.');
+      onNotify(`Photo téléversée sur Supabase (${res.bucket}).`);
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : 'Erreur lors du téléversement de la photo.');
     } finally {
       setUploadingSlot(null);
       e.target.value = '';

@@ -113,14 +113,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     if (!file) return;
     setUploading(true);
     try {
-      const res = await uploadFileToSupabase(file, 'shop', 'products');
+      const res = await uploadFileToSupabase(file, 'icdd-storage', 'products');
       setForm((prev) => ({ ...prev, image: res.url }));
-      onNotify(
-        res.source === 'supabase'
-          ? 'Image téléversée sur Supabase.'
-          : `Image optimisée (${Math.round((res.byteSize || res.url.length) / 1024)} Ko) — aucun bucket Supabase actif.`,
-        'success'
-      );
+      onNotify(`Image téléversée sur Supabase (${res.bucket}).`, 'success');
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : 'Échec du téléversement image.', 'error');
     } finally {

@@ -192,32 +192,16 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     setUploadNotice(null);
     setSaveError(null);
     try {
-      const res = await uploadFileToSupabase(file, 'icdd-storage', 'homepage', undefined, {
-        maxFallbackDim: 960,
-        maxFallbackBytes: 75 * 1024,
-      });
-      const sizeKb = Math.round((res.byteSize || res.url.length) / 1024);
+      const res = await uploadFileToSupabase(file, 'icdd-storage', 'homepage');
+      const sizeKb = Math.round((res.byteSize || 0) / 1024);
       const nextDraft = applyUrl(draftRef.current, res.url);
       draftRef.current = nextDraft;
       setDraft(nextDraft);
 
-      const nextBytes = new Blob([JSON.stringify(nextDraft)]).size;
-      if (nextBytes > 950 * 1024) {
-        markDirty(true);
-        const msg = `Image compressée (${sizeKb} Ko), mais le bloc Accueil atteint ${Math.round(nextBytes / 1024)} Ko / 950 Ko max Firestore. Utilisez « Slides multi-pages » pour ajouter d’autres images sans limite.`;
-        setUploadNotice({ key, text: msg, tone: 'error' });
-        setSaveError(msg);
-        onNotify(msg, 'error');
-        return;
-      }
-
-      // Immediately persist explicit uploaded photo to Firestore so it is never lost on refresh
+      // Immediately persist the lightweight Supabase URL to Firestore
       await onSaveConfig(nextDraft);
       markDirty(false);
-      const msg =
-        res.source === 'supabase'
-          ? `Image téléversée sur Supabase et enregistrée en direct (${Math.round(nextBytes / 1024)} Ko / 950 Ko).`
-          : `Image compressée en JPEG (${sizeKb} Ko) et enregistrée dans Firestore (${Math.round(nextBytes / 1024)} Ko / 950 Ko).`;
+      const msg = `Image téléversée sur Supabase (${res.bucket} · ${sizeKb} Ko) et enregistrée dans Firestore.`;
       setUploadNotice({ key, text: msg, tone: 'success' });
       onNotify(msg, 'success');
     } catch (err: unknown) {
@@ -305,11 +289,8 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', 'realisations');
       setDomainForm((prev) => ({ ...prev, coverImage: res.url }));
-      const sizeKb = Math.round((res.byteSize || res.url.length) / 1024);
-      const msg =
-        res.source === 'supabase'
-          ? 'Photo téléversée sur Supabase.'
-          : `Photo compressée en JPEG (${sizeKb} Ko).`;
+      const sizeKb = Math.round((res.byteSize || 0) / 1024);
+      const msg = `Photo téléversée sur Supabase (${res.bucket} · ${sizeKb} Ko).`;
       setUploadNotice({ key: 'domain-modal', text: msg, tone: 'success' });
       onNotify(msg, 'success');
     } catch (err: unknown) {
@@ -449,8 +430,8 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
         <div className="space-y-2">
           <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-sky-100">
             <span className="inline-flex items-center gap-2">
-              <CheckCircle2 className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-              Les photos importées ici sont <strong>sauvegardées automatiquement dans Firestore</strong> en temps réel (elles ne modifient pas les fichiers du code source).
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              Les photos sont envoyées sur <strong>Supabase Storage (icdd-storage)</strong> ; seule leur URL légère est enregistrée dans <strong>Firestore</strong>.
             </span>
             <span
               className={`font-mono font-bold px-2 py-0.5 rounded border ${
