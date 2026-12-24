@@ -21,6 +21,7 @@ import {
 } from './utils/profileAccess';
 import { ProjectDetailModal } from './components/ProjectDetailModal';
 import { QuoteEstimatorModal } from './components/QuoteEstimatorModal';
+import { useKeyboardViewport } from './utils/useKeyboardViewport';
 import icddDecoBg from './assets/realisations/icdd_realisation_19.jpg';
 import icddDecoRealisations from './assets/realisations/icdd_realisation_11.jpg';
 import icddDecoServices from './assets/realisations/icdd_realisation_6.jpg';
@@ -48,6 +49,7 @@ function getInitialRoute() {
 }
 
 export default function App() {
+  useKeyboardViewport();
   const initialRoute = getInitialRoute();
   const [activeTab, setActiveTabState] = useState<NavTab>(initialRoute.tab);
   const [requestedMusalaSpace, setRequestedMusalaSpace] = useState<MusalaInternalSpace | null>(
@@ -169,9 +171,10 @@ export default function App() {
   const [isQuoteModalOpen, setIsQuoteModalOpen] = useState(false);
   const [preselectedProjectForQuote, setPreselectedProjectForQuote] = useState<Project | null>(null);
 
+  const isHomeTab = activeTab === 'accueil';
   const isDetailModalVisible = Boolean(selectedProject) || isRealisationModalOpen;
   const isAnyModalOrFormOpen = isDetailModalVisible || isQuoteModalOpen;
-  const isTopBarAndNavHidden = isAnyModalOrFormOpen || isActivelyScrolling || (activeTab === 'accueil' && !isScrolledDown);
+  const isTopBarAndNavHidden = isAnyModalOrFormOpen || (!isHomeTab && isActivelyScrolling);
 
   const { realisations: liveProjects, isUsingStaticFallback: realisationsFallback } = useRealisations();
   const { config: homepageConfig } = useHomepageConfig();
@@ -247,7 +250,7 @@ export default function App() {
         <SidebarNav
           activeTab={activeTab}
           setActiveTab={setActiveTab}
-          isActivelyScrolling={isActivelyScrolling}
+          isActivelyScrolling={isHomeTab ? false : isActivelyScrolling}
           isHidden={isTopBarAndNavHidden}
         />
 
@@ -255,7 +258,7 @@ export default function App() {
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           openQuoteModal={() => handleOpenQuoteModal()}
-          isActivelyScrolling={isActivelyScrolling}
+          isActivelyScrolling={isHomeTab ? false : isActivelyScrolling}
           isHidden={isTopBarAndNavHidden}
         />
 

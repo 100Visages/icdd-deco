@@ -170,11 +170,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   return (
     <div 
       id="auth-google-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 pt-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto"
       onClick={onClose}
     >
       <div 
-        className="relative w-full max-w-md my-auto bg-slate-900 border border-white/20 rounded-3xl p-5 sm:p-7 shadow-[0_25px_60px_rgba(0,0,0,0.8)] text-white overflow-hidden animate-in zoom-in-95 duration-200"
+        className="relative w-full max-w-md sm:my-auto max-h-[calc(var(--visual-vh,100dvh)-2rem)] overflow-y-auto custom-scrollbar bg-slate-900 border border-white/20 rounded-3xl p-5 sm:p-7 shadow-[0_25px_60px_rgba(0,0,0,0.8)] text-white animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Glow accent */}

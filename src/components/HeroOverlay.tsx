@@ -322,7 +322,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
           </div>
 
           {/* Superposition Sitora Épurée & Luxueuse : Plein écran, centre dégagé, bas ergonomique */}
-          <div className="relative z-20 w-full h-full flex flex-col justify-between items-center px-4 pt-12 sm:pt-14 pb-6 pointer-events-none max-w-md mx-auto">
+          <div className="relative z-20 w-full h-full flex flex-col justify-between items-center px-4 pt-16 sm:pt-20 pb-24 pointer-events-none max-w-md mx-auto">
             
             {/* ESPACE SUPÉRIEUR ET CENTRAL DÉGAGÉ : Navigation gauche/droite tactile */}
             <div className="flex-1 w-full flex items-center justify-between pointer-events-auto py-4">

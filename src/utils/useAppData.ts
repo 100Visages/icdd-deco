@@ -1037,6 +1037,7 @@ export function useContactMessages(enabled = true) {
 // PUBLIC DIRECT ORDER CREATION (Preserved for public Shop / Realisations)
 // ============================================================================
 export async function createDirectOrder(params: {
+  orderId?: string;
   userId?: string;
   itemId: string;
   title: string;
@@ -1048,7 +1049,7 @@ export async function createDirectOrder(params: {
   notes?: string;
   estimatedPrice?: number;
 }): Promise<string> {
-  const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const orderId = params.orderId || `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const docRef = doc(db, 'direct_orders', orderId);
 
   const payload: Record<string, unknown> = {

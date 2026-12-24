@@ -37,6 +37,36 @@ html, body, #root {
   }
 }
 
+/* Assure que tout champ de formulaire actif remonte en haut et reste visible au-dessus du clavier */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+textarea,
+select {
+  scroll-margin-top: 88px;
+  scroll-margin-bottom: 42vh;
+}
+
+html.keyboard-open #icdd-main-wrapper,
+html.keyboard-open .fixed.inset-0:not(#icdd-main-wrapper) {
+  height: var(--visual-vh, 100dvh);
+}
+
+html.keyboard-open .fixed.inset-0:not(#icdd-main-wrapper).items-center,
+html.keyboard-open .fixed.inset-0:not(#icdd-main-wrapper).items-end,
+html.keyboard-open .fixed.inset-0:not(#icdd-main-wrapper).sm\:items-center {
+  align-items: flex-start !important;
+  overflow-y: auto !important;
+}
+
+html.keyboard-open .fixed.inset-0:not(#icdd-main-wrapper) > div:not([aria-hidden="true"]) {
+  margin-top: 0.75rem;
+  margin-bottom: 1rem;
+  max-height: calc(var(--visual-vh, 100dvh) - 1.5rem) !important;
+}
+
+html.keyboard-open form {
+  padding-bottom: 10rem;
+}
+
 h1, h2, h3, .font-display {
   font-family: var(--font-display);
   text-wrap: balance;

@@ -305,11 +305,11 @@ export const QuoteEstimatorModal: React.FC<QuoteEstimatorModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 md:p-6 bg-slate-950/80 backdrop-blur-md animate-fade-in overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-0 sm:p-4 md:p-6 bg-slate-950/80 backdrop-blur-md animate-fade-in overflow-y-auto">
       
       {/* Modal Container */}
       <div 
-        className="relative w-full max-w-5xl xl:max-w-6xl my-auto bg-white sm:rounded-[32px] border border-slate-200/90 shadow-2xl overflow-hidden flex flex-col h-full sm:h-auto sm:max-h-[92vh]"
+        className="relative w-full max-w-5xl xl:max-w-6xl sm:my-auto bg-white sm:rounded-[32px] border border-slate-200/90 shadow-2xl overflow-hidden flex flex-col h-[var(--visual-vh,100dvh)] sm:h-auto sm:max-h-[calc(var(--visual-vh,100dvh)-2.5rem)]"
         onClick={(e) => e.stopPropagation()}
       >
         

@@ -24,6 +24,7 @@ import {
   buildProjectWhatsAppMessage,
   buildRealisationPhotoWhatsAppMessage,
   buildDirectOrderWhatsAppMessage,
+  getWhatsAppUrl,
   openWhatsAppChat,
 } from '../utils/whatsapp';
 
@@ -48,7 +49,6 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
 
   const [activeIndex, setActiveIndex] = useState<number>(initialPhotoIndex);
   const [imageFit, setImageFit] = useState<'contain' | 'cover'>('cover');
-  const [isOrderBtnCompact, setIsOrderBtnCompact] = useState(false);
   const thumbRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   // État du formulaire de Commande Directe
@@ -60,6 +60,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [confirmedOrderRef, setConfirmedOrderRef] = useState<string | null>(null);
+  const [confirmedWhatsAppUrl, setConfirmedWhatsAppUrl] = useState<string | null>(null);
 
   // Synchronise l'index initial à l'ouverture
   useEffect(() => {
@@ -67,17 +68,9 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
     setImageFit('cover');
     setIsOrderSheetOpen(false);
     setConfirmedOrderRef(null);
+    setConfirmedWhatsAppUrl(null);
     setOrderError(null);
   }, [project?.id, initialPhotoIndex, isGalleryMode]);
-
-  // Rétrécit le bouton Commander après 1 seconde pour ne laisser que le prix
-  useEffect(() => {
-    setIsOrderBtnCompact(false);
-    const timer = window.setTimeout(() => {
-      setIsOrderBtnCompact(true);
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [project?.id, activeIndex]);
 
   // Pré-remplir le nom si l'utilisateur est connecté
   useEffect(() => {
@@ -188,6 +181,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
 
   const handleOpenOrderSheet = () => {
     setConfirmedOrderRef(null);
+    setConfirmedWhatsAppUrl(null);
     setOrderError(null);
     setIsOrderSheetOpen(true);
   };
@@ -197,7 +191,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
     setOrderError(null);
   };
 
-  const handleSubmitDirectOrder = async (e: React.FormEvent) => {
+  const handleSubmitDirectOrder = (e: React.FormEvent) => {
     e.preventDefault();
     setOrderError(null);
 
@@ -210,42 +204,46 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
       return;
     }
 
-    setIsSubmittingOrder(true);
-    try {
-      const orderId = await createDirectOrder({
-        userId: user?.uid || 'guest',
-        itemId: likeTargetId,
-        title: displayTitle,
-        category: String(displayCategory),
-        imageUrl: activeEntry.src,
-        clientName: trimmedName,
-        clientPhone: trimmedPhone,
-        commune: trimmedCommune,
-        notes: notes.trim() || undefined,
-        estimatedPrice: typeof displayPrice === 'number' ? displayPrice : undefined,
-      });
-      setConfirmedOrderRef(orderId);
-    } catch {
-      setOrderError("Impossible d'enregistrer la commande pour le moment. Vous pouvez commander via WhatsApp.");
-    } finally {
-      setIsSubmittingOrder(false);
-    }
-  };
-
-  const handleConfirmOrderOnWhatsApp = () => {
-    if (!confirmedOrderRef) return;
+    const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const msg = buildDirectOrderWhatsAppMessage({
-      orderRef: confirmedOrderRef,
+      orderRef: orderId,
       title: displayTitle,
       category: String(displayCategory),
       imageUrl: activeEntry.src,
-      clientName: clientName.trim(),
-      clientPhone: clientPhone.trim(),
-      commune: commune.trim(),
+      clientName: trimmedName,
+      clientPhone: trimmedPhone,
+      commune: trimmedCommune,
       notes: notes.trim() || undefined,
       estimatedPrice: typeof displayPrice === 'number' ? displayPrice : undefined,
     });
+    const waUrl = getWhatsAppUrl(msg);
+
+    // Envoi direct sur WhatsApp de manière synchrone (évite le blocage popup sur mobile)
+    setIsSubmittingOrder(true);
     openWhatsAppChat(msg);
+    setConfirmedOrderRef(orderId);
+    setConfirmedWhatsAppUrl(waUrl);
+
+    // Enregistrement parallèle en base de données (ne bloque jamais l'envoi WhatsApp)
+    createDirectOrder({
+      orderId,
+      userId: user?.uid || 'guest',
+      itemId: likeTargetId,
+      title: displayTitle,
+      category: String(displayCategory),
+      imageUrl: activeEntry.src,
+      clientName: trimmedName,
+      clientPhone: trimmedPhone,
+      commune: trimmedCommune,
+      notes: notes.trim() || undefined,
+      estimatedPrice: typeof displayPrice === 'number' ? displayPrice : undefined,
+    })
+      .catch(() => {
+        // Silencieux si le quota Firestore est atteint : la commande est déjà partie sur WhatsApp
+      })
+      .finally(() => {
+        setIsSubmittingOrder(false);
+      });
   };
 
   const formattedIndex = String(safeIndex + 1).padStart(2, '0');
@@ -402,8 +400,8 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
               </button>
             </div>
 
-            {/* EN BAS À DROITE : Nom de la réalisation juste au-dessus du bouton Commander qui rétrécit au prix seul après 1s */}
-            <div className="flex flex-col items-end text-right min-w-0 flex-1 max-w-[65%] sm:max-w-[54%]">
+            {/* EN BAS À DROITE : Nom de la réalisation juste au-dessus du bouton Commander toujours visible en entier */}
+            <div className="flex flex-col items-end text-right min-w-0 flex-1 max-w-[82%] sm:max-w-[60%]">
               <div className="mb-1.5 px-2.5 py-1 rounded-xl bg-slate-950/28 backdrop-blur-xl border border-white/15 shadow-md max-w-full">
                 <h2 className="text-xs sm:text-base font-bold text-white tracking-tight leading-snug truncate">
                   {displayTitle}
@@ -415,23 +413,13 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                 onClick={handleOpenOrderSheet}
                 aria-label={`Commander maintenant — ${formattedPrice}`}
                 title={`Commander maintenant — ${formattedPrice}`}
-                className={`min-h-[38px] sm:min-h-[40px] py-1.5 rounded-xl bg-[#005EA6]/75 hover:bg-[#0074cc]/90 backdrop-blur-xl border border-[#00D7FF]/35 text-white text-xs font-bold tracking-wide inline-flex items-center justify-center transition-all duration-500 ease-in-out cursor-pointer active:scale-[0.98] shadow-[0_10px_28px_-6px_rgba(0,94,166,0.55)] whitespace-nowrap overflow-hidden ${
-                  isOrderBtnCompact ? 'px-3.5 gap-0' : 'px-3 sm:px-4 gap-2'
-                }`}
+                className="min-h-[40px] px-3 sm:px-4 py-1.5 rounded-xl bg-[#005EA6]/90 hover:bg-[#0074cc] backdrop-blur-xl border border-[#00D7FF]/40 text-white text-[11px] sm:text-xs font-bold tracking-wide inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors cursor-pointer active:scale-[0.98] shadow-[0_10px_28px_-6px_rgba(0,94,166,0.55)] whitespace-nowrap shrink-0"
               >
-                <span
-                  className={`inline-flex items-center gap-1.5 overflow-hidden transition-all duration-500 ease-in-out ${
-                    isOrderBtnCompact ? 'max-w-0 opacity-0' : 'max-w-[200px] opacity-100'
-                  }`}
-                >
+                <span className="inline-flex items-center gap-1.5 shrink-0">
                   <ShoppingBag className="w-3.5 h-3.5 text-sky-200 shrink-0" />
                   <span>Commander maintenant</span>
                 </span>
-                <span
-                  className={`text-[#7BE3FF] font-extrabold tabular-nums transition-all duration-500 ease-in-out ${
-                    isOrderBtnCompact ? 'pl-0 border-l-0' : 'pl-2 border-l border-white/25'
-                  }`}
-                >
+                <span className="text-[#7BE3FF] font-extrabold tabular-nums pl-1.5 sm:pl-2 border-l border-white/25 shrink-0">
                   {formattedPrice}
                 </span>
               </button>
@@ -477,11 +465,11 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
         {/* ================================================================= */}
         {isOrderSheetOpen && (
           <div
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150"
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-start sm:items-center justify-center p-3 sm:p-4 pt-4 overflow-y-auto animate-in fade-in duration-150"
             onClick={handleCloseOrderSheet}
           >
             <div
-              className="w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto custom-scrollbar bg-slate-950/92 backdrop-blur-2xl border border-white/15 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 text-white"
+              className="w-full max-w-md max-h-[calc(var(--visual-vh,100dvh)-2rem)] overflow-y-auto custom-scrollbar bg-slate-950/92 backdrop-blur-2xl border border-white/15 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 text-white"
               onClick={(e) => e.stopPropagation()}
             >
               {/* En-tête fiche commande */}
@@ -518,24 +506,25 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                 <div className="space-y-4 pt-2">
                   <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2 text-center">
                     <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
-                    <p className="text-sm font-bold text-white">Commande enregistrée</p>
+                    <p className="text-sm font-bold text-white">Commande envoyée sur WhatsApp</p>
                     <p className="text-xs text-slate-300">
                       Référence : <span className="font-mono text-[#00D7FF]">{confirmedOrderRef}</span>
                     </p>
                     <p className="text-xs text-slate-400">
-                      Notre équipe vous contacte rapidement au {clientPhone}.
+                      Si WhatsApp ne s’est pas ouvert automatiquement, appuyez sur le bouton ci-dessous.
                     </p>
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-2">
-                    <button
-                      type="button"
-                      onClick={handleConfirmOrderOnWhatsApp}
+                    <a
+                      href={confirmedWhatsAppUrl || '#'}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="flex-1 min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-all"
                     >
                       <MessageCircle className="w-4 h-4" />
-                      <span>Confirmer sur WhatsApp</span>
-                    </button>
+                      <span>Ouvrir dans WhatsApp</span>
+                    </a>
 
                     <button
                       type="button"
@@ -621,17 +610,17 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
                   <button
                     type="submit"
                     disabled={isSubmittingOrder}
-                    className="w-full min-h-[44px] rounded-xl bg-[#005EA6] hover:bg-[#0070c7] disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                    className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
                   >
                     {isSubmittingOrder ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Envoi en cours...</span>
+                        <span>Ouverture WhatsApp...</span>
                       </>
                     ) : (
                       <>
                         <Send className="w-4 h-4" />
-                        <span>Valider la commande directe</span>
+                        <span>Envoyer la commande sur WhatsApp</span>
                       </>
                     )}
                   </button>

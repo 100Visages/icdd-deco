@@ -70,7 +70,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     setIsMobileMenuOpen(false);
   };
 
-  const shouldHideHeader = isHidden || isActivelyScrolling;
+  const shouldHideHeader = isHidden;
 
   return (
     <header 

@@ -38,11 +38,30 @@ export function getAbsoluteImageUrl(imageSrc?: string): string {
 }
 
 /**
- * Opens WhatsApp in a new browser tab with the encoded message
+ * Builds the public wa.me URL for a WhatsApp message.
  */
-export function openWhatsAppChat(message: string): void {
+export function getWhatsAppUrl(message: string): string {
   const encodedText = encodeURIComponent(message);
-  window.open(`https://wa.me/${ICDD_WHATSAPP_PHONE}?text=${encodedText}`, '_blank');
+  return `https://wa.me/${ICDD_WHATSAPP_PHONE}?text=${encodedText}`;
+}
+
+/**
+ * Opens WhatsApp directly in a new tab with the encoded message.
+ * Uses a programmatic anchor click so mobile browsers & iframes handle it cleanly.
+ */
+export function openWhatsAppChat(message: string): string {
+  const url = getWhatsAppUrl(message);
+  if (typeof document !== 'undefined') {
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+  return url;
 }
 
 /**

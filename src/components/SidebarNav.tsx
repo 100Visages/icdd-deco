@@ -15,7 +15,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   isActivelyScrolling = false,
   isHidden = false,
 }) => {
-  const shouldShowMobileNav = !isHidden && !isActivelyScrolling;
+  const shouldShowMobileNav = !isHidden;
 
   const navItems = [
     { id: 'accueil' as NavTab, label: 'Accueil', icon: Home },
