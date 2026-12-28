@@ -28,6 +28,7 @@ import {
   SiteSlidePlacement,
 } from '../../types';
 import { uploadFileToSupabase } from '../../lib/supabase';
+import { MEDIA_PRESETS, uploadDataUrlToSupabase } from '../../services/MediaService';
 import { DEFAULT_HOMEPAGE_CONFIG } from '../../utils/useAppData';
 import { buildRealisationPhotosFromProjects } from '../../data/projects';
 import { AdminSlidesManager } from './AdminSlidesManager';
@@ -199,6 +200,138 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     setAutoCreateSignal({ placement, nonce: Date.now() });
   };
 
+  const isDataImageUrl = (u: unknown): u is string =>
+    typeof u === 'string' && u.trim().startsWith('data:');
+
+  const findBase64Slots = (cfg: HomepageConfig): { key: string; label: string }[] => {
+    const slots: { key: string; label: string }[] = [];
+    if (isDataImageUrl(cfg.accueilBackgroundImage)) {
+      slots.push({ key: 'accueilBackgroundImage', label: 'Fond général d’accueil' });
+    }
+    if (isDataImageUrl(cfg.mobileHeroMainImage)) {
+      slots.push({ key: 'mobileHeroMainImage', label: 'Photo Hero Mobile' });
+    }
+    (cfg.heroSlides || []).forEach((s, idx) => {
+      if (isDataImageUrl(s?.image)) {
+        slots.push({ key: `heroSlides.${idx}`, label: `Diaporama Hero (Slide #${idx + 1})` });
+      }
+    });
+    Object.entries(cfg.universeOverrides || {}).forEach(([k, v]) => {
+      if (isDataImageUrl(v?.image)) {
+        slots.push({ key: `universeOverrides.${k}`, label: `Carte domaine (${k})` });
+      }
+    });
+    Object.entries(cfg.savoirFaireImages || {}).forEach(([k, v]) => {
+      if (isDataImageUrl(v)) {
+        slots.push({ key: `savoirFaireImages.${k}`, label: `Savoir-faire (${k})` });
+      }
+    });
+    Object.entries(cfg.shopPreviewImages || {}).forEach(([k, v]) => {
+      if (isDataImageUrl(v)) {
+        slots.push({ key: `shopPreviewImages.${k}`, label: `Aperçu Shop (${k})` });
+      }
+    });
+    return slots;
+  };
+
+  const base64Slots = useMemo(() => findBase64Slots(draft), [draft]);
+  const [migratingBase64, setMigratingBase64] = useState(false);
+
+  /**
+   * Automatically transfers any legacy Base64 images in HomepageConfig to Supabase Storage (`icdd-storage/homepage`)
+   * and returns the cleaned config with public Supabase URLs.
+   */
+  const migrateConfigBase64ToSupabase = async (
+    input: HomepageConfig
+  ): Promise<{ cleaned: HomepageConfig; migratedCount: number }> => {
+    let migratedCount = 0;
+    const next: HomepageConfig = {
+      ...input,
+      heroSlides: input.heroSlides ? input.heroSlides.map((s) => ({ ...s })) : undefined,
+      universeOverrides: input.universeOverrides ? { ...input.universeOverrides } : undefined,
+      savoirFaireImages: input.savoirFaireImages ? { ...input.savoirFaireImages } : undefined,
+      shopPreviewImages: input.shopPreviewImages ? { ...input.shopPreviewImages } : undefined,
+    };
+
+    const uploadOne = async (dataUrl: string, baseName: string) => {
+      const ref = await uploadDataUrlToSupabase({
+        dataUrl,
+        folder: 'homepage',
+        baseName,
+        preset: MEDIA_PRESETS.hero,
+      });
+      migratedCount += 1;
+      return ref.url;
+    };
+
+    if (isDataImageUrl(next.accueilBackgroundImage)) {
+      next.accueilBackgroundImage = await uploadOne(next.accueilBackgroundImage, 'accueil-bg');
+    }
+    if (isDataImageUrl(next.mobileHeroMainImage)) {
+      next.mobileHeroMainImage = await uploadOne(next.mobileHeroMainImage, 'mobile-hero');
+    }
+    if (next.heroSlides) {
+      for (let i = 0; i < next.heroSlides.length; i++) {
+        if (isDataImageUrl(next.heroSlides[i]?.image)) {
+          next.heroSlides[i].image = await uploadOne(next.heroSlides[i].image, `hero-slide-${i + 1}`);
+        }
+      }
+    }
+    if (next.universeOverrides) {
+      for (const k of Object.keys(next.universeOverrides) as HomepageDomainKey[]) {
+        const entry = next.universeOverrides[k];
+        if (entry && isDataImageUrl(entry.image)) {
+          next.universeOverrides[k] = {
+            ...entry,
+            image: await uploadOne(entry.image, `domaine-${k}`),
+          };
+        }
+      }
+    }
+    if (next.savoirFaireImages) {
+      for (const k of Object.keys(next.savoirFaireImages) as Array<keyof NonNullable<HomepageConfig['savoirFaireImages']>>) {
+        const val = next.savoirFaireImages[k];
+        if (isDataImageUrl(val)) {
+          next.savoirFaireImages[k] = await uploadOne(val, `savoir-faire-${k}`);
+        }
+      }
+    }
+    if (next.shopPreviewImages) {
+      for (const k of Object.keys(next.shopPreviewImages) as Array<keyof NonNullable<HomepageConfig['shopPreviewImages']>>) {
+        const val = next.shopPreviewImages[k];
+        if (isDataImageUrl(val)) {
+          next.shopPreviewImages[k] = await uploadOne(val, `shop-preview-${k}`);
+        }
+      }
+    }
+
+    return { cleaned: next, migratedCount };
+  };
+
+  const handleMigrateBase64Now = async () => {
+    setMigratingBase64(true);
+    setSaveError(null);
+    try {
+      const { cleaned, migratedCount } = await migrateConfigBase64ToSupabase(draftRef.current);
+      draftRef.current = cleaned;
+      setDraft(cleaned);
+      await onSaveConfig(cleaned);
+      markDirty(false);
+      onNotify(
+        migratedCount > 0
+          ? `${migratedCount} ancienne(s) image(s) transférée(s) vers Supabase Storage (icdd-storage).`
+          : 'Toutes les images sont déjà hébergées sur Supabase Storage.',
+        'success'
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Erreur lors du transfert vers Supabase Storage.';
+      setSaveError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setMigratingBase64(false);
+    }
+  };
+
   const uploadAndSet = async (
     key: string,
     file: File,
@@ -210,14 +343,17 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     try {
       const res = await uploadFileToSupabase(file, 'icdd-storage', 'homepage');
       const sizeKb = Math.round((res.byteSize || 0) / 1024);
-      const nextDraft = applyUrl(draftRef.current, res.url);
+      const updatedDraft = applyUrl(draftRef.current, res.url);
+      // Automatically migrate any other legacy Base64 images so this save always succeeds
+      const { cleaned: nextDraft, migratedCount } = await migrateConfigBase64ToSupabase(updatedDraft);
       draftRef.current = nextDraft;
       setDraft(nextDraft);
 
-      // Immediately persist the lightweight Supabase URL to Firestore
       await onSaveConfig(nextDraft);
       markDirty(false);
-      const msg = `Image téléversée sur Supabase (${res.bucket} · ${sizeKb} Ko) et enregistrée dans Firestore.`;
+      const extraMsg =
+        migratedCount > 0 ? ` (+ ${migratedCount} ancienne(s) image(s) transférée(s) sur Supabase)` : '';
+      const msg = `Image téléversée sur Supabase (icdd-storage · ${sizeKb} Ko)${extraMsg}.`;
       setUploadNotice({ key, text: msg, tone: 'success' });
       onNotify(msg, 'success');
     } catch (err: unknown) {
@@ -231,39 +367,30 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     }
   };
 
-  const hasBase64InConfig = (cfg: HomepageConfig): boolean => {
-    const urls: (string | undefined)[] = [
-      cfg.accueilBackgroundImage,
-      cfg.mobileHeroMainImage,
-      ...(cfg.heroSlides || []).map((s) => s.image),
-      ...Object.values(cfg.universeOverrides || {}).map((u) => u?.image),
-      ...Object.values(cfg.savoirFaireImages || {}),
-      ...Object.values(cfg.shopPreviewImages || {}),
-    ];
-    return urls.some((u) => typeof u === 'string' && u.trim().startsWith('data:'));
-  };
-
   const handleSaveDraft = async () => {
-    const currentDraft = draftRef.current;
-    if (hasBase64InConfig(currentDraft)) {
-      const msg = "Une image Base64 a été détectée. Remplacez-la via « Importer » pour l’envoyer sur Supabase Storage (aucune image Base64 n’est enregistrée dans Firestore).";
-      setSaveError(msg);
-      onNotify(msg, 'error');
-      return;
-    }
-    const estimatedBytes = new Blob([JSON.stringify(currentDraft)]).size;
-    if (estimatedBytes > 950 * 1024) {
-      const msg = `Configuration trop lourde (${Math.round(estimatedBytes / 1024)} Ko > 950 Ko) pour un seul document Firestore. Utilisez « Slides multi-pages » pour les slides supplémentaires.`;
-      setSaveError(msg);
-      onNotify(msg, 'error');
-      return;
-    }
     setSaving(true);
     setSaveError(null);
     try {
+      const { cleaned: currentDraft, migratedCount } = await migrateConfigBase64ToSupabase(draftRef.current);
+      if (migratedCount > 0) {
+        draftRef.current = currentDraft;
+        setDraft(currentDraft);
+      }
+      const estimatedBytes = new Blob([JSON.stringify(currentDraft)]).size;
+      if (estimatedBytes > 950 * 1024) {
+        const msg = `Configuration trop lourde (${Math.round(estimatedBytes / 1024)} Ko > 950 Ko). Utilisez « Slides multi-pages » pour les slides supplémentaires.`;
+        setSaveError(msg);
+        onNotify(msg, 'error');
+        return;
+      }
       await onSaveConfig(currentDraft);
       markDirty(false);
-      onNotify("Configuration de la page d'accueil enregistrée dans Firestore.", 'success');
+      onNotify(
+        migratedCount > 0
+          ? `Configuration enregistrée (${migratedCount} ancienne(s) image(s) transférée(s) sur Supabase Storage).`
+          : "Configuration de la page d'accueil enregistrée (images sur Supabase Storage).",
+        'success'
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.';
       setSaveError(msg);
@@ -376,22 +503,42 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
 
   const handleSubmitDomainItem = async (e: React.FormEvent) => {
     e.preventDefault();
-    const nextCover = domainForm.coverImage.trim();
+    let nextCover = domainForm.coverImage.trim();
     if (!domainForm.title.trim() || !nextCover) {
       onNotify('Veuillez renseigner un titre et une image.', 'error');
       return;
     }
-    if (nextCover.startsWith('data:')) {
-      onNotify('Les images Base64 ne sont pas autorisées. Utilisez le bouton « Importer » (Supabase Storage).', 'error');
-      return;
-    }
     setDomainSaving(true);
     try {
+      if (nextCover.startsWith('data:')) {
+        const ref = await uploadDataUrlToSupabase({
+          dataUrl: nextCover,
+          folder: 'realisations',
+          baseName: `domaine-${domainForm.mainCategory}`,
+          preset: MEDIA_PRESETS.catalog,
+        });
+        nextCover = ref.url;
+      }
       const priceNum = Number(domainForm.startingPrice) || 350;
       const label =
         domainForm.priceEstimateLabel?.trim() || `Estimation devis : Dès ${priceNum} $`;
       const prevCover = originalCoverImageRef.current.trim();
-      const baseGallery = (domainForm.galleryImages || []).filter(Boolean);
+      const rawGallery = (domainForm.galleryImages || []).filter(Boolean);
+      const baseGallery: string[] = [];
+      for (let i = 0; i < rawGallery.length; i++) {
+        const g = rawGallery[i];
+        if (g.startsWith('data:')) {
+          const ref = await uploadDataUrlToSupabase({
+            dataUrl: g,
+            folder: 'realisations',
+            baseName: `galerie-${domainForm.mainCategory}-${i + 1}`,
+            preset: MEDIA_PRESETS.catalog,
+          });
+          baseGallery.push(ref.url);
+        } else {
+          baseGallery.push(g);
+        }
+      }
       // Sync galleryImages when coverImage was replaced so the old photo does not linger in DomainShowcaseView
       const syncedGallery =
         baseGallery.length === 0
@@ -537,7 +684,7 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
           <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-sky-100">
             <span className="inline-flex items-center gap-2">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-              Les photos sont envoyées sur <strong>Supabase Storage (icdd-storage)</strong> ; seule leur URL légère est enregistrée dans <strong>Firestore</strong>.
+              Toutes les images sont stockées sur <strong>Supabase Storage (icdd-storage)</strong>. Les liens publics générés y sont centralisés.
             </span>
             <span
               className={`font-mono font-bold px-2 py-0.5 rounded border ${
@@ -549,6 +696,28 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
               {Math.round(estimatedDocBytes / 1024)} Ko / 950 Ko
             </span>
           </div>
+
+          {base64Slots.length > 0 && (
+            <div className="rounded-xl bg-amber-500/15 border border-amber-400/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-100">
+              <div className="space-y-1">
+                <p className="font-bold text-white">
+                  {base64Slots.length} ancienne(s) image(s) encore en Base64 détectée(s)
+                </p>
+                <p className="text-[11px] text-amber-100/90">
+                  Emplacements : <strong>{base64Slots.map((s) => s.label).join(', ')}</strong>. Elles seront transférées automatiquement vers <strong>Supabase Storage (icdd-storage)</strong> dès que vous enregistrez ou cliquez sur le bouton ci-contre.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleMigrateBase64Now}
+                disabled={migratingBase64 || saving}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                {migratingBase64 && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Transférer vers Supabase ({base64Slots.length})
+              </button>
+            </div>
+          )}
 
           {saveError && (
             <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-4 py-3 flex items-start gap-2.5 text-xs text-rose-100">

@@ -295,6 +295,52 @@ export async function uploadImage(params: {
 }
 
 /**
+ * Converts a legacy Base64 data URL (e.g. `data:image/jpeg;base64,...`) into a binary File
+ * so it can be migrated transparently into Supabase Storage (`icdd-storage`).
+ */
+export function dataUrlToFile(dataUrl: string, baseName = 'migrated-image'): File {
+  const trimmed = (dataUrl || '').trim();
+  const match = /^data:([^;,]+);base64,(.+)$/s.exec(trimmed);
+  if (!match) {
+    throw new Error('Format Base64 invalide.');
+  }
+  const mimeType = match[1].toLowerCase();
+  const b64 = match[2].replace(/\s+/g, '');
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const ext =
+    mimeType === 'image/png'
+      ? 'png'
+      : mimeType === 'image/webp'
+      ? 'webp'
+      : mimeType === 'image/gif'
+      ? 'gif'
+      : 'jpg';
+  const safeBase = baseName.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'migrated-image';
+  return new File([bytes], `${safeBase}.${ext}`, { type: mimeType });
+}
+
+/**
+ * Automatically converts a legacy Base64 image data URL and uploads it to Supabase Storage (`icdd-storage`).
+ */
+export async function uploadDataUrlToSupabase(params: {
+  dataUrl: string;
+  folder: string;
+  baseName?: string;
+  preset?: MediaPreset;
+}): Promise<MediaRef> {
+  const file = dataUrlToFile(params.dataUrl, params.baseName || 'migrated-image');
+  return uploadImage({
+    file,
+    folder: params.folder,
+    preset: params.preset ?? MEDIA_PRESETS.hero,
+  });
+}
+
+/**
  * Uploads a private confidential document to `musala-private` via a server-issued signed token.
  * Strictly fail-closed when the backend API URL is missing.
  */

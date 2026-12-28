@@ -23,6 +23,7 @@ import {
   resetSupabaseBucketCache,
   uploadFileToSupabase,
 } from '../../lib/supabase';
+import { MEDIA_PRESETS, uploadDataUrlToSupabase } from '../../services/MediaService';
 import { ImageUploadButton } from './ImageUploadButton';
 
 export const SLIDE_PLACEMENT_OPTIONS: Array<{
@@ -204,20 +205,34 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
       setFormError('Importez une image depuis votre appareil ou renseignez une URL valide.');
       return;
     }
-    if (draft.image.trim().startsWith('data:')) {
-      setFormError('Les images Base64 ne sont plus autorisées dans Firestore. Cliquez sur « Importer une image » pour l’envoyer sur Supabase Storage.');
-      return;
-    }
-    if (draft.image.trim().length > 250000) {
-      setFormError('URL image invalide ou trop longue. Cliquez sur « Importer une image » pour l’envoyer sur Supabase Storage.');
-      return;
-    }
     setSaving(true);
     try {
-      await onSaveSlide(draft);
+      let nextImage = draft.image.trim();
+      let migrated = false;
+      if (nextImage.startsWith('data:')) {
+        const ref = await uploadDataUrlToSupabase({
+          dataUrl: nextImage,
+          folder: 'slides',
+          baseName: `slide-${draft.placement}`,
+          preset: MEDIA_PRESETS.slide,
+        });
+        nextImage = ref.url;
+        migrated = true;
+      } else if (nextImage.length > 250000) {
+        setFormError('URL image invalide ou trop longue. Cliquez sur « Importer une image » pour l’envoyer sur Supabase Storage.');
+        return;
+      }
+      await onSaveSlide({ ...draft, image: nextImage });
       setShowForm(false);
       setUploadMeta(null);
-      onNotify(draft.id ? 'Slide mis à jour et publié.' : 'Nouveau slide créé et publié.', 'success');
+      onNotify(
+        migrated
+          ? 'Slide transféré vers Supabase Storage (icdd-storage) et publié.'
+          : draft.id
+          ? 'Slide mis à jour et publié.'
+          : 'Nouveau slide créé et publié.',
+        'success'
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Erreur sauvegarde slide.';
       setFormError(msg);
@@ -632,9 +647,23 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
                 <div className="absolute bottom-2.5 left-3 right-3 text-[11px] text-slate-200 flex items-center justify-between gap-2">
                   <span className="font-mono text-sky-300">Ordre #{slide.displayOrder}</span>
                   {slide.image?.startsWith('data:') && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-[10px] font-bold text-amber-200">
-                      Base64 hérité ({Math.round(slide.image.length / 1024)} Ko) — à réimporter
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        uploadDataUrlToSupabase({
+                          dataUrl: slide.image,
+                          folder: 'slides',
+                          baseName: `slide-${slide.id}`,
+                          preset: MEDIA_PRESETS.slide,
+                        })
+                          .then((ref) => onSaveSlide({ ...slide, image: ref.url }))
+                          .then(() => onNotify('Slide transféré vers Supabase Storage (icdd-storage).', 'success'))
+                          .catch((err) => onNotify(err?.message || 'Erreur transfert Supabase.', 'error'));
+                      }}
+                      className="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-extrabold cursor-pointer"
+                    >
+                      Transférer sur Supabase ({Math.round(slide.image.length / 1024)} Ko)
+                    </button>
                   )}
                 </div>
               </div>
