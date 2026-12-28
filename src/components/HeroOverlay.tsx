@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { HomepageConfig, Project, NavTab, RealisationCategory, SiteSlide } from '../types';
 import { 
+  Armchair,
   ArrowRight, 
   Sparkles, 
   Phone, 
@@ -780,6 +781,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 { label: 'Portes & Menuiserie', cat: 'Portes' as RealisationCategory },
                 { label: 'Chambres & Suites', cat: 'Chambres' as RealisationCategory },
                 { label: 'Bureaux & Salons Pro', cat: 'Bureaux' as RealisationCategory },
+                { label: 'Meubles & Dressings', cat: 'Meubles' as RealisationCategory },
               ].map((f) => {
                 const isActive = homeCategoryFilter === f.cat;
                 return (
@@ -1162,6 +1164,66 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                   <div className="pt-2 flex items-center justify-between">
                     <span className="text-xs font-medium text-white/90 group-hover:text-[#00D7FF] transition-colors flex items-center gap-1.5">
                       <span>Explorer les espaces de travail</span>
+                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1.5 transition-transform" />
+                    </span>
+                    <div className="w-8 h-8 rounded-full bg-white/15 group-hover:bg-[#005EA6] text-white flex items-center justify-center backdrop-blur-md border border-white/25 transition-all duration-300 group-hover:scale-110">
+                      <ArrowRight className="w-4 h-4" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+              </ScrollRevealCard>
+            )}
+
+            {/* 7. MEUBLES, DRESSINGS & BUFFETS SUR MESURE */}
+            {(homeCategoryFilter === 'Tous' || homeCategoryFilter === 'Meubles') && (
+              <ScrollRevealCard direction="left" distance={56} delay={0.16} rootRef={scrollContainerRef}>
+              <div 
+                onClick={() => handleExploreCategory('Meubles')}
+                className="group relative h-[420px] sm:h-[460px] rounded-[26px] overflow-hidden cursor-pointer shadow-sm hover:shadow-[0_20px_45px_-12px_rgba(0,40,90,0.22)] border border-white/20 transition-all duration-500 flex flex-col justify-between p-5 sm:p-6 bg-slate-900 select-none"
+              >
+                <img
+                  src={resolvedHomeConfig.universeOverrides?.Meubles?.image || ICDD_ASSETS.r17}
+                  alt="Meubles TV, dressings et buffets sur mesure réalisés par ICDD"
+                  className="absolute inset-0 w-full h-full object-cover group-hover:scale-106 transition-transform duration-700 ease-out"
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = '/realisations/icdd_realisation_17.jpg';
+                  }}
+                />
+                
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/50 to-slate-950/30 group-hover:via-slate-950/40 transition-colors duration-500" />
+
+                <div className="relative z-10 flex items-center justify-between gap-2">
+                  <div className="bg-slate-950/70 backdrop-blur-md px-3 py-1.5 rounded-full text-[11px] font-medium text-white border border-white/20 shadow-xs flex items-center gap-1.5">
+                    <Armchair className="w-3.5 h-3.5 text-[#00D7FF]" />
+                    <span>{resolvedHomeConfig.universeOverrides?.Meubles?.kicker || 'Mobilier sur Mesure'}</span>
+                  </div>
+                  <div className="bg-white/95 backdrop-blur-md px-3 py-1 rounded-full text-[11px] font-semibold text-slate-900 border border-white/70 shadow-xs">
+                    {resolvedHomeConfig.universeOverrides?.Meubles?.startingLabel || 'Dès 450 $'}
+                  </div>
+                </div>
+
+                <div className="relative z-10 space-y-3">
+                  <div>
+                    <h3 className="text-xl sm:text-2xl font-light text-white tracking-tight group-hover:text-sky-200 transition-colors">
+                      {resolvedHomeConfig.universeOverrides?.Meubles?.title || 'Meubles TV, Dressings & Buffets'}
+                    </h3>
+                    <p className="text-xs text-slate-300 font-light mt-1 line-clamp-2">
+                      {resolvedHomeConfig.universeOverrides?.Meubles?.shortDesc ||
+                        'Meubles suspendus, dressings vitrés bronze et buffets cannelés conçus et fabriqués sur mesure par nos artisans.'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/15">
+                    <span className="text-[10px] bg-white/15 backdrop-blur-sm text-white px-2.5 py-0.5 rounded-full border border-white/15">Meuble TV</span>
+                    <span className="text-[10px] bg-white/15 backdrop-blur-sm text-white px-2.5 py-0.5 rounded-full border border-white/15">Dressing</span>
+                    <span className="text-[10px] bg-white/15 backdrop-blur-sm text-white px-2.5 py-0.5 rounded-full border border-white/15">Buffet</span>
+                  </div>
+
+                  <div className="pt-2 flex items-center justify-between">
+                    <span className="text-xs font-medium text-white/90 group-hover:text-[#00D7FF] transition-colors flex items-center gap-1.5">
+                      <span>Découvrir nos meubles sur mesure</span>
                       <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1.5 transition-transform" />
                     </span>
                     <div className="w-8 h-8 rounded-full bg-white/15 group-hover:bg-[#005EA6] text-white flex items-center justify-center backdrop-blur-md border border-white/25 transition-all duration-300 group-hover:scale-110">

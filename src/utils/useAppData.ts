@@ -1484,6 +1484,14 @@ export const DEFAULT_HOMEPAGE_CONFIG: Required<
       startingLabel: 'Dès 500 $',
       image: ICDD_ASSETS.r19,
     },
+    Meubles: {
+      kicker: 'Mobilier sur Mesure',
+      title: 'Meubles TV, Dressings & Buffets',
+      shortDesc: 'Meubles suspendus, dressings vitrés et buffets cannelés fabriqués sur mesure.',
+      craftDetails: 'Meuble TV · Dressing · Buffet',
+      startingLabel: 'Dès 450 $',
+      image: ICDD_ASSETS.r17,
+    },
   },
   savoirFaireImages: {
     salon: ICDD_ASSETS.r21,

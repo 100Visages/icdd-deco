@@ -1,6 +1,6 @@
 export type NavTab = 'accueil' | 'realisations' | 'services' | 'shop' | 'contact' | 'connexion' | 'profil' | 'admin' | 'musala' | 'musala_client';
 
-export type RealisationCategory = 'Tous' | 'Appartements' | 'Chambres' | 'Bureaux' | 'Cuisines' | 'Portes' | 'Décoration' | 'Staff';
+export type RealisationCategory = 'Tous' | 'Appartements' | 'Chambres' | 'Bureaux' | 'Cuisines' | 'Portes' | 'Décoration' | 'Staff' | 'Meubles';
 
 export type ShopCategory = 'Tous' | 'Peintures' | 'Portes' | 'Cuisines' | 'Matériaux' | 'Meubles' | 'Tables';
 
@@ -18,7 +18,7 @@ export interface Project {
   location: string;
   area: number; // m² mural ou espace
   year: number;
-  mainCategory: 'Appartements' | 'Chambres' | 'Bureaux' | 'Cuisines' | 'Portes' | 'Décoration' | 'Staff';
+  mainCategory: 'Appartements' | 'Chambres' | 'Bureaux' | 'Cuisines' | 'Portes' | 'Décoration' | 'Staff' | 'Meubles';
   category: DecorOffer;
   style: 'Moderne & Épuré' | 'Classique Élégant' | 'Luxe Contemporain' | 'Gold Prestige' | 'Haute Couture';
   budgetRange: '250 $ - 350 $' | '350 $ - 500 $' | '500 $ - 700 $' | '≥ 700 $';
@@ -115,7 +115,8 @@ export type HomepageDomainKey =
   | 'Portes'
   | 'Chambres'
   | 'Bureaux'
-  | 'Appartements';
+  | 'Appartements'
+  | 'Meubles';
 
 export interface HomepageHeroSlide {
   id: string;

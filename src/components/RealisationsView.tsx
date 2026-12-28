@@ -97,12 +97,27 @@ export const RealisationsView: React.FC<RealisationsViewProps> = ({
     { id: 'Portes', label: 'Portes & Menuiserie', count: allPhotos.filter(p => p.mainCategory === 'Portes').length },
     { id: 'Décoration', label: 'Décoration', count: allPhotos.filter(p => p.mainCategory === 'Décoration').length },
     { id: 'Staff', label: 'Staff & Plafonds', count: allPhotos.filter(p => p.mainCategory === 'Staff').length },
+    {
+      id: 'Meubles',
+      label: 'Meubles',
+      count: allPhotos.filter((p) =>
+        p.mainCategory === 'Meubles' ||
+        /meuble|dressing|buffet|mobilier/i.test(`${p.title} ${(p.services || []).join(' ')}`)
+      ).length,
+    },
   ], [allPhotos]);
 
   // Filtered photos based on active category & search query
   const filteredPhotos = useMemo(() => {
+    const explicitMeublesCount = allPhotos.filter((p) => p.mainCategory === 'Meubles').length;
     return allPhotos.filter((photo) => {
-      if (selectedCategory !== 'Tous' && photo.mainCategory !== selectedCategory) {
+      if (selectedCategory === 'Meubles') {
+        const matchesMeubles =
+          photo.mainCategory === 'Meubles' ||
+          (explicitMeublesCount === 0 &&
+            /meuble|dressing|buffet|mobilier/i.test(`${photo.title} ${(photo.services || []).join(' ')}`));
+        if (!matchesMeubles) return false;
+      } else if (selectedCategory !== 'Tous' && photo.mainCategory !== selectedCategory) {
         return false;
       }
       if (searchQuery.trim()) {

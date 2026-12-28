@@ -708,7 +708,7 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {(['Décoration', 'Cuisines', 'Staff', 'Portes', 'Chambres', 'Bureaux'] as HomepageDomainKey[]).map((key) => {
+              {(['Décoration', 'Cuisines', 'Staff', 'Portes', 'Chambres', 'Bureaux', 'Meubles'] as HomepageDomainKey[]).map((key) => {
                 const current = {
                   ...(DEFAULT_HOMEPAGE_CONFIG.universeOverrides[key] || {}),
                   ...(draft.universeOverrides?.[key] || {}),

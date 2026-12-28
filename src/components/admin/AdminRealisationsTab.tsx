@@ -29,7 +29,7 @@ interface AdminRealisationsTabProps {
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
 
-const MAIN_CATS: Project['mainCategory'][] = ['Appartements', 'Chambres', 'Bureaux', 'Cuisines', 'Portes', 'Décoration', 'Staff'];
+const MAIN_CATS: Project['mainCategory'][] = ['Appartements', 'Chambres', 'Bureaux', 'Cuisines', 'Portes', 'Décoration', 'Staff', 'Meubles'];
 const OFFERS: DecorOffer[] = ['Décoration simple', 'Décoration classique', 'Décoration luxueuse', 'Décoration Gold', 'Décoration Top Modèle'];
 
 function makeEmptyProject(order: number): Project {

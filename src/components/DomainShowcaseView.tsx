@@ -34,6 +34,7 @@ export const DOMAIN_SHOWCASE_META: {
   { id: 'Staff', shortLabel: 'Staff', title: 'Staff & Faux-Plafonds' },
   { id: 'Portes', shortLabel: 'Portes', title: 'Portes & Menuiserie' },
   { id: 'Chambres', shortLabel: 'Chambres', title: 'Chambres & Suites' },
+  { id: 'Meubles', shortLabel: 'Meubles', title: 'Meubles sur Mesure' },
   { id: 'Appartements', shortLabel: 'Appartements', title: 'Appartements & Villas' },
 ];
 

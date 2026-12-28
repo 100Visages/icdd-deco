@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
 import {
+  Armchair,
   ArrowRight,
   ArrowUpRight,
   Check,
@@ -183,6 +184,18 @@ const HOME_UNIVERSES: UniverseItem[] = [
     fallbackSrc: '/projects/bureau_deco_1.jpg',
     icon: LayoutGrid,
   },
+  {
+    id: 'Meubles',
+    indexLabel: '07',
+    kicker: 'Mobilier sur Mesure',
+    title: 'Meubles TV, Dressings & Buffets',
+    shortDesc: 'Meubles suspendus, dressings vitrés et buffets cannelés fabriqués sur mesure.',
+    craftDetails: 'Meuble TV · Dressing · Buffet',
+    startingLabel: 'Dès 450 $',
+    image: ICDD_ASSETS.r17,
+    fallbackSrc: '/realisations/icdd_realisation_17.jpg',
+    icon: Armchair,
+  },
 ];
 
 const FILTER_OPTIONS: { label: string; cat: RealisationCategory }[] = [
@@ -193,6 +206,7 @@ const FILTER_OPTIONS: { label: string; cat: RealisationCategory }[] = [
   { label: 'Portes', cat: 'Portes' },
   { label: 'Chambres', cat: 'Chambres' },
   { label: 'Bureaux', cat: 'Bureaux' },
+  { label: 'Meubles', cat: 'Meubles' },
 ];
 
 export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
@@ -245,6 +259,13 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
   const filteredProjects = useMemo(() => {
     if (homeCategoryFilter === 'Tous') {
       return liveVisibleProjects.slice(0, 8);
+    }
+    if (homeCategoryFilter === 'Meubles') {
+      const explicitMeubles = liveVisibleProjects.filter((p) => p.mainCategory === 'Meubles');
+      if (explicitMeubles.length > 0) return explicitMeubles;
+      return liveVisibleProjects.filter((p) =>
+        /meuble|dressing|buffet|mobilier/i.test(`${p.title} ${(p.services || []).join(' ')}`)
+      );
     }
     return liveVisibleProjects.filter((p) => {
       if (p.mainCategory === homeCategoryFilter) return true;
@@ -658,6 +679,56 @@ export const MobileHomeContent: React.FC<MobileHomeContentProps> = ({
                 </div>
               </ScrollRevealCard>
             </div>
+
+            {/* BLOC E : Bandeau éditorial horizontal Split Photo / Texte (Meubles) */}
+            {homeUniverses[6] && (
+              <ScrollRevealCard direction="left" distance={48} rootRef={scrollContainerRef}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onExploreCategory(homeUniverses[6].id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onExploreCategory(homeUniverses[6].id);
+                    }
+                  }}
+                  className="group flex items-stretch min-h-[144px] rounded-[24px] overflow-hidden bg-slate-900/90 backdrop-blur-xl border border-white/15 shadow-xl cursor-pointer active:scale-[0.99] transition-transform"
+                >
+                  <div className="w-[40%] relative overflow-hidden bg-slate-950 flex-shrink-0">
+                    <SafeMediaImage
+                      src={homeUniverses[6].image}
+                      fallbackSrc={homeUniverses[6].fallbackSrc}
+                      alt={homeUniverses[6].title}
+                      className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-transparent to-slate-900/35" />
+                  </div>
+                  <div className="flex-1 p-4 flex flex-col justify-between min-w-0 text-white">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="font-mono tabular-nums text-[#00D7FF] font-semibold">
+                        {homeUniverses[6].indexLabel} · {homeUniverses[6].kicker}
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-300">
+                        {homeUniverses[6].startingLabel}
+                      </span>
+                    </div>
+                    <div className="my-1">
+                      <h3 className="font-display text-base font-bold text-white leading-snug">
+                        {homeUniverses[6].title}
+                      </h3>
+                      <p className="text-[11px] text-slate-300 line-clamp-2 mt-1 leading-relaxed">
+                        {homeUniverses[6].shortDesc}
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-200">
+                      <span>Voir les meubles</span>
+                      <ArrowRight className="w-3 h-3 text-[#00D7FF]" />
+                    </span>
+                  </div>
+                </div>
+              </ScrollRevealCard>
+            )}
           </div>
         ) : (
           /* Vue filtrée sur une catégorie : carte focus + projets réels associés */
