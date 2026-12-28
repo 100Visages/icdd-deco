@@ -204,8 +204,12 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
       setFormError('Importez une image depuis votre appareil ou renseignez une URL valide.');
       return;
     }
+    if (draft.image.trim().startsWith('data:')) {
+      setFormError('Les images Base64 ne sont plus autorisées dans Firestore. Cliquez sur « Importer une image » pour l’envoyer sur Supabase Storage.');
+      return;
+    }
     if (draft.image.trim().length > 250000) {
-      setFormError('Image trop lourde (> 250 Ko). Cliquez sur « Importer » pour la compresser automatiquement.');
+      setFormError('URL image invalide ou trop longue. Cliquez sur « Importer une image » pour l’envoyer sur Supabase Storage.');
       return;
     }
     setSaving(true);
@@ -609,6 +613,9 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
                 <img
                   src={slide.image}
                   alt={slide.title}
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = '/realisations/icdd_realisation_19.jpg';
+                  }}
                   className="w-full h-full object-cover"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-transparent" />
@@ -625,8 +632,8 @@ export const AdminSlidesManager: React.FC<AdminSlidesManagerProps> = ({
                 <div className="absolute bottom-2.5 left-3 right-3 text-[11px] text-slate-200 flex items-center justify-between gap-2">
                   <span className="font-mono text-sky-300">Ordre #{slide.displayOrder}</span>
                   {slide.image?.startsWith('data:') && (
-                    <span className="px-1.5 py-0.5 rounded bg-slate-950/80 border border-white/15 text-[10px] text-slate-300">
-                      JPEG ({Math.round(slide.image.length / 1024)} Ko)
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-[10px] font-bold text-amber-200">
+                      Base64 hérité ({Math.round(slide.image.length / 1024)} Ko) — à réimporter
                     </span>
                   )}
                 </div>

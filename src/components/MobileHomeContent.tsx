@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
 import {
   Armchair,
@@ -69,6 +69,10 @@ const SafeMediaImage: React.FC<SafeImageProps> = ({
   titleForFallback,
 }) => {
   const [failedStage, setFailedStage] = useState<0 | 1 | 2>(0);
+
+  useEffect(() => {
+    setFailedStage(0);
+  }, [src, fallbackSrc]);
 
   if (failedStage === 2) {
     return (

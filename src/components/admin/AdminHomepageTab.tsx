@@ -50,6 +50,7 @@ interface AdminHomepageTabProps {
   siteSlidesError: string | null;
   onSaveSiteSlide: (slide: Omit<SiteSlide, 'updatedAt' | 'updatedBy'>) => Promise<string>;
   onDeleteSiteSlide: (slideId: string) => Promise<void>;
+  onOpenModule?: (module: 'products' | 'services' | 'realisations' | 'staff' | 'documents') => void;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
 
@@ -62,7 +63,19 @@ const DOMAIN_OPTIONS: { key: HomepageDomainKey; label: string; defaultAddress: s
   { key: 'Staff', label: 'Staff & Faux-Plafonds', defaultAddress: 'Limete, Kinshasa' },
   { key: 'Portes', label: 'Portes & Menuiserie', defaultAddress: 'Macampagne, Kinshasa' },
   { key: 'Chambres', label: 'Chambres & Suites', defaultAddress: 'Ngaliema, Kinshasa' },
+  { key: 'Meubles', label: 'Meubles & Dressings', defaultAddress: 'Gombe, Kinshasa' },
   { key: 'Appartements', label: 'Appartements & Villas', defaultAddress: 'Gombe, Kinshasa' },
+];
+
+const ALL_HOME_UNIVERSE_KEYS: HomepageDomainKey[] = [
+  'Décoration',
+  'Cuisines',
+  'Staff',
+  'Portes',
+  'Chambres',
+  'Bureaux',
+  'Meubles',
+  'Appartements',
 ];
 
 function createEmptyDomainItem(domain: HomepageDomainKey, count: number): Project {
@@ -118,6 +131,7 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
   siteSlidesError,
   onSaveSiteSlide,
   onDeleteSiteSlide,
+  onOpenModule,
   onNotify,
 }) => {
   const [subTab, setSubTab] = useState<SubTab>('hero');
@@ -132,6 +146,7 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
 
   const isDirtyRef = useRef(false);
   const draftRef = useRef<HomepageConfig>(config);
+  const originalCoverImageRef = useRef<string>('');
   draftRef.current = draft;
 
   // Domain Showcase quick manager state
@@ -140,6 +155,7 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
   const [domainForm, setDomainForm] = useState<Project>(createEmptyDomainItem('Décoration', realisations.length));
   const [domainSaving, setDomainSaving] = useState(false);
   const [domainUploading, setDomainUploading] = useState(false);
+  const [domainGalleryUploading, setDomainGalleryUploading] = useState(false);
 
   useEffect(() => {
     if (!isDirtyRef.current) {
@@ -215,8 +231,26 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     }
   };
 
+  const hasBase64InConfig = (cfg: HomepageConfig): boolean => {
+    const urls: (string | undefined)[] = [
+      cfg.accueilBackgroundImage,
+      cfg.mobileHeroMainImage,
+      ...(cfg.heroSlides || []).map((s) => s.image),
+      ...Object.values(cfg.universeOverrides || {}).map((u) => u?.image),
+      ...Object.values(cfg.savoirFaireImages || {}),
+      ...Object.values(cfg.shopPreviewImages || {}),
+    ];
+    return urls.some((u) => typeof u === 'string' && u.trim().startsWith('data:'));
+  };
+
   const handleSaveDraft = async () => {
     const currentDraft = draftRef.current;
+    if (hasBase64InConfig(currentDraft)) {
+      const msg = "Une image Base64 a été détectée. Remplacez-la via « Importer » pour l’envoyer sur Supabase Storage (aucune image Base64 n’est enregistrée dans Firestore).";
+      setSaveError(msg);
+      onNotify(msg, 'error');
+      return;
+    }
     const estimatedBytes = new Blob([JSON.stringify(currentDraft)]).size;
     if (estimatedBytes > 950 * 1024) {
       const msg = `Configuration trop lourde (${Math.round(estimatedBytes / 1024)} Ko > 950 Ko) pour un seul document Firestore. Utilisez « Slides multi-pages » pour les slides supplémentaires.`;
@@ -262,19 +296,35 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     [realisations, selectedDomain]
   );
 
+  // When no project is explicitly tagged "Meubles", detect existing furniture realizations so the admin can reclassify them in 1 click
+  const suggestedMeublesProjects = useMemo(() => {
+    if (selectedDomain !== 'Meubles' || domainProjects.length > 0) return [];
+    return realisations.filter(
+      (r) =>
+        !r.archived &&
+        r.mainCategory !== 'Meubles' &&
+        /meuble|dressing|buffet|mobilier/i.test(`${r.title} ${(r.services || []).join(' ')}`)
+    );
+  }, [realisations, selectedDomain, domainProjects.length]);
+
   const domainPhotosCount = useMemo(
     () => buildRealisationPhotosFromProjects(domainProjects.filter((p) => p.published !== false)).length,
     [domainProjects]
   );
 
   const openNewDomainItem = () => {
+    originalCoverImageRef.current = '';
+    setUploadNotice(null);
     setDomainForm(createEmptyDomainItem(selectedDomain, realisations.length));
     setShowDomainForm(true);
   };
 
   const openEditDomainItem = (item: Project) => {
+    originalCoverImageRef.current = item.coverImage || '';
+    setUploadNotice(null);
     setDomainForm({
       ...item,
+      galleryImages: Array.isArray(item.galleryImages) ? [...item.galleryImages] : [],
       priceEstimateLabel:
         item.priceEstimateLabel ||
         (item.startingPrice ? `Estimation devis : Dès ${item.startingPrice} $` : item.budgetRange),
@@ -302,10 +352,37 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
     }
   };
 
+  const handleUploadDomainGalleryImage = async (file: File) => {
+    setDomainGalleryUploading(true);
+    setUploadNotice(null);
+    try {
+      const res = await uploadFileToSupabase(file, 'icdd-storage', 'realisations');
+      setDomainForm((prev) => ({
+        ...prev,
+        galleryImages: Array.from(new Set([...(prev.galleryImages || []), res.url])),
+      }));
+      const sizeKb = Math.round((res.byteSize || 0) / 1024);
+      const msg = `Photo ajoutée à la galerie (${res.bucket} · ${sizeKb} Ko).`;
+      setUploadNotice({ key: 'domain-gallery', text: msg, tone: 'success' });
+      onNotify(msg, 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Erreur import photo galerie.';
+      setUploadNotice({ key: 'domain-gallery', text: msg, tone: 'error' });
+      onNotify(msg, 'error');
+    } finally {
+      setDomainGalleryUploading(false);
+    }
+  };
+
   const handleSubmitDomainItem = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!domainForm.title.trim() || !domainForm.coverImage.trim()) {
+    const nextCover = domainForm.coverImage.trim();
+    if (!domainForm.title.trim() || !nextCover) {
       onNotify('Veuillez renseigner un titre et une image.', 'error');
+      return;
+    }
+    if (nextCover.startsWith('data:')) {
+      onNotify('Les images Base64 ne sont pas autorisées. Utilisez le bouton « Importer » (Supabase Storage).', 'error');
       return;
     }
     setDomainSaving(true);
@@ -313,9 +390,20 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
       const priceNum = Number(domainForm.startingPrice) || 350;
       const label =
         domainForm.priceEstimateLabel?.trim() || `Estimation devis : Dès ${priceNum} $`;
+      const prevCover = originalCoverImageRef.current.trim();
+      const baseGallery = (domainForm.galleryImages || []).filter(Boolean);
+      // Sync galleryImages when coverImage was replaced so the old photo does not linger in DomainShowcaseView
+      const syncedGallery =
+        baseGallery.length === 0
+          ? [nextCover]
+          : prevCover && prevCover !== nextCover
+          ? Array.from(new Set([nextCover, ...baseGallery.filter((url) => url !== prevCover)]))
+          : Array.from(new Set([nextCover, ...baseGallery]));
+
       await onSaveRealisation({
         ...domainForm,
         title: domainForm.title.trim(),
+        coverImage: nextCover,
         location: domainForm.location.trim() || 'Gombe, Kinshasa',
         startingPrice: priceNum,
         priceEstimateLabel: label,
@@ -327,13 +415,10 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
           domainForm.fullDescription?.trim() ||
           domainForm.description?.trim() ||
           `Réalisation ${domainForm.mainCategory} exécutée par ICDD à ${domainForm.location || 'Kinshasa'}.`,
-        galleryImages:
-          domainForm.galleryImages && domainForm.galleryImages.length > 0
-            ? domainForm.galleryImages
-            : [domainForm.coverImage.trim()],
+        galleryImages: syncedGallery,
       });
       setShowDomainForm(false);
-      onNotify('Image de domaine ajoutée et publiée dans la page dédiée.', 'success');
+      onNotify(`Image enregistrée dans le domaine ${domainForm.mainCategory}.`, 'success');
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : 'Erreur sauvegarde.', 'error');
     } finally {
@@ -350,6 +435,27 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
       next[idx] = { ...next[idx], ...patch };
       return { ...prev, heroSlides: next };
     });
+  };
+
+  const addHeroSlideInline = () => {
+    const currentSlides = draftRef.current.heroSlides || DEFAULT_HOMEPAGE_CONFIG.heroSlides;
+    if (currentSlides.length >= 20) {
+      onNotify('Limite de 20 slides Hero atteinte. Utilisez « Slides multi-pages » pour en ajouter davantage.', 'error');
+      return;
+    }
+    commitDraft((prev) => {
+      const list = prev.heroSlides || DEFAULT_HOMEPAGE_CONFIG.heroSlides;
+      const nextSlide: HomepageHeroSlide = {
+        id: `hero_${Date.now()}`,
+        title: 'Nouvelle réalisation ICDD',
+        subtitle: 'Aménagement et décoration sur mesure à Kinshasa.',
+        category: 'Déco Maison',
+        location: 'Gombe, Kinshasa',
+        image: DEFAULT_HOMEPAGE_CONFIG.accueilBackgroundImage,
+      };
+      return { ...prev, heroSlides: [...list, nextSlide] };
+    });
+    onNotify('Slide ajouté au diaporama Hero. Importez sa photo ou cliquez sur « Enregistrer ».', 'success');
   };
 
   const removeSlide = (idx: number) => {
@@ -585,22 +691,55 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
             </div>
           </div>
 
+          {/* Projet à la une (Mobile & Desktop) */}
+          <div className="rounded-2xl bg-slate-900/80 border border-white/10 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="min-w-0">
+              <h4 className="text-sm font-bold text-white">Projet à la une sur la page d’accueil</h4>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Définit la réalisation mise en avant dans le bloc « Projet à la une » (mobile et desktop).
+              </p>
+            </div>
+            <select
+              value={draft.featuredProjectId || ''}
+              onChange={(e) => commitDraft((p) => ({ ...p, featuredProjectId: e.target.value || undefined }))}
+              className="w-full sm:w-80 px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white"
+            >
+              <option value="">Automatique (première réalisation publiée)</option>
+              {realisations
+                .filter((r) => !r.archived)
+                .map((r) => (
+                  <option key={r.id} value={r.id}>
+                    [{r.mainCategory}] {r.title}
+                  </option>
+                ))}
+            </select>
+          </div>
+
           {/* Diaporama Hero */}
           <div className="rounded-2xl bg-slate-900/80 border border-white/10 p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="text-sm font-bold text-white">Diaporama Hero (Desktop & Séquence Mobile)</h4>
                 <p className="text-xs text-slate-400">
-                  Photos défilant automatiquement en haut de la page d’accueil ({slides.length} slide(s)).
+                  Photos défilant automatiquement en haut de la page d’accueil ({slides.length} / 20 slide(s)).
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => openCreateSlideForm('accueil_hero')}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" /> Ajouter un slide
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={addHeroSlideInline}
+                  className="px-3.5 py-2 rounded-xl bg-[#005EA6] hover:bg-[#0074cc] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Ajouter un slide Hero
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openCreateSlideForm('accueil_hero')}
+                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  Slides multi-pages
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -608,7 +747,14 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                 <div key={slide.id || idx} className="rounded-xl bg-slate-950/80 border border-white/10 p-4 space-y-3">
                   <div className="flex items-start gap-3">
                     <div className="w-24 h-24 rounded-lg overflow-hidden bg-slate-900 border border-white/10 shrink-0">
-                      <img src={slide.image} alt={slide.title} className="w-full h-full object-cover" />
+                      <img
+                        src={slide.image || DEFAULT_HOMEPAGE_CONFIG.accueilBackgroundImage}
+                        alt={slide.title}
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = '/realisations/icdd_realisation_19.jpg';
+                        }}
+                        className="w-full h-full object-cover"
+                      />
                     </div>
                     <div className="flex-1 min-w-0 space-y-2">
                       <div className="flex items-center justify-between gap-2">
@@ -699,16 +845,18 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
       {/* SUBTAB 2: UNIVERS, SAVOIR-FAIRE & SHOP */}
       {subTab === 'sections' && (
         <div className="space-y-6">
-          {/* 6 Univers Home */}
+          {/* 8 Univers Home */}
           <div className="rounded-2xl bg-slate-900/80 border border-white/10 p-5 space-y-4">
-            <div>
-              <h4 className="text-sm font-bold text-white">Cartes Domaines / Univers de la Home Page</h4>
-              <p className="text-xs text-slate-400">
-                Personnalisez l’image, le titre et le tarif d’appel de chaque bloc domaine affiché sur l’accueil mobile et desktop.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-white">Cartes Domaines / Univers de la Home Page (8 domaines)</h4>
+                <p className="text-xs text-slate-400">
+                  Personnalisez l’image, le titre, la description, les détails et le tarif d’appel de chaque bloc domaine affiché sur l’accueil mobile et desktop.
+                </p>
+              </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {(['Décoration', 'Cuisines', 'Staff', 'Portes', 'Chambres', 'Bureaux', 'Meubles'] as HomepageDomainKey[]).map((key) => {
+              {ALL_HOME_UNIVERSE_KEYS.map((key) => {
                 const current = {
                   ...(DEFAULT_HOMEPAGE_CONFIG.universeOverrides[key] || {}),
                   ...(draft.universeOverrides?.[key] || {}),
@@ -731,8 +879,19 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                       <span className="text-xs font-bold text-[#00D7FF]">{key}</span>
                       <span className="text-[10px] text-slate-400">{current.startingLabel}</span>
                     </div>
-                    <div className="relative h-32 rounded-lg overflow-hidden bg-slate-900 border border-white/10">
-                      <img src={current.image || ''} alt={current.title || key} className="w-full h-full object-cover" />
+                    <div className="relative h-32 rounded-lg overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center">
+                      {current.image ? (
+                        <img
+                          src={current.image}
+                          alt={current.title || key}
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = '/realisations/icdd_realisation_19.jpg';
+                          }}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon className="w-6 h-6 text-slate-600" />
+                      )}
                     </div>
                     <div className="space-y-2">
                       <input
@@ -758,6 +917,20 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                           className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-xs text-white"
                         />
                       </div>
+                      <input
+                        type="text"
+                        value={current.shortDesc || ''}
+                        onChange={(e) => setField('shortDesc', e.target.value)}
+                        placeholder="Description courte affichée sur la carte"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-[11px] text-white"
+                      />
+                      <input
+                        type="text"
+                        value={current.craftDetails || ''}
+                        onChange={(e) => setField('craftDetails', e.target.value)}
+                        placeholder="Détails métiers (ex: Meuble TV · Dressing · Buffet)"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-[11px] text-white"
+                      />
                       <div className="flex gap-2">
                         <input
                           type="text"
@@ -812,8 +985,19 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                 return (
                   <div key={item.key} className="rounded-xl bg-slate-950/80 border border-white/10 p-3 space-y-2">
                     <span className="text-xs font-bold text-white block">{item.label}</span>
-                    <div className="h-28 rounded-lg overflow-hidden bg-slate-900 border border-white/10">
-                      <img src={imgVal} alt={item.label} className="w-full h-full object-cover" />
+                    <div className="h-28 rounded-lg overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center">
+                      {imgVal ? (
+                        <img
+                          src={imgVal}
+                          alt={item.label}
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = '/realisations/icdd_realisation_19.jpg';
+                          }}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon className="w-5 h-5 text-slate-600" />
+                      )}
                     </div>
                     <div className="flex gap-1.5">
                       <input
@@ -867,8 +1051,19 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                 return (
                   <div key={item.key} className="rounded-xl bg-slate-950/80 border border-white/10 p-3 space-y-2">
                     <span className="text-xs font-bold text-white block">{item.label}</span>
-                    <div className="h-28 rounded-lg overflow-hidden bg-slate-900 border border-white/10">
-                      <img src={imgVal} alt={item.label} className="w-full h-full object-cover" />
+                    <div className="h-28 rounded-lg overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center">
+                      {imgVal ? (
+                        <img
+                          src={imgVal}
+                          alt={item.label}
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = '/realisations/icdd_realisation_19.jpg';
+                          }}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon className="w-5 h-5 text-slate-600" />
+                      )}
                     </div>
                     <div className="flex gap-1.5">
                       <input
@@ -904,6 +1099,48 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
               })}
             </div>
           </div>
+
+          {/* Raccourcis vers les autres gestionnaires d'images du site */}
+          {onOpenModule && (
+            <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-slate-300">
+                <p className="font-bold text-white">Où modifier les autres images du site ?</p>
+                <p className="text-slate-400 mt-0.5">
+                  Sur mobile, les sections Services et Shop utilisent directement les fiches publiées dans les onglets dédiés.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onOpenModule('realisations')}
+                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white cursor-pointer"
+                >
+                  Réalisations
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenModule('products')}
+                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white cursor-pointer"
+                >
+                  Produits (Shop)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenModule('services')}
+                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white cursor-pointer"
+                >
+                  Services
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenModule('staff')}
+                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white cursor-pointer"
+                >
+                  Équipe publique
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -977,84 +1214,160 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
             </div>
           </div>
 
-          {/* Domain Items Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {domainProjects.map((item) => (
-              <div key={item.id} className="rounded-2xl bg-slate-900/85 border border-white/10 overflow-hidden flex flex-col">
-                <div className="relative h-44 bg-slate-950">
-                  {item.coverImage && (
-                    <img src={item.coverImage} alt={item.title} className="w-full h-full object-cover" />
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-transparent" />
-                  <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-xs">
-                    <span className="px-2 py-0.5 rounded bg-slate-950/85 text-sky-300 font-bold border border-white/10">
-                      {item.priceEstimateLabel || (item.startingPrice ? `Dès ${item.startingPrice} $` : item.budgetRange)}
-                    </span>
-                    {item.published === false && (
-                      <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 font-bold text-[10px]">
-                        Masquée
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                  <div>
-                    <h5 className="text-sm font-bold text-white line-clamp-1">{item.title}</h5>
-                    <p className="text-xs text-slate-300 inline-flex items-center gap-1 mt-1">
-                      <MapPin className="w-3.5 h-3.5 text-[#00D7FF]" />
-                      {item.location}
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-white/10">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSaveRealisation({ ...item, published: item.published === false })
-                          .then(() => onNotify('Visibilité mise à jour.', 'success'))
-                          .catch((err) => onNotify(err?.message || 'Erreur.', 'error'))
-                      }
-                      className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10"
-                      title={item.published === false ? 'Publier' : 'Masquer'}
-                    >
-                      {item.published === false ? (
-                        <Eye className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <EyeOff className="w-3.5 h-3.5 text-amber-300" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditDomainItem(item)}
-                      className="p-1.5 rounded-lg bg-white/5 hover:bg-sky-500/20 border border-white/10 text-slate-200 hover:text-sky-300"
-                      title="Modifier titre, adresse, estimation et photo"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onDeleteRealisation(item.id)
-                          .then(() => onNotify('Image supprimée.', 'success'))
-                          .catch((err) => onNotify(err?.message || 'Erreur.', 'error'))
-                      }
-                      className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300"
-                      title="Supprimer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
+          {/* Smart Meubles reclassification helper when none explicitly tagged */}
+          {selectedDomain === 'Meubles' && domainProjects.length === 0 && suggestedMeublesProjects.length > 0 && (
+            <div className="rounded-2xl bg-sky-500/10 border border-sky-400/30 p-4 space-y-3">
+              <div className="text-xs text-sky-100">
+                <p className="font-bold text-white">
+                  {suggestedMeublesProjects.length} réalisation(s) de mobilier détectée(s) automatiquement
+                </p>
+                <p className="text-sky-200/80 mt-0.5">
+                  Aucune fiche n’est encore explicitement classée dans <strong>Meubles</strong>. Le site public affiche temporairement ces réalisations par mots-clés. Vous pouvez les rattacher à <strong>Meubles</strong> en un clic ou ajouter une nouvelle photo dédiée.
+                </p>
               </div>
-            ))}
-          </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {suggestedMeublesProjects.map((item) => (
+                  <div key={item.id} className="rounded-xl bg-slate-950/75 border border-white/10 p-2.5 flex items-center gap-3">
+                    {item.coverImage && (
+                      <img
+                        src={item.coverImage}
+                        alt={item.title}
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = '/realisations/icdd_realisation_17.jpg';
+                        }}
+                        className="w-12 h-12 rounded-lg object-cover shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-white truncate">{item.title}</p>
+                      <p className="text-[10px] text-slate-400 truncate">Actuel : {item.mainCategory}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSaveRealisation({ ...item, mainCategory: 'Meubles' })
+                          .then(() => onNotify(`« ${item.title} » classée dans Meubles.`, 'success'))
+                          .catch((err) => onNotify(err?.message || 'Erreur.', 'error'))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-[#005EA6] hover:bg-[#0074cc] text-white text-[10px] font-bold shrink-0 cursor-pointer"
+                    >
+                      Classer
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Domain Items Grid */}
+          {domainProjects.length === 0 ? (
+            <div className="rounded-2xl bg-slate-900/60 border border-dashed border-white/15 p-10 text-center space-y-3">
+              <ImageIcon className="w-8 h-8 text-slate-500 mx-auto" />
+              <p className="text-sm font-semibold text-slate-200">
+                Aucune image dédiée au domaine « {selectedDomain} » pour le moment.
+              </p>
+              <button
+                type="button"
+                onClick={openNewDomainItem}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Ajouter une image ({selectedDomain})
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {domainProjects.map((item) => (
+                <div key={item.id} className="rounded-2xl bg-slate-900/85 border border-white/10 overflow-hidden flex flex-col">
+                  <div className="relative h-44 bg-slate-950">
+                    {item.coverImage && (
+                      <img
+                        src={item.coverImage}
+                        alt={item.title}
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = '/realisations/icdd_realisation_19.jpg';
+                        }}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-transparent" />
+                    <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-xs">
+                      <span className="px-2 py-0.5 rounded bg-slate-950/85 text-sky-300 font-bold border border-white/10">
+                        {item.priceEstimateLabel || (item.startingPrice ? `Dès ${item.startingPrice} $` : item.budgetRange)}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {(item.galleryImages?.length || 0) > 1 && (
+                          <span className="px-2 py-0.5 rounded bg-slate-950/85 text-slate-200 font-mono text-[10px] border border-white/10">
+                            {item.galleryImages?.length} photos
+                          </span>
+                        )}
+                        {item.published === false && (
+                          <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 font-bold text-[10px]">
+                            Masquée
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div>
+                      <h5 className="text-sm font-bold text-white line-clamp-1">{item.title}</h5>
+                      <p className="text-xs text-slate-300 inline-flex items-center gap-1 mt-1">
+                        <MapPin className="w-3.5 h-3.5 text-[#00D7FF]" />
+                        {item.location}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-white/10">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSaveRealisation({ ...item, published: item.published === false })
+                            .then(() => onNotify('Visibilité mise à jour.', 'success'))
+                            .catch((err) => onNotify(err?.message || 'Erreur.', 'error'))
+                        }
+                        className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10"
+                        title={item.published === false ? 'Publier' : 'Masquer'}
+                      >
+                        {item.published === false ? (
+                          <Eye className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <EyeOff className="w-3.5 h-3.5 text-amber-300" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditDomainItem(item)}
+                        className="p-1.5 rounded-lg bg-white/5 hover:bg-sky-500/20 border border-white/10 text-slate-200 hover:text-sky-300"
+                        title="Modifier titre, adresse, estimation et photos"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDeleteRealisation(item.id)
+                            .then(() => onNotify('Image supprimée.', 'success'))
+                            .catch((err) => onNotify(err?.message || 'Erreur.', 'error'))
+                        }
+                        className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300"
+                        title="Supprimer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Quick Domain Image Modal */}
+      {/* Quick Domain Image Modal (top-aligned on mobile so keyboard never hides inputs) */}
       {showDomainForm && (
-        <div className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl bg-slate-900 border border-white/15 shadow-2xl overflow-hidden text-slate-100">
-            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+        <div className="fixed inset-0 z-[115] flex items-start sm:items-center justify-center p-3 pt-4 sm:p-4 overflow-y-auto bg-slate-950/85 backdrop-blur-sm">
+          <div className="w-full max-w-lg max-h-[calc(var(--icdd-vvh,100dvh)-2rem)] overflow-y-auto rounded-2xl bg-slate-900 border border-white/15 shadow-2xl text-slate-100">
+            <div className="sticky top-0 z-10 px-5 py-4 bg-slate-900/95 backdrop-blur border-b border-white/10 flex items-center justify-between">
               <h4 className="text-sm font-bold text-white">
                 {domainForm.id ? 'Modifier image du domaine' : `Nouvelle image — ${domainForm.mainCategory}`}
               </h4>
@@ -1156,8 +1469,53 @@ export const AdminHomepageTab: React.FC<AdminHomepageTabProps> = ({
                   <img
                     src={domainForm.coverImage}
                     alt="Aperçu"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = '/realisations/icdd_realisation_19.jpg';
+                    }}
                     className="mt-2 h-28 w-full rounded-xl object-cover border border-white/10"
                   />
+                )}
+              </div>
+
+              {/* Photos secondaires de la galerie (affichées aussi en plein écran) */}
+              <div className="space-y-2 pt-2 border-t border-white/10">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs text-slate-300">
+                    Galerie supplémentaire ({(domainForm.galleryImages || []).length})
+                  </label>
+                  <ImageUploadButton
+                    uploading={domainGalleryUploading}
+                    label="Ajouter une photo"
+                    onFileSelected={handleUploadDomainGalleryImage}
+                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
+                  />
+                </div>
+                {uploadNotice?.key === 'domain-gallery' && (
+                  <p className={`text-[11px] ${uploadNotice.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                    {uploadNotice.text}
+                  </p>
+                )}
+                {(domainForm.galleryImages || []).length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {(domainForm.galleryImages || []).map((url, gIdx) => (
+                      <div key={`${url}-${gIdx}`} className="relative w-16 h-16 rounded-lg overflow-hidden border border-white/15 bg-slate-950">
+                        <img src={url} alt={`Galerie ${gIdx + 1}`} className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDomainForm((prev) => ({
+                              ...prev,
+                              galleryImages: (prev.galleryImages || []).filter((_, i) => i !== gIdx),
+                            }))
+                          }
+                          className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-slate-950/85 text-rose-300 hover:text-white flex items-center justify-center"
+                          title="Retirer cette photo"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
 

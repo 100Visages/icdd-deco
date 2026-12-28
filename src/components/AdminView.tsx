@@ -641,6 +641,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
                 siteSlidesError={siteSlidesError}
                 onSaveSiteSlide={saveSiteSlide}
                 onDeleteSiteSlide={deleteSiteSlide}
+                onOpenModule={selectModule}
                 onNotify={notify}
               />
             )}
